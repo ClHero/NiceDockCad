@@ -1,0 +1,128 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+using System.Text.Json.Serialization;
+using System.Threading.Tasks;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+
+namespace NiceDockCad.Config
+{
+    public enum AppTheme
+    {
+        Light,  // 亮色主题
+        Dark    // 暗色主题
+    }
+    /// <summary>
+    /// 布局模式（独立于WPF，存为字符串）
+    /// </summary>
+    public enum LayoutMode
+    {
+        Left,
+        Right,
+        Top,
+        Bottom,
+        Center
+    }
+    /// 全局配置模型，对应/config/app.json
+    public class AppConfig
+    {
+        /// <summary>
+        /// 配置版本号（用于后续兼容性升级）
+        /// </summary>
+        public string ConfigVersion { get; set; } = "1.0";
+
+        /// <summary>
+        /// 文件校验和（SHA256），用于检测配置损坏
+        /// </summary>
+        public string Checksum { get; set; } = string.Empty;
+
+        /// <summary>
+        /// 主界面新增按钮（+号）是否显示（基础信息设置约定内容）
+        /// </summary>
+        public bool ShowAddButton { get; set; } = true;
+
+        /// <summary>
+        /// 页面ID有序列表（管理页面排序约定内容）
+        /// </summary>
+        public List<string> PagesOrder { get; set; } = [];
+
+        /// <summary>
+        /// 图标缩放比例（1.0=正常，1.5/2.0倍，设置功能预留接口）
+        /// </summary>
+        public double IconScale { get; set; } = 1.0;
+
+        /// <summary>
+        /// 主界面页面按钮尺寸
+        /// </summary>
+        [JsonConverter(typeof(JsonStringEnumConverter))]
+        public ButtonSize PageButtonSize { get; set; } = ButtonSize.Medium;
+
+        /// <summary>
+        /// 图标页最大高度占屏幕工作区比例（当前固定为0.6，后续可移至设置）
+        /// </summary>
+        public double IconPageMaxHeightRatio { get; set; } = 0.6;
+        /// <summary>
+        /// 主题相关
+        /// </summary>
+        [JsonPropertyName("current_theme")]
+        public AppTheme CurrentTheme { get; set; } = AppTheme.Light;
+        //窗口位置（用double?，避免首次运行无值）
+        public double? WindowLeft { get; set; }
+        public double? WindowTop { get; set; }
+        // 布局模式（存为字符串，避免WPF依赖）
+        public LayoutMode CurrentLayoutMode { get; set; } = LayoutMode.Bottom;
+        // 图标排列方向（存字符串）
+        [JsonConverter(typeof(JsonStringEnumConverter))]
+        public Orientation IconOrientation { get; set; } = Orientation.Horizontal;
+
+        // IconPage弹出方向（存字符串）
+        [JsonConverter(typeof(JsonStringEnumConverter))]
+        public PlacementMode IconPagePlacement { get; set; } = PlacementMode.Top;
+
+        /// <summary>
+        /// 是否锁定主界面位置（锁定后不可拖拽）
+        /// </summary>
+        public bool IsLocked { get; set; } = false;
+
+        /// <summary>
+        /// 当前激活的皮肤 ID（对应 SkinCatalog.BuiltInSkins 中的 Id）
+        /// </summary>
+        public string ActiveSkinId { get; set; } = "default";
+
+        /// <summary>
+        /// 主界面背景不透明度（0.0~1.0，默认1.0完全不透明）
+        /// </summary>
+        public double MainWindowOpacity { get; set; } = 1.0;
+
+        /// <summary>
+        /// 弹出页面（IconPage）背景不透明度（0.0~1.0，默认0.20）
+        /// </summary>
+        public double PopupOpacity { get; set; } = 0.20;
+    }
+    // ✅ 必须：定义Orientation和PlacementMode（否则AppConfig不认识）
+    public enum Orientation
+    {
+        Horizontal,
+        Vertical
+    }
+
+    public enum PlacementMode
+    {
+        Top,
+        Bottom,
+        Left,
+        Right
+    }
+
+    /// <summary>
+    /// 页面按钮尺寸
+    /// </summary>
+    public enum ButtonSize
+    {
+        Small,   // 小：48px
+        Medium,  // 中：60px（默认）
+        Large    // 大：72px
+    }
+}

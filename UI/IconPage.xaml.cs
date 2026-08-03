@@ -1,0 +1,1402 @@
+using NiceDockCad.Config;
+using NiceDockCad.Core.Helpers;
+using NiceDockCad.Core.Services;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using Drawing = System.Drawing;
+using DrawingImaging = System.Drawing.Imaging;
+using WinProcess = System.Diagnostics.Process;
+using WinPoint = System.Windows.Point;
+using WinBrush = System.Windows.Media.Brushes;
+using WinImage = System.Windows.Controls.Image;
+using WpfPlacementMode = System.Windows.Controls.Primitives.PlacementMode;
+
+
+namespace NiceDockCad.UI
+{
+    /// <summary>
+    /// 图标页（继承Popup，实现IDisposable防止内存泄漏）
+    /// 固定尺寸6×6视口网格布局，内容超出可滚动（滚动条完全隐藏，仅滚轮操作）
+    /// 骨架屏机制：IsOpen=true 后立即显示黑框+加载中，图标异步加载后立即刷新
+    /// 图标尺寸锁定：每个Button固定宽高，从顶部开始逐行紧凑排列
+    /// </summary>
+    public partial class IconPage : Popup, IDisposable
+    {
+        #region 固定网格常量
+        private const int GridRows = 6;
+        private const int GridColumns = 6;
+        private const int ItemBaseSize = 80;
+        private const int HeaderAreaHeight = 34;
+        private const int RootPadding = 20;
+        private const int DefaultIconSize = 32;
+        private const int CloseDelayMs = 50;
+        private const int ScreenMargin = 5;
+        private const int PopupGap = 20;
+        #endregion
+
+        #region 图标交互常量
+        /// <summary>图标悬停高亮画刷（轻微半透，模拟桌面图标 hover）</summary>
+        private static readonly SolidColorBrush IconHoverBrush =
+            new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
+        /// <summary>图标选中高亮画刷（蓝色半透，模拟桌面图标选中）</summary>
+        private static readonly SolidColorBrush IconSelectedBrush =
+            new SolidColorBrush(Color.FromArgb(0x30, 0x00, 0x78, 0xD7));
+        /// <summary>图标选中+悬停高亮画刷</summary>
+        private static readonly SolidColorBrush IconSelectedHoverBrush =
+            new SolidColorBrush(Color.FromArgb(0x45, 0x00, 0x78, 0xD7));
+        /// <summary>图标选中边框画刷</summary>
+        private static readonly SolidColorBrush IconSelectedBorderBrush =
+            new SolidColorBrush(Color.FromArgb(0x99, 0x00, 0x78, 0xD7));
+        #endregion
+
+        #region 公开属性
+        public Button OwnerButton { get; }
+        public bool IsDisposed { get; private set; }
+        #endregion
+
+        #region 私有字段
+        private readonly PageMeta _pageMeta;
+        private readonly IConfigService _configService;
+        private readonly FrameworkElement _targetButton;
+        private readonly AppConfig _appConfig;
+        private DispatcherTimer? _closeDelayTimer;
+        private bool _isClosing;
+        private bool _isScanning;
+        private bool _iconsLoaded;
+        /// <summary>上下文菜单打开期间禁止自动关闭（Shell 菜单会阻塞 Dispatcher，MouseLeave 延迟关闭在 TPM 返回后立即触发导致误关）</summary>
+        private volatile bool _suppressAutoClose;
+
+        /// <summary>★ 鼠标在当前 Popup 区域内（用 RootBorder 事件跟踪，比 Popup 级 MouseEnter/Leave 更可靠）</summary>
+        private volatile bool _popupHasMouse;
+
+        /// <summary>当前选中的图标（单项选择，模拟桌面图标选中行为）</summary>
+        private CachedIcon? _selectedIcon;
+
+        /// <summary>关闭延迟定时器的Tick事件处理程序（保存引用以便正确取消订阅）</summary>
+        private EventHandler? _closeDelayTickHandler;
+
+        private double _scale;
+        private double _itemSize;
+        private double _iconGridWidth;
+        private double _scrollViewerHeight;
+        private double _popupWidth;
+        private double _popupHeight;
+
+        public Config.PlacementMode IconPlacement { get; set; } = Config.PlacementMode.Top;
+        #endregion
+
+        #region 构造函数（零延迟：禁止任何IO或耗时操作）
+        public IconPage(
+            PageMeta pageMeta,
+            Button ownerButton,
+            FrameworkElement targetButton,
+            IConfigService configService,
+            AppConfig appConfig,
+            LayoutCacheService? layoutCache = null)
+        {
+            InitializeComponent();
+
+            OwnerButton = ownerButton ?? throw new ArgumentNullException(nameof(ownerButton));
+            _pageMeta = pageMeta ?? throw new ArgumentNullException(nameof(pageMeta));
+            _targetButton = targetButton ?? throw new ArgumentNullException(nameof(targetButton));
+            _configService = configService ?? throw new ArgumentNullException(nameof(configService));
+            _appConfig = appConfig ?? throw new ArgumentNullException(nameof(appConfig));
+            _ = layoutCache;
+
+            // 应用皮肤背景色到弹出页面
+            ApplySkinBackground();
+
+            EmptyTip.Text = $"文件夹为空：{pageMeta.FolderPath}";
+
+            // Popup基础配置
+            PlacementTarget = _targetButton;
+            Placement = WpfPlacementMode.Absolute;
+            StaysOpen = true;
+            AllowsTransparency = true;
+            PopupAnimation = PopupAnimation.None;
+
+            // 初始偏移到屏幕外，防止在(0,0)闪现；Opened中立即定位到正确位置
+            HorizontalOffset = -10000;
+            VerticalOffset = -10000;
+
+            // 预计算固定尺寸（含滚动条预留宽度，滚动条Hidden但仍占空间）
+            CalculateFixedSize();
+
+            // 关闭延迟定时器
+            _closeDelayTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(CloseDelayMs)
+            };
+            _closeDelayTickHandler = (s, e) =>
+            {
+                _closeDelayTimer?.Stop();
+                IsOpen = false;
+            };
+            _closeDelayTimer.Tick += _closeDelayTickHandler;
+
+            // 事件绑定（不再使用 Popup 级 MouseEnter/Leave，改用 RootBorder 级以解决 AllowsTransparency 不可靠问题）
+            OrganizeBtn.Click += (s, e) => OrganizeIcons();
+            RefreshBtn.Click += async (s, e) => {
+                EmptyTip.Visibility = Visibility.Collapsed;
+                LoadingTip.Visibility = Visibility.Visible;
+                _iconsLoaded = false;
+                await RefreshIconsAsync();
+            };
+            RootBorder.MouseEnter += (s, e) =>
+            {
+                _popupHasMouse = true;
+                CancelCloseDelay();
+            };
+            RootBorder.MouseLeave += (s, e) =>
+            {
+                _popupHasMouse = false;
+                _ = StartCloseDelay();
+            };
+
+            // ★ Canvas 空白区域点击：取消图标选中
+            IconContainer.MouseLeftButtonDown += (s, e) =>
+            {
+                // 仅当点击在 Canvas 自身（非子元素）时取消选中
+                if (e.OriginalSource == IconContainer)
+                    DeselectAll();
+            };
+
+            // Opened事件：Popup已打开，立即定位+立即开始加载图标（无任何延迟）
+            Opened += (s, e) =>
+            {
+                // 1. 同步定位到正确位置（此时按钮尺寸已确定）
+                UpdatePosition();
+
+                // 2. 立即开始异步加载图标（不阻塞Popup显示）
+                if (!_iconsLoaded)
+                {
+                    _ = LoadIconsAsync();
+                }
+            };
+
+            OwnerButton.Unloaded += (s, e) => Dispose();
+
+            // 应用图标缩放
+            UpdateIconSize();
+
+            // 【删除】不再有任何Dispatcher.BeginInvoke延迟预定位代码
+            // 构造函数到此结束，IsOpen=true后Opened事件立即执行定位和加载
+        }
+        #endregion
+
+        #region 皮肤背景
+        /// <summary>
+        /// 将当前皮肤的背景色应用到弹出页面的 RootBorder，
+        /// <summary>
+        /// 应用皮肤背景到弹出页面
+        /// 使用配置中的不透明度设置
+        /// </summary>
+        private void ApplySkinBackground()
+        {
+            var skinService = new SkinService();
+            skinService.ApplyPopupBackground(RootBorder, _appConfig);
+        }
+        #endregion
+
+        #region 固定尺寸计算
+        private void CalculateFixedSize()
+        {
+            _scale = _appConfig.IconScale <= 0 ? 1.0 : _appConfig.IconScale;
+            _itemSize = ItemBaseSize * _scale;
+
+            _iconGridWidth = GridColumns * _itemSize;
+            _scrollViewerHeight = GridRows * _itemSize;
+
+            // 始终预留系统垂直滚动条宽度（Hidden模式下滚动条不可见但仍占布局空间）
+            double scrollBarWidth = SystemParameters.VerticalScrollBarWidth;
+
+            _popupWidth = RootPadding * 2 + _iconGridWidth + scrollBarWidth;
+            _popupHeight = RootPadding * 2 + HeaderAreaHeight + _scrollViewerHeight;
+
+            RootBorder.Width = _popupWidth;
+            RootBorder.Height = _popupHeight;
+
+            IconScrollViewer.Height = _scrollViewerHeight;
+
+            // Canvas 固定宽度，高度根据图标数量动态计算
+            IconContainer.Width = _iconGridWidth;
+            IconContainer.Height = double.NaN; // 自适应高度
+            IconContainer.HorizontalAlignment = HorizontalAlignment.Center;
+            IconContainer.VerticalAlignment = VerticalAlignment.Top;
+
+            Debug.WriteLine($"[IconPage] 尺寸: Popup={_popupWidth:F0}×{_popupHeight:F0}, 网格={_iconGridWidth:F0}, scale={_scale:F2}, cellSize={_itemSize:F0}");
+        }
+        #endregion
+
+        #region 定位逻辑
+        /// <summary>
+        /// 计算 Popup 屏幕坐标，严格按照"中点对中点 + 20px间距"规则定位
+        /// 
+        /// 四方向定位规则：
+        ///   Top（窗口在底部，向上弹出）：按钮上边框中点 ↔ Popup下边框中点，间距20px
+        ///   Bottom（窗口在顶部，向下弹出）：按钮下边框中点 ↔ Popup上边框中点，间距20px
+        ///   Left（窗口在右侧，向左弹出）：按钮左边框中点 ↔ Popup右边框中点，间距20px
+        ///   Right（窗口在左侧，向右弹出）：按钮右边框中点 ↔ Popup左边框中点，间距20px
+        /// 
+        /// 定位后进行边界校正，确保 Popup 不超出屏幕工作区
+        /// </summary>
+        private void UpdatePosition()
+        {
+            if (IsDisposed) return;
+
+            double popupW = _popupWidth;
+            double popupH = _popupHeight;
+
+            double btnW = _targetButton.ActualWidth;
+            double btnH = _targetButton.ActualHeight;
+
+            if (btnW <= 0 || btnH <= 0)
+            {
+                btnW = 60;
+                btnH = 60;
+            }
+
+            var workArea = SystemParameters.WorkArea;
+
+            WinPoint btnScreen;
+            try
+            {
+                btnScreen = _targetButton.PointToScreen(new WinPoint(0, 0));
+            }
+            catch
+            {
+                return;
+            }
+
+            double btnLeft = btnScreen.X;
+            double btnTop = btnScreen.Y;
+            double btnRight = btnLeft + btnW;
+            double btnBottom = btnTop + btnH;
+
+            double popupLeft, popupTop;
+
+            switch (IconPlacement)
+            {
+                case Config.PlacementMode.Top:
+                    popupLeft = btnLeft + btnW / 2 - popupW / 2;
+                    popupTop = btnTop - PopupGap - popupH;
+                    break;
+                case Config.PlacementMode.Bottom:
+                    popupLeft = btnLeft + btnW / 2 - popupW / 2;
+                    popupTop = btnBottom + PopupGap;
+                    break;
+                case Config.PlacementMode.Left:
+                    popupLeft = btnLeft - PopupGap - popupW;
+                    popupTop = btnTop + btnH / 2 - popupH / 2;
+                    break;
+                case Config.PlacementMode.Right:
+                default:
+                    popupLeft = btnRight + PopupGap;
+                    popupTop = btnTop + btnH / 2 - popupH / 2;
+                    break;
+            }
+
+            if (popupLeft < workArea.Left + ScreenMargin)
+                popupLeft = workArea.Left + ScreenMargin;
+            else if (popupLeft + popupW > workArea.Right - ScreenMargin)
+                popupLeft = workArea.Right - ScreenMargin - popupW;
+
+            if (popupTop < workArea.Top + ScreenMargin)
+                popupTop = workArea.Top + ScreenMargin;
+            else if (popupTop + popupH > workArea.Bottom - ScreenMargin)
+                popupTop = workArea.Bottom - ScreenMargin - popupH;
+
+            var dpi = VisualTreeHelper.GetDpi(_targetButton);
+            HorizontalOffset = popupLeft / dpi.DpiScaleX;
+            VerticalOffset = popupTop / dpi.DpiScaleY;
+        }
+        #endregion
+
+        #region 异步图标加载（Opened后立即触发，无延迟）
+        private async Task LoadIconsAsync()
+        {
+            try
+            {
+                List<CachedIcon> icons;
+
+                if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var cachedIcons))
+                {
+                    icons = cachedIcons;
+                }
+                else
+                {
+                    byte[]? cacheBytes = await _configService.LoadPageCacheAsync(_pageMeta.Id);
+                    if (cacheBytes?.Length > 0)
+                    {
+                        try
+                        {
+                            using var ms = new MemoryStream(cacheBytes);
+                            var deserialized = System.Text.Json.JsonSerializer.Deserialize<List<CachedIcon>>(ms);
+                            if (deserialized?.Count > 0)
+                            {
+                                IconCacheManager.IconData[_pageMeta.Id] = deserialized;
+                                icons = deserialized;
+                            }
+                            else
+                            {
+                                icons = await ScanIconsBackgroundAsync();
+                            }
+                        }
+                        catch
+                        {
+                            icons = await ScanIconsBackgroundAsync();
+                        }
+                    }
+                    else
+                    {
+                        icons = await ScanIconsBackgroundAsync();
+                    }
+                }
+
+                // 使用Render优先级：图标数据就绪后立即渲染到UI，无延迟
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    RenderIcons(icons);
+                    _iconsLoaded = true;
+                }, DispatcherPriority.Render);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 加载图标失败: {ex.Message}");
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    LoadingTip.Visibility = Visibility.Collapsed;
+                    ShowEmptyTip("加载失败，请点击刷新");
+                });
+            }
+        }
+
+        private async Task<List<CachedIcon>> ScanIconsBackgroundAsync()
+        {
+            if (string.IsNullOrEmpty(_pageMeta.FolderPath) || !Directory.Exists(_pageMeta.FolderPath))
+                return new List<CachedIcon>();
+
+            if (_isScanning)
+                return new List<CachedIcon>();
+
+            _isScanning = true;
+            try
+            {
+                var icons = await Task.Run(() =>
+                {
+                    var result = new List<CachedIcon>();
+                    var files = Directory.GetFiles(_pageMeta.FolderPath, "*.*")
+                        .Where(f => f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                                   f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
+
+                    foreach (var file in files)
+                    {
+                        try
+                        {
+                            // 使用ShortcutHelper统一解析快捷方式
+                            string exePath = ShortcutHelper.ResolveTargetPath(file);
+                            string name = ShortcutHelper.GetDisplayName(file);
+
+#pragma warning disable CA1416
+                            using var icon = Drawing.Icon.ExtractAssociatedIcon(exePath);
+#pragma warning restore CA1416
+                            if (icon == null) continue;
+                            using var bitmap = icon.ToBitmap();
+                            using var ms = new MemoryStream();
+                            bitmap.Save(ms, DrawingImaging.ImageFormat.Png);
+
+                            result.Add(new CachedIcon
+                            {
+                                Name = name,
+                                ExePath = exePath,
+                                FilePath = file,
+                                IconBytes = ms.ToArray()
+                            });
+                        }
+                        catch (Exception ex)
+                        {
+                            Debug.WriteLine($"[IconPage] 提取图标失败：{file}，{ex.Message}");
+                        }
+                    }
+                    return result;
+                });
+
+                if (icons.Count > 0)
+                {
+                    IconCacheManager.IconData[_pageMeta.Id] = icons;
+                    using var cacheMs = new MemoryStream();
+                    System.Text.Json.JsonSerializer.Serialize(cacheMs, icons);
+                    await _configService.SavePageCacheAsync(_pageMeta.Id, cacheMs.ToArray());
+                }
+
+                return icons;
+            }
+            finally
+            {
+                _isScanning = false;
+            }
+        }
+
+        #region 图标渲染（Canvas 绝对定位 + 布局恢复 + 拖拽集成 + 拖入/拖出）
+        /// <summary>
+        /// 渲染图标到 Canvas 面板。
+        /// </summary>
+        private void RenderIcons(List<CachedIcon> icons)
+        {
+            IconContainer.Children.Clear();
+            _selectedIcon = null; // 清除选中状态
+
+            if (icons.Count == 0)
+            {
+                LoadingTip.Visibility = Visibility.Collapsed;
+                EmptyTip.Visibility = Visibility.Visible;
+                IconContainer.Height = 0;
+                return;
+            }
+
+            // ★ 注册跨页面移动处理器（每个 IconPage 实例注册自己的）
+            // handler 仅负责目标端：移动文件 + 更新目标缓存 + 刷��目标页面
+            // 源端清理（从列表移除、移除按钮、保存缓存）由 IconDragService 的 BeginInvoke 直接影响
+            IconDragService.MoveToOtherPageHandlers[_pageMeta.Id] = async (icon, targetPageId) =>
+            {
+                await MoveIconToOtherPage(icon, targetPageId);
+            };
+
+            var savedLayout = IconLayoutStore.Load(_pageMeta.Id);
+
+            int maxOccupiedIndex = -1;
+            var occupiedSlots = new HashSet<(int Row, int Col)>();
+
+            foreach (var icon in icons)
+            {
+                string key = icon.FilePath ?? icon.Name;
+                if (savedLayout.TryGetValue(key, out var pos))
+                {
+                    icon.GridRow = pos.Row;
+                    icon.GridColumn = pos.Col;
+                    icon.OrderIndex = pos.Order;
+                    occupiedSlots.Add((pos.Row, pos.Col));
+                    if (pos.Order > maxOccupiedIndex)
+                        maxOccupiedIndex = pos.Order;
+                }
+                else
+                {
+                    icon.GridRow = -1;
+                    icon.GridColumn = -1;
+                }
+            }
+
+            int nextOrder = maxOccupiedIndex + 1;
+            foreach (var icon in icons.Where(i => i.GridRow < 0))
+            {
+                var (row, col) = FindNextFreeSlot(occupiedSlots);
+                icon.GridRow = row;
+                icon.GridColumn = col;
+                icon.OrderIndex = nextOrder++;
+                occupiedSlots.Add((row, col));
+            }
+
+            foreach (var icon in icons.OrderBy(i => i.OrderIndex))
+            {
+                var btn = CreateIconItem(icon);
+                double left = icon.GridColumn * _itemSize;
+                double top = icon.GridRow * _itemSize;
+                Canvas.SetLeft(btn, left);
+                Canvas.SetTop(btn, top);
+                IconContainer.Children.Add(btn);
+            }
+
+            // ★ Canvas 高度至少覆盖 GridRows 行，确保空行也能拖入（否则拖出检测会误判）
+            int maxRow = Math.Max(icons.Max(i => i.GridRow), GridRows - 1);
+            IconContainer.Height = (maxRow + 1) * _itemSize;
+
+            SaveLayout();
+
+            // ★ 为 Canvas 附加拖入目标行为（允许从桌面/资源管理器拖入文件）
+            AttachDropTargetIfNeeded();
+
+            LoadingTip.Visibility = Visibility.Collapsed;
+            EmptyTip.Visibility = Visibility.Collapsed;
+        }
+
+        /// <summary>
+        /// 为 Canvas 附加拖入目标（仅附加一次）。
+        /// </summary>
+        private bool _dropTargetAttached;
+        private void AttachDropTargetIfNeeded()
+        {
+            if (_dropTargetAttached) return;
+            _dropTargetAttached = true;
+            IconDragService.AttachDropTarget(IconContainer, HandleFilesDropped);
+        }
+
+        /// <summary>
+        /// 处理从桌面/资源管理器拖入的文件。
+        /// 如果页面尚未绑定文件夹，自动创建并绑定。
+        /// 拖入成功后删除源文件（"移入"语义）。
+        /// </summary>
+        private void HandleFilesDropped(string[] files)
+        {
+            try
+            {
+                // ★ 确保页面有绑定的文件夹
+                string pageFolder = EnsurePageFolder();
+
+                var existingList = IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var list)
+                    ? list
+                    : new List<CachedIcon>();
+
+                bool addedAny = false;
+                foreach (var filePath in files)
+                {
+                    try
+                    {
+                        if (!File.Exists(filePath)) continue;
+                        string ext = Path.GetExtension(filePath).ToLowerInvariant();
+                        if (ext != ".exe" && ext != ".lnk") continue;
+
+                        // 使用ShortcutHelper统一解析快捷方式
+                        string exePath = ShortcutHelper.ResolveTargetPath(filePath);
+                        string name = ShortcutHelper.GetDisplayName(filePath);
+
+                        // ★ 将源文件移动到页面文件夹
+                        string destPath = Path.Combine(pageFolder, Path.GetFileName(filePath));
+                        if (File.Exists(destPath))
+                        {
+                            string destName = Path.GetFileNameWithoutExtension(filePath);
+                            string destExt = Path.GetExtension(filePath);
+                            destPath = Path.Combine(pageFolder, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                        }
+                        File.Move(filePath, destPath);
+                        Debug.WriteLine($"[IconPage] 文件已移动：{filePath} → {destPath}");
+
+#pragma warning disable CA1416
+                        using var icon = Drawing.Icon.ExtractAssociatedIcon(exePath);
+#pragma warning restore CA1416
+                        if (icon == null) continue;
+                        using var bitmap = icon.ToBitmap();
+                        using var ms = new MemoryStream();
+                        bitmap.Save(ms, DrawingImaging.ImageFormat.Png);
+
+                        existingList.Add(new CachedIcon
+                        {
+                            Name = name,
+                            ExePath = exePath,
+                            FilePath = destPath,    // ★ 使用移动后的路径
+                            IconBytes = ms.ToArray(),
+                        });
+                        addedAny = true;
+                        Debug.WriteLine($"[IconPage] 拖入文件成功：{filePath}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[IconPage] 拖入文件失败：{filePath}，{ex.Message}");
+                    }
+                }
+
+                if (addedAny)
+                {
+                    IconCacheManager.IconData[_pageMeta.Id] = existingList;
+                    // 重新渲染（会重新分配槽位并保存布局）
+                    _ = Dispatcher.InvokeAsync(() => RenderIcons(existingList), DispatcherPriority.Render);
+                    // 持久化图标数据
+                    _ = SaveIconCacheAsync(existingList);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 拖入处理异常：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 确保页面有绑定的文件夹。如果 FolderPath 无效，自动创建并更新 page.json。
+        /// </summary>
+        private string EnsurePageFolder()
+        {
+            string folderPath = _pageMeta.FolderPath ?? string.Empty;
+
+            // 已有有效文件夹
+            if (!string.IsNullOrEmpty(folderPath) && Directory.Exists(folderPath))
+                return folderPath;
+
+            // 创建新文件夹
+            string pagesRoot = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "NiceDockCad", "Pages", _pageMeta.Id);
+            Directory.CreateDirectory(pagesRoot);
+            Debug.WriteLine($"[IconPage] 为页面 {_pageMeta.Id} 创建文件夹：{pagesRoot}");
+
+            // 更新内存中的 meta
+            _pageMeta.FolderPath = pagesRoot;
+
+            // 异步持久化到 page.json
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _configService.SavePageMetaAsync(_pageMeta);
+                    Debug.WriteLine($"[IconPage] 页面 {_pageMeta.Id} FolderPath 已更新为：{pagesRoot}");
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[IconPage] 保存 FolderPath 失败：{ex.Message}");
+                }
+            });
+
+            return pagesRoot;
+        }
+
+        /// <summary>
+        /// 持久化图标缓存到磁盘。
+        /// </summary>
+        private async Task SaveIconCacheAsync(List<CachedIcon> icons)
+        {
+            try
+            {
+                using var cacheMs = new MemoryStream();
+                System.Text.Json.JsonSerializer.Serialize(cacheMs, icons);
+                await _configService.SavePageCacheAsync(_pageMeta.Id, cacheMs.ToArray());
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 保存图标缓存失败：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 在当前已占用的槽位集合中，找到第一个空闲的栅格位置。
+        /// 从左到右、从上到下扫描。
+        /// </summary>
+        private (int Row, int Col) FindNextFreeSlot(HashSet<(int Row, int Col)> occupied)
+        {
+            // 扫描到足够大的范围（最多 100 行）
+            for (int row = 0; row < 100; row++)
+            {
+                for (int col = 0; col < GridColumns; col++)
+                {
+                    if (!occupied.Contains((row, col)))
+                        return (row, col);
+                }
+            }
+            return (0, 0);
+        }
+
+        /// <summary>
+        /// 保存当前图标布局到本地文件（拖拽结束后调用）。
+        /// </summary>
+        private void SaveLayout()
+        {
+            if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var icons))
+            {
+                IconLayoutStore.Save(_pageMeta.Id, icons);
+            }
+        }
+        #endregion
+
+        private async Task RefreshIconsAsync()
+        {
+            RefreshBtn.IsEnabled = false;
+            RefreshBtn.Content = "刷新中...";
+
+            try
+            {
+                // ★ 清除内存缓存，强制重新加载
+                IconCacheManager.IconData.TryRemove(_pageMeta.Id, out _);
+
+                // ★ 刷新=重新扫描文件夹（反映实际文件系统状态）
+                if (!string.IsNullOrEmpty(_pageMeta.FolderPath) && Directory.Exists(_pageMeta.FolderPath))
+                {
+                    var icons = await ScanIconsBackgroundAsync();
+                    if (icons.Count > 0)
+                    {
+                        await Dispatcher.InvokeAsync(() => RenderIcons(icons), DispatcherPriority.Render);
+                        Debug.WriteLine($"[IconPage] 刷新：从文件夹扫描到 {icons.Count} 个图标。PageId={_pageMeta.Id}");
+                        return;
+                    }
+                    // 文件夹为空：也清空页面显示
+                    IconCacheManager.IconData[_pageMeta.Id] = new List<CachedIcon>();
+                    await Dispatcher.InvokeAsync(() => RenderIcons(new List<CachedIcon>()), DispatcherPriority.Render);
+                    Debug.WriteLine($"[IconPage] 刷新：文件夹为空或扫描为空。PageId={_pageMeta.Id}");
+                    return;
+                }
+
+                // ★ 文件夹不可用时，回退到缓存文件恢复
+                byte[]? cacheBytes = await _configService.LoadPageCacheAsync(_pageMeta.Id);
+                if (cacheBytes?.Length > 0)
+                {
+                    try
+                    {
+                        using var ms = new MemoryStream(cacheBytes);
+                        var deserialized = System.Text.Json.JsonSerializer.Deserialize<List<CachedIcon>>(ms);
+                        if (deserialized?.Count > 0)
+                        {
+                            IconCacheManager.IconData[_pageMeta.Id] = deserialized;
+                            await Dispatcher.InvokeAsync(() => RenderIcons(deserialized), DispatcherPriority.Render);
+                            Debug.WriteLine($"[IconPage] 刷新：文件夹不可用，从缓存文件恢复了 {deserialized.Count} 个图标。PageId={_pageMeta.Id}");
+                            return;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[IconPage] 缓存文件反序列化失败：{ex.Message}");
+                    }
+                }
+
+                // ★ 都失败了：渲染空列表
+                await Dispatcher.InvokeAsync(() => RenderIcons(new List<CachedIcon>()), DispatcherPriority.Render);
+            }
+            finally
+            {
+                RefreshBtn.IsEnabled = true;
+                RefreshBtn.Content = "刷新";
+            }
+        }
+
+        /// <summary>
+        /// 整理图标：去重（按 FilePath/Name 定键）+ 紧凑排列（消除空格）+ 重新保存布局。
+        /// </summary>
+        private void OrganizeIcons()
+        {
+            try
+            {
+                if (!IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var icons) || icons.Count == 0)
+                    return;
+
+                // 1. 去重：同 FilePath（或同 Name）只保留一个
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var deduped = new List<CachedIcon>();
+                foreach (var icon in icons)
+                {
+                    string key = icon.FilePath ?? icon.Name;
+                    if (seen.Add(key))
+                        deduped.Add(icon);
+                }
+                int removedCount = icons.Count - deduped.Count;
+
+                // 2. 紧凑排列：从左到右、从上到下，逐格填充
+                for (int i = 0; i < deduped.Count; i++)
+                {
+                    deduped[i].GridRow = i / GridColumns;
+                    deduped[i].GridColumn = i % GridColumns;
+                    deduped[i].OrderIndex = i;
+                }
+
+                // 3. 更新内存缓存
+                IconCacheManager.IconData[_pageMeta.Id] = deduped;
+
+                // 4. 保存布局和图标缓存
+                SaveLayout();
+                _ = SaveIconCacheAsync(deduped);
+
+                // 5. 重新渲染
+                RenderIcons(deduped);
+
+                Debug.WriteLine($"[IconPage] 整理完成：去除 {removedCount} 个重复，保留 {deduped.Count} 个图标。PageId={_pageMeta.Id}");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 整理失败：{ex.Message}");
+            }
+        }
+        #endregion
+
+        #region 辅助方法
+        private void UpdateIconSize()
+        {
+            EmptyTip.FontSize = 12 * _scale;
+            LoadingTip.FontSize = 14 * _scale;
+        }
+
+        /// <summary>
+        /// 创建系统原生风格的图标按钮。
+        /// - 光标：Arrow（非手型，与桌面图标一致）
+        /// - 悬停：半透明白色高亮
+        /// - 单击：选中（蓝色高亮 + 边框），再次单击/点击空白取消选中
+        /// - 双击：打开程序/文件
+        /// - 拖拽：鼠标移动超过阈值后启动
+        /// </summary>
+        private Button CreateIconItem(CachedIcon icon)
+        {
+            var btn = new Button
+            {
+                Width = _itemSize - 10,
+                Height = _itemSize - 10,
+                Margin = new Thickness(5),
+                Padding = new Thickness(0),
+                BorderThickness = new Thickness(0),
+                Background = WinBrush.Transparent,
+                BorderBrush = WinBrush.Transparent,
+                Cursor = Cursors.Arrow,          // ★ 桌面图标风格：箭头光标
+                ToolTip = icon.IsFileSystemItem ? $"{icon.Name}\n{icon.FilePath}" : icon.Name,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Top,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Focusable = true,                 // ★ 可获取焦点以支持选中视觉
+                Tag = icon,
+            };
+
+            var image = new BitmapImage();
+            using (var ms = new MemoryStream(icon.IconBytes))
+            {
+                image.BeginInit();
+                image.CacheOption = BitmapCacheOption.OnLoad;
+                image.StreamSource = ms;
+                image.EndInit();
+                image.Freeze();
+            }
+
+            btn.Content = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Children =
+                {
+                    new WinImage
+                    {
+                        Source = image,
+                        Width = DefaultIconSize * _scale,
+                        Height = DefaultIconSize * _scale,
+                        Stretch = Stretch.Uniform,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    },
+                    new TextBlock
+                    {
+                        Text = icon.Name,
+                        Foreground = WinBrush.White,
+                        FontSize = 12 * _scale,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        TextAlignment = TextAlignment.Center,
+                        Margin = new Thickness(0, 2, 0, 0),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxWidth = _itemSize - 20
+                    }
+                }
+            };
+
+            // ── 悬停高亮（不干扰选中状态） ──
+            btn.MouseEnter += (s, e) =>
+            {
+                if (icon.IsDragging) return;
+                if (_selectedIcon == icon)
+                {
+                    btn.Background = IconSelectedHoverBrush;
+                    btn.BorderBrush = IconSelectedBorderBrush;
+                    btn.BorderThickness = new Thickness(1);
+                }
+                else
+                {
+                    btn.Background = IconHoverBrush;
+                    btn.BorderThickness = new Thickness(0);
+                }
+            };
+            btn.MouseLeave += (s, e) =>
+            {
+                if (icon.IsDragging) return;
+                if (_selectedIcon == icon)
+                    ApplySelectedVisual(btn);
+                else
+                    ApplyNormalVisual(btn);
+            };
+
+            // ── 单击：选中 ──
+            btn.Click += (s, e) =>
+            {
+                if (icon.IsDragging) return;
+                SelectIcon(icon);
+            };
+
+            // ── 双击：打开 ──
+            btn.MouseDoubleClick += (s, e) =>
+            {
+                if (icon.IsDragging) return;
+                e.Handled = true;
+                try
+                {
+                    WinProcess.Start(new ProcessStartInfo
+                    {
+                        FileName = icon.ExePath,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[IconPage] 双击打开失败：{ex.Message}");
+                }
+                IsOpen = false;
+            };
+
+            // ── 右键：Shell 系统菜单 / WPF 回退菜单 ──
+            btn.MouseRightButtonDown += (s, e) =>
+            {
+                if (icon.IsDragging) return;
+                // 右键也触发选中
+                SelectIcon(icon);
+                e.Handled = true;
+                ShowItemContextMenu(btn, icon);
+            };
+
+            // ── 附加拖拽行为 ──
+            AttachDragBehavior(btn, icon);
+
+            return btn;
+        }
+
+        /// <summary>
+        /// 选中图标（单项选择模式）。
+        /// </summary>
+        private void SelectIcon(CachedIcon icon)
+        {
+            // 如果点击已选中的图标，取消选中（toggle 行为）
+            if (_selectedIcon == icon)
+            {
+                DeselectAll();
+                return;
+            }
+
+            // 取消上一个选中
+            if (_selectedIcon != null)
+            {
+                var prevBtn = FindButtonForIcon(_selectedIcon);
+                if (prevBtn != null)
+                    ApplyNormalVisual(prevBtn);
+            }
+
+            // 选中新图标
+            _selectedIcon = icon;
+            var btn = FindButtonForIcon(icon);
+            if (btn != null)
+                ApplySelectedVisual(btn);
+        }
+
+        /// <summary>
+        /// 取消所有选中。
+        /// </summary>
+        private void DeselectAll()
+        {
+            if (_selectedIcon != null)
+            {
+                var btn = FindButtonForIcon(_selectedIcon);
+                if (btn != null)
+                    ApplyNormalVisual(btn);
+                _selectedIcon = null;
+            }
+        }
+
+        /// <summary>
+        /// 应用选中视觉（蓝色半透背景 + 细边框）。
+        /// </summary>
+        private static void ApplySelectedVisual(Button btn)
+        {
+            btn.Background = IconSelectedBrush;
+            btn.BorderBrush = IconSelectedBorderBrush;
+            btn.BorderThickness = new Thickness(1);
+        }
+
+        /// <summary>
+        /// 应用普通视觉（透明背景 + 无边框）。
+        /// </summary>
+        private static void ApplyNormalVisual(Button btn)
+        {
+            btn.Background = WinBrush.Transparent;
+            btn.BorderBrush = WinBrush.Transparent;
+            btn.BorderThickness = new Thickness(0);
+        }
+
+        /// <summary>
+        /// 在 Canvas 子元素中查找指定图标对应的按钮。
+        /// </summary>
+        private Button? FindButtonForIcon(CachedIcon icon)
+        {
+            foreach (UIElement child in IconContainer.Children)
+            {
+                if (child is Button btn && btn.Tag == icon)
+                    return btn;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 为图标按钮附加拖拽行为：鼠标捕获 + RenderTransform 位移 + 槽位吸附 + 持久化 + 拖出到桌面。
+        /// </summary>
+        private void AttachDragBehavior(Button btn, CachedIcon icon)
+        {
+            var allIcons = IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var list)
+                ? list
+                : new List<CachedIcon>();
+
+            var capturedBtn = btn; // ★ 捕获按钮引用（拖出后需从 Canvas 移除）
+            IconDragService.AttachDragBehavior(
+                btn,
+                icon,
+                IconContainer,
+                _pageMeta.Id,
+                _itemSize,
+                _itemSize,
+                GridColumns,
+                allIcons,
+                onDragCompleteSync: () =>
+                {
+                    // ★ 同步部分：移除视觉按钮 + 更新布局
+                    if (!allIcons.Contains(icon))
+                    {
+                        IconContainer.Children.Remove(capturedBtn);
+                        Debug.WriteLine($"[IconPage] 已移除视觉按钮：{icon.Name}");
+                    }
+                    SaveLayout();
+                    UpdateCanvasHeight(allIcons);
+                },
+                onDragCompleteAsync: async () =>
+                {
+                    // ★ 异步部分：持久化图标缓存到磁盘（确保落盘后才返回）
+                    await SaveIconCacheAsync(allIcons.ToList());
+                },
+                onDragOut: () => HandleDragOutToDesktop(icon));
+        }
+
+        /// <summary>
+        /// 拖出到桌面：发起 Shell DragDrop 操作。
+        /// 返回 true 表示用户选择了"移动"操作（需要从列表中移除），false 表示取消或复制。
+        /// </summary>
+        private bool HandleDragOutToDesktop(CachedIcon icon)
+        {
+            try
+            {
+                if (!icon.IsFileSystemItem || string.IsNullOrEmpty(icon.FilePath))
+                    return false;
+
+                var dataObject = new System.Windows.DataObject(DataFormats.FileDrop, new[] { icon.FilePath });
+                // 支持 Copy 和 Move 效果
+                DragDropEffects effect = DragDrop.DoDragDrop(IconContainer, dataObject,
+                    DragDropEffects.Copy | DragDropEffects.Move);
+
+                // Move → 从格子移除（用户拖出到桌面等）
+                // Copy → 保留（用户拖到文件夹复制了一份）
+                // None → 取消
+                return effect == DragDropEffects.Move;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 拖出到桌面失败：{ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 拖拽后更新 Canvas 高度（适应新增行）。
+        /// </summary>
+        private void UpdateCanvasHeight(IList<CachedIcon> icons)
+        {
+            // ★ 至少保持 GridRows 行高度，确保空行可以拖入
+            int maxRow = Math.Max(icons.Any() ? icons.Max(i => i.GridRow) : 0, GridRows - 1);
+            IconContainer.Height = (maxRow + 1) * _itemSize;
+        }
+
+        /// <summary>
+        /// 为格子项弹出上下文菜单。
+        /// - 有真实文件路径 → ShellContextMenuService 弹出系统右键菜单（含第三方扩展）
+        /// - 无文件路径（内置图标） → WPF ContextMenu 回退
+        /// 菜单命令执行后自动刷新页面图标以反映文件系统变化。
+        /// </summary>
+        private void ShowItemContextMenu(Button btn, CachedIcon icon)
+        {
+            if (icon.IsFileSystemItem && !string.IsNullOrEmpty(icon.FilePath) &&
+                (File.Exists(icon.FilePath) || Directory.Exists(icon.FilePath)))
+            {
+                try
+                {
+                    var wpfPoint = btn.PointToScreen(new WinPoint(0, 0));
+                    int screenX = (int)wpfPoint.X;
+                    int screenY = (int)wpfPoint.Y + (int)btn.ActualHeight;
+
+                    // ★ 关键：右键菜单打开期间禁止自动关闭
+                    _suppressAutoClose = true;
+                    CancelCloseDelay();
+
+                    Window? hostWindow = Window.GetWindow(this);
+                    if (hostWindow != null)
+                    {
+                        ShellContextMenuService.ShowContextMenu(
+                            hostWindow,
+                            icon.FilePath,
+                            screenX,
+                            screenY,
+                            () =>
+                            {
+                                // 菜单关闭后恢复自动关闭逻辑，并延迟刷新图标
+                                _suppressAutoClose = false;
+                                _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
+                                {
+                                    try
+                                    {
+                                        await RefreshIconsAsync();
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        Debug.WriteLine($"[IconPage] 右键菜单后刷新失败：{ex.Message}");
+                                    }
+                                }));
+                            });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _suppressAutoClose = false;
+                    Debug.WriteLine($"[IconPage] Shell 菜单弹出失败：{ex.Message}");
+                    ShowFallbackContextMenu(btn, icon);
+                }
+            }
+            else
+            {
+                // WPF 回退菜单
+                _suppressAutoClose = true;
+                CancelCloseDelay();
+                ShowFallbackContextMenu(btn, icon);
+            }
+        }
+
+        /// <summary>
+        /// 当文件不存在 / 不是文件系统对象 / Shell 调用失败时，
+        /// 回退到 WPF 自带的 ContextMenu。
+        /// </summary>
+        private void ShowFallbackContextMenu(Button btn, CachedIcon icon)
+        {
+            var menu = new ContextMenu();
+
+            var openItem = new MenuItem { Header = "打开" };
+            openItem.Click += (s, e) =>
+            {
+                try
+                {
+                    WinProcess.Start(new ProcessStartInfo
+                    {
+                        FileName = icon.ExePath,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[IconPage] 打开文件失败：{ex.Message}");
+                }
+                IsOpen = false;
+            };
+            menu.Items.Add(openItem);
+
+            // WPF ContextMenu 关闭后恢复自动关闭逻辑
+            menu.Closed += (s, e) =>
+            {
+                _suppressAutoClose = false;
+                // 如果鼠标不在页面区域，启动延迟关闭
+                if (!IsMouseOver && !_targetButton.IsMouseOver)
+                {
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () =>
+                    {
+                        await StartCloseDelay();
+                    }));
+                }
+            };
+
+            menu.IsOpen = true;
+        }
+
+        /// <summary>
+        /// 跨页面移动图标：将 icon 从当前页面移动到 targetPageId 对应页面。
+        /// 如果是文件系统对象，会移动文件到目标页面文件夹。
+        /// </summary>
+        private async Task MoveIconToOtherPage(CachedIcon icon, string targetPageId)
+        {
+            try
+            {
+                // 同页面：忽略（防止图标重复）
+                if (targetPageId == _pageMeta.Id)
+                {
+                    Debug.WriteLine($"[IconPage] 跨页面移动跳过（同页面）：{targetPageId}");
+                    return;
+                }
+                // 获取目标页面元数据
+                var targetMeta = await _configService.LoadPageMetaAsync(targetPageId);
+                if (targetMeta == null)
+                {
+                    Debug.WriteLine($"[IconPage] 跨页面移动失败：目标页面 {targetPageId} 不存在");
+                    return;
+                }
+
+                // ★ 确保目标页面有绑定的文件夹（否则后续持久化到错误位置）
+                string targetFolderPath = targetMeta.FolderPath ?? string.Empty;
+                if (string.IsNullOrEmpty(targetFolderPath) || !Directory.Exists(targetFolderPath))
+                {
+                    string pagesRoot = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "NiceDockCad", "Pages", targetPageId);
+                    Directory.CreateDirectory(pagesRoot);
+                    targetFolderPath = pagesRoot;
+                    targetMeta.FolderPath = pagesRoot;
+                    await _configService.SavePageMetaAsync(targetMeta);
+                }
+
+                // ★ 如果有实际文件，将其移动到目标页面文件夹
+                string newFilePath = icon.FilePath ?? string.Empty;
+                if (icon.IsFileSystemItem && !string.IsNullOrEmpty(icon.FilePath) && File.Exists(icon.FilePath))
+                {
+                    string destPath = Path.Combine(targetFolderPath, Path.GetFileName(icon.FilePath));
+                    if (File.Exists(destPath))
+                    {
+                        string destName = Path.GetFileNameWithoutExtension(icon.FilePath);
+                        string destExt = Path.GetExtension(icon.FilePath);
+                        destPath = Path.Combine(targetFolderPath, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                    }
+                    File.Move(icon.FilePath, destPath);
+                    newFilePath = destPath;
+                    Debug.WriteLine($"[IconPage] 跨页面移动文件：{icon.FilePath} → {destPath}");
+                }
+
+                // 准备目标页面的图标列表
+                List<CachedIcon> targetIcons;
+                if (!IconCacheManager.IconData.TryGetValue(targetPageId, out var existing))
+                {
+                    existing = new List<CachedIcon>();
+                    IconCacheManager.IconData[targetPageId] = existing;
+                }
+                targetIcons = existing;
+
+                // 复制图标到目标页面（深拷贝以避免引用问题）
+                var copiedIcon = new CachedIcon
+                {
+                    Name = icon.Name,
+                    ExePath = icon.ExePath,
+                    FilePath = newFilePath,     // ★ 使用移动后的路径
+                    IconBytes = icon.IconBytes,
+                    GridRow = -1,               // 由目标页面的 RenderIcons 分配槽位
+                    GridColumn = -1,
+                    OrderIndex = targetIcons.Count,
+                };
+                targetIcons.Add(copiedIcon);
+
+                // 持久化目标页面图标缓存
+                using var cacheMs = new MemoryStream();
+                System.Text.Json.JsonSerializer.Serialize(cacheMs, targetIcons);
+                await _configService.SavePageCacheAsync(targetPageId, cacheMs.ToArray());
+
+                // 如果目标页面当前打开，刷新其显示
+                if (IconCacheManager.PageInstances.TryGetValue(targetPageId, out var targetPage)
+                    && targetPage.IsOpen && !targetPage.IsDisposed)
+                {
+                    await targetPage.Dispatcher.InvokeAsync(() =>
+                    {
+                        targetPage.RefreshFromCache();
+                    }, DispatcherPriority.Render);
+                }
+
+                Debug.WriteLine($"[IconPage] 图标 '{icon.Name}' 已移动到页面 '{targetMeta.Title ?? targetPageId}'");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 跨页面移动异常：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 从缓存刷新渲染（供跨页面移动后目标页面调用）。
+        /// 外部调用时确保已处于 UI 线程。
+        /// </summary>
+        internal void RefreshFromCache()
+        {
+            if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var icons))
+            {
+                RenderIcons(icons);
+            }
+        }
+
+        /// <summary>
+        /// ★ 外部更新页面绑定的文件夹路径（当 EnsurePageFolderAsync 创建文件夹后同步）。
+        /// 必须 UI 线程调用。
+        /// </summary>
+        internal void UpdatePageFolderPath(string newPath)
+        {
+            if (string.IsNullOrEmpty(newPath)) return;
+            _pageMeta.FolderPath = newPath;
+            Debug.WriteLine($"[IconPage] FolderPath 已同步更新：{newPath}。PageId={_pageMeta.Id}");
+        }
+
+        private void ShowEmptyTip(string message)
+        {
+            EmptyTip.Text = message;
+            EmptyTip.Visibility = Visibility.Visible;
+            LoadingTip.Visibility = Visibility.Collapsed;
+            UpdateIconSize();
+        }
+
+        internal void CancelCloseDelay()
+        {
+            _isClosing = false;
+        }
+
+        internal async Task StartCloseDelay()
+        {
+            if (_isClosing || IsDisposed || _suppressAutoClose) return;
+            _isClosing = true;
+            await Task.Delay(CloseDelayMs);
+            if (_isClosing && !_suppressAutoClose && !_popupHasMouse && !_targetButton.IsMouseOver)
+                IsOpen = false;
+            _isClosing = false;
+        }
+        #endregion
+
+        #region IDisposable
+        public void Dispose()
+        {
+            Dispose(true);
+            GC.SuppressFinalize(this);
+        }
+
+        protected virtual void Dispose(bool disposing)
+        {
+            if (_isClosing) return;
+            _isClosing = true;
+
+            if (disposing)
+            {
+                Debug.WriteLine($"[IconPage] 开始释放，PageId={_pageMeta?.Id}");
+                IsOpen = false;
+
+                // 注销跨页面移动处理器
+                if (_pageMeta != null)
+                    IconDragService.MoveToOtherPageHandlers.TryRemove(_pageMeta.Id, out _);
+
+                if (_closeDelayTimer != null)
+                {
+                    _closeDelayTimer.Stop();
+                    if (_closeDelayTickHandler != null)
+                        _closeDelayTimer.Tick -= _closeDelayTickHandler;
+                    _closeDelayTimer = null;
+                    _closeDelayTickHandler = null;
+                }
+
+                IconContainer?.Children.Clear();
+
+                if (_pageMeta != null && IconCacheManager.PageInstances.TryGetValue(_pageMeta.Id, out var cachedPage))
+                {
+                    if (cachedPage == this)
+                        IconCacheManager.PageInstances.TryRemove(_pageMeta.Id, out _);
+                }
+
+                Debug.WriteLine($"[IconPage] 释放完成，PageId={_pageMeta?.Id}");
+            }
+        }
+
+        ~IconPage() => Dispose(false);
+        #endregion
+    }
+}

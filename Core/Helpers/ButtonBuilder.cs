@@ -1,0 +1,666 @@
+using NiceDockCad.Config;
+using NiceDockCad.Core.ErrorHandling;
+using NiceDockCad.Core.Services;
+using NiceDockCad.Dialogs;
+using NiceDockCad.UI;
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using ConfigPlacementMode = NiceDockCad.Config.PlacementMode;
+using WpfPlacementMode = System.Windows.Controls.Primitives.PlacementMode;
+
+namespace NiceDockCad.Core.Helpers
+{
+    /// <summary>
+    /// 按钮创建助手（集中管理所有按钮构造逻辑，避免MainWindow臃肿）
+    /// 设计原则：模块化、可复用、高效率、低占用
+    /// </summary>
+    public static class ButtonBuilder
+    {
+        public const string DefaultIconPath = "Resources/PageButtons/btn_gray.png";
+
+        // 缓存常用画刷，避免重复创建（内存优化）
+        private static readonly SolidColorBrush MenuBackgroundBrush =
+            new SolidColorBrush(Color.FromRgb(45, 45, 48));
+        private static readonly SolidColorBrush MenuBorderBrush =
+            new SolidColorBrush(Color.FromRgb(85, 85, 85));
+        private static readonly SolidColorBrush DeleteMenuItemBrush =
+            new SolidColorBrush(Color.FromRgb(255, 102, 102));
+        private static readonly SolidColorBrush TransparentBrush = Brushes.Transparent;
+
+        // 毛玻璃按钮画刷
+        private static readonly SolidColorBrush GlassButtonBackground =
+            new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+        private static readonly SolidColorBrush GlassButtonBorder =
+            new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+        private static readonly CornerRadius GlassButtonCorner = new CornerRadius(8);
+
+        // 缓存菜单项样式（性能优化）
+        private static readonly Thickness MenuItemPadding = new Thickness(10, 4, 10, 4);
+        private static readonly Thickness ButtonMargin = new Thickness(0, 0, 20, 0);
+
+        /// <summary>
+        /// 根据尺寸枚举获取按钮像素大小
+        /// </summary>
+        private static (double size, double iconSize, double fontSize) GetButtonDimensions(ButtonSize size)
+        {
+            return size switch
+            {
+                ButtonSize.Small => (48.0, 24.0, 10.0),
+                ButtonSize.Large => (72.0, 40.0, 13.0),
+                _ => (60.0, 32.0, 12.0) // Medium 默认
+            };
+        }
+
+        /// <summary>
+        /// 创建+号添加按钮
+        /// </summary>
+        public static Button? CreateAddButton(Func<Task> onRefresh)
+        {
+            try
+            {
+                var addButton = new Button
+                {
+                    Content = "+",
+                    Width = 40,
+                    Height = 40,
+                    Margin = ButtonMargin,
+                    Background = GlassButtonBackground,
+                    BorderBrush = GlassButtonBorder,
+                    BorderThickness = new Thickness(1),
+                    Foreground = Brushes.White,
+                    FontSize = 20,
+                    Cursor = Cursors.Hand,
+                    Tag = "AddButton",
+                    Padding = new Thickness(0)
+                };
+
+                // 圆形毛玻璃模板
+                var addTemplate = new ControlTemplate(typeof(Button));
+                var border = new FrameworkElementFactory(typeof(Border), "Border");
+                border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+                border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+                border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+                border.SetValue(Border.CornerRadiusProperty, new CornerRadius(20));
+                border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+
+                var addContent = new FrameworkElementFactory(typeof(ContentPresenter));
+                addContent.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+                addContent.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+                border.AppendChild(addContent);
+
+                var addHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+                addHover.Setters.Add(new Setter(Border.BackgroundProperty,
+                    new SolidColorBrush(Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF)), "Border"));
+
+                addTemplate.VisualTree = border;
+                addTemplate.Triggers.Add(addHover);
+                addButton.Template = addTemplate;
+
+                addButton.Click += async (_, __) =>
+                {
+                    var dialog = new AddPageDialog { Owner = Application.Current.MainWindow };
+                    dialog.ShowDialog();
+                    if (dialog.IsConfirmed)
+                        await onRefresh.Invoke();
+                };
+
+                return addButton;
+            }
+            catch (Exception ex)
+            {
+                ErrorCollector.Collect($"添加按钮创建失败：{ex.Message}");
+                return null;
+            }
+        }
+        // ✅ 参数类型明确为 ConfigPlacementMode
+        private static WpfPlacementMode ConvertToWpfPlacement(ConfigPlacementMode placement)
+        {
+            return placement switch
+            {
+                ConfigPlacementMode.Left => WpfPlacementMode.Left,
+                ConfigPlacementMode.Right => WpfPlacementMode.Right,
+                ConfigPlacementMode.Top => WpfPlacementMode.Top,
+                ConfigPlacementMode.Bottom => WpfPlacementMode.Bottom,
+                _ => WpfPlacementMode.Top,
+            };
+        }
+
+        /// <summary>
+        /// 创建页面按钮
+        /// </summary>
+        public static Button? CreatePageButton(
+            PageMeta pageMeta,
+            IConfigService configService,
+            AppConfig appConfig,
+            ButtonSize buttonSize,
+            LayoutCacheService? layoutCache = null,
+            Func<PageMeta, Task>? onEdited = null,
+            Func<Task>? onDeleted = null)
+        {
+            try
+            {
+                var icon = LoadButtonIcon(pageMeta.ButtonIconPath);
+                var btn = CreateBaseButton(pageMeta, icon, buttonSize);
+
+                // 预创建右键菜单（无延迟，消除卡顿）
+                btn.ContextMenu = CreateContextMenu(pageMeta, configService, onEdited, onDeleted);
+                btn.ContextMenu.PlacementTarget = btn;
+                btn.ContextMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                btn.ContextMenu.StaysOpen = true;
+                btn.ContextMenu.IsOpen = false;
+
+                // ★ 注册为拖放目标（页面按钮接受来自桌面/IconPage 的拖入）
+                RegisterAsDropTarget(btn, pageMeta, configService);
+
+                // 绑定悬停逻辑（自动检测无效缓存）
+                BindHoverEvents(btn, pageMeta, configService, appConfig, layoutCache);
+
+
+                return btn;
+            }
+            catch (Exception ex)
+            {
+                ErrorCollector.Collect($"页面[{pageMeta.Id}]按钮创建失败：{ex.Message}");
+                return null;
+            }
+        }
+
+        #region 私有辅助方法
+        private static BitmapSource LoadButtonIcon(string iconPath)
+        {
+            try
+            {
+                var icon = IconHelper.LoadBitmapSource(iconPath);
+                if (icon != null) return icon;
+
+                Debug.WriteLine($"[ButtonBuilder] 图标加载失败，使用默认：{iconPath}");
+                return IconHelper.LoadBitmapSource(DefaultIconPath) ??
+                       IconHelper.CreateTransparentPlaceholder();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ButtonBuilder] 图标加载异常：{ex.Message}");
+                return IconHelper.CreateTransparentPlaceholder();
+            }
+        }
+
+        /// <summary>
+        /// 创建高质量图标 Image（HighQuality 缩放模式，避免模糊）
+        /// </summary>
+        private static Image CreateHighQualityImage(BitmapSource source, double size)
+        {
+            var img = new Image
+            {
+                Source = source,
+                Width = size,
+                Height = size,
+                Stretch = Stretch.UniformToFill,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+            return img;
+        }
+
+        private static Button CreateBaseButton(PageMeta pageMeta, BitmapSource icon, ButtonSize size)
+        {
+            var (btnSize, _, _) = GetButtonDimensions(size);
+            var r = btnSize * 0.15;
+            var cornerRadius = new CornerRadius(r);
+            var glowMargin = 2.0;
+
+            // === 内容层：图片 + RectangleGeometry 精确裁剪四角 ===
+            var image = CreateHighQualityImage(icon, btnSize);
+            var clipGeometry = new RectangleGeometry(new Rect(0, 0, btnSize, btnSize), r, r);
+            var contentBorder = new Border
+            {
+                Width = btnSize,
+                Height = btnSize,
+                CornerRadius = cornerRadius,
+                Child = image,
+                Clip = clipGeometry,
+                ClipToBounds = true
+            };
+
+            var btn = new Button
+            {
+                Width = btnSize,
+                Height = btnSize,
+                Margin = ButtonMargin,
+                Background = GlassButtonBackground,
+                BorderBrush = GlassButtonBorder,
+                BorderThickness = new Thickness(1.5),
+                Cursor = Cursors.Hand,
+                Tag = pageMeta.Id,
+                SnapsToDevicePixels = true,
+                UseLayoutRounding = true,
+                Padding = new Thickness(0),
+                Content = contentBorder
+            };
+
+            // === 模板：Grid[ 光晕Border | 主体Border[ContentPresenter] ] ===
+            // 光晕用略大的圆角 Border + 半透白色 Stroke 模拟"发光"，彻底避免 DropShadowEffect 造成的
+            // 非主对角方向渲染偏差，确保四个角全部圆润。
+            var template = new ControlTemplate(typeof(Button));
+            var rootGrid = new FrameworkElementFactory(typeof(Grid));
+
+            // 光晕层（底层，略大，半透白边框 + 背景）
+            var glowBorder = new FrameworkElementFactory(typeof(Border), "GlowBorder");
+            glowBorder.SetValue(Border.WidthProperty, btnSize + glowMargin * 2);
+            glowBorder.SetValue(Border.HeightProperty, btnSize + glowMargin * 2);
+            glowBorder.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            glowBorder.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
+            glowBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(r + glowMargin));
+            glowBorder.SetValue(Border.BorderBrushProperty,
+                new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)));
+            glowBorder.SetValue(Border.BorderThicknessProperty, new Thickness(glowMargin));
+            glowBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            glowBorder.SetValue(Border.ClipToBoundsProperty, true);
+
+            // 主体层（上层）
+            var mainBorder = new FrameworkElementFactory(typeof(Border), "MainBorder");
+            mainBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            mainBorder.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            mainBorder.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+            mainBorder.SetValue(Border.CornerRadiusProperty, cornerRadius);
+            mainBorder.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+            mainBorder.SetValue(Border.ClipToBoundsProperty, true);
+
+            var contentPresenter = new FrameworkElementFactory(typeof(ContentPresenter));
+            contentPresenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            contentPresenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            mainBorder.AppendChild(contentPresenter);
+
+            rootGrid.AppendChild(glowBorder);
+            rootGrid.AppendChild(mainBorder);
+            template.VisualTree = rootGrid;
+
+            // === 悬停触发器 ===
+            var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            // 主体：背景加深 + 边框增亮
+            hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty,
+                new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
+                "MainBorder"));
+            hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty,
+                new SolidColorBrush(Color.FromArgb(0x65, 0xFF, 0xFF, 0xFF)),
+                "MainBorder"));
+            // 光晕：增亮增厚（模拟悬停发光）
+            hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty,
+                new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
+                "GlowBorder"));
+            hoverTrigger.Setters.Add(new Setter(Border.BorderThicknessProperty,
+                new Thickness(glowMargin + 1),
+                "GlowBorder"));
+            template.Triggers.Add(hoverTrigger);
+
+            btn.Template = template;
+            return btn;
+        }
+
+        private static ContextMenu CreateContextMenu(
+            PageMeta pageMeta,
+            IConfigService configService,
+            Func<PageMeta, Task>? onEdited,
+            Func<Task>? onDeleted)
+        {
+            var contextMenu = new ContextMenu
+            {
+                Background = MenuBackgroundBrush,
+                BorderBrush = MenuBorderBrush,
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(0),
+                MinWidth = 120
+            };
+
+            contextMenu.Items.Add(CreateMenuItem("修改属性", Brushes.White,
+                async (s, e) => await HandleEditClick(pageMeta, configService, onEdited)));
+
+            contextMenu.Items.Add(new Separator
+            {
+                Background = MenuBorderBrush,
+                Margin = new Thickness(0, 2, 0, 2),
+                Height = 1
+            });
+
+            contextMenu.Items.Add(CreateMenuItem("删除", DeleteMenuItemBrush,
+                async (s, e) => await HandleDeleteClick(pageMeta, configService, onDeleted)));
+
+            return contextMenu;
+        }
+
+        private static MenuItem CreateMenuItem(string header, Brush foreground, RoutedEventHandler clickHandler)
+        {
+            var item = new MenuItem
+            {
+                Header = header,
+                Foreground = foreground,
+                Icon = null,
+                Padding = MenuItemPadding,
+                HorizontalContentAlignment = HorizontalAlignment.Left
+            };
+
+            item.Click += clickHandler;
+            return item;
+        }
+
+        private static async Task HandleEditClick(
+            PageMeta pageMeta,
+            IConfigService configService,
+            Func<PageMeta, Task>? onEdited)
+        {
+            var meta = await configService.LoadPageMetaAsync(pageMeta.Id);
+            if (meta == null) return;
+
+            var dialog = new EditPageDialog(meta) { Owner = Application.Current.MainWindow };
+            dialog.ShowDialog();
+
+            if (dialog.IsConfirmed && dialog.UpdatedPage != null && onEdited != null)
+            {
+                await onEdited.Invoke(dialog.UpdatedPage);
+            }
+        }
+
+        private static async Task HandleDeleteClick(
+            PageMeta pageMeta,
+            IConfigService configService,
+            Func<Task>? onDeleted)
+        {
+            var meta = await configService.LoadPageMetaAsync(pageMeta.Id);
+            string title = meta?.Title ?? pageMeta.Id;
+
+            bool confirm = ConfirmDialog.Show(
+                "确认删除",
+                $"确定删除该页面吗？删除后无法恢复。");
+
+            if (!confirm) return;
+
+            var manager = new PageManagerService(configService);
+            bool success = await manager.DeletePageAsync(pageMeta.Id);
+
+            if (success && onDeleted != null)
+            {
+                await onDeleted.Invoke();
+            }
+        }
+
+        /// <summary>
+        /// 绑定悬停事件（零延迟：MouseEnter立即显示，统一触发逻辑）
+        /// 触发逻辑统一：
+        ///   1. 缓存有效 → 立即 IsOpen=true（零延迟）
+        ///   2. 缓存无效/不存在 → 立即 new IconPage + IsOpen=true（零延迟，构造函数轻量无IO）
+        /// 防抖机制：MouseLeave 后 50ms 才关闭，鼠标在按钮和Popup之间移动时不会闪烁
+        /// </summary>
+        private static void BindHoverEvents(
+            Button btn,
+            PageMeta pageMeta,
+            IConfigService configService,
+            AppConfig appConfig,
+            LayoutCacheService? layoutCache)
+        {
+            IconPage? currentIconPage = null;
+
+            btn.MouseEnter += (s, e) =>
+            {
+                if (MainWindow.IsRefreshing)
+                    return;
+
+                // 检查缓存
+                if (IconCacheManager.PageInstances.TryGetValue(pageMeta.Id, out currentIconPage))
+                {
+                    if (currentIconPage.OwnerButton == btn && currentIconPage.OwnerButton.IsVisible)
+                    {
+                        // 缓存命中：同步最新弹出方向，立即显示（零延迟）
+                        currentIconPage.IconPlacement = appConfig.IconPagePlacement;
+                        currentIconPage.CancelCloseDelay();
+                        currentIconPage.IsOpen = true;
+                        return;
+                    }
+                    // 缓存无效（按钮已更换或不可见）：释放旧实例
+                    if (IconCacheManager.PageInstances.TryRemove(pageMeta.Id, out var oldPage))
+                    {
+                        oldPage.Dispose();
+                        Debug.WriteLine($"[IconPage] 释放无效旧实例。PageId={pageMeta.Id}");
+                    }
+                }
+
+                // 缓存未命中：立即创建新实例并显示（零延迟，构造函数无IO）
+                currentIconPage = new IconPage(pageMeta, btn, btn, configService, appConfig, layoutCache);
+                IconCacheManager.PageInstances[pageMeta.Id] = currentIconPage;
+                currentIconPage.IconPlacement = appConfig.IconPagePlacement;
+                currentIconPage.CancelCloseDelay();
+                currentIconPage.IsOpen = true;
+            };
+
+            btn.MouseLeave += async (s, e) =>
+            {
+                if (MainWindow.IsRefreshing)
+                    return;
+
+                if (currentIconPage != null)
+                {
+                    await currentIconPage.StartCloseDelay();
+                    currentIconPage = null;
+                }
+                else if (IconCacheManager.PageInstances.TryGetValue(pageMeta.Id, out var cachedPage))
+                {
+                    await cachedPage.StartCloseDelay();
+                }
+            };
+
+            // 右键点击时关闭IconPage，避免遮挡菜单
+            btn.MouseRightButtonDown += (s, e) =>
+            {
+                if (currentIconPage != null)
+                {
+                    currentIconPage.IsOpen = false;
+                }
+            };
+        }
+        #region 拖放目标注册
+        /// <summary>
+        /// 将页面按钮注册为拖放目标：
+        /// - 从桌面/资源管理器拖入 .exe/.lnk 文件 → 添加到该页面
+        /// - 从 IconPage 内拖拽图标悬停 → 高亮提示（命中检测由 PageButtonDropRegistry 完成）
+        /// </summary>
+        private static void RegisterAsDropTarget(Button btn, PageMeta pageMeta, IConfigService configService)
+        {
+            // 注册到全局命中检测注册表
+            PageButtonDropRegistry.Register(btn, pageMeta.Id, (files) =>
+            {
+                _ = HandleFilesDroppedOnButton(pageMeta.Id, files, configService);
+            });
+
+            // WPF 拖放事件（处理从桌面/资源管理器拖入的文件）
+            btn.AllowDrop = true;
+
+            btn.DragOver += (s, e) =>
+            {
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    e.Effects = DragDropEffects.Copy;
+                    PageButtonDropRegistry.SetHighlight(pageMeta.Id, true);
+                }
+                else
+                {
+                    e.Effects = DragDropEffects.None;
+                }
+                e.Handled = true;
+            };
+
+            btn.DragLeave += (s, e) =>
+            {
+                PageButtonDropRegistry.SetHighlight(pageMeta.Id, false);
+            };
+
+            btn.Drop += (s, e) =>
+            {
+                PageButtonDropRegistry.SetHighlight(pageMeta.Id, false);
+                if (e.Data.GetDataPresent(DataFormats.FileDrop))
+                {
+                    var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                    if (files != null && files.Length > 0)
+                    {
+                        _ = HandleFilesDroppedOnButton(pageMeta.Id, files, configService);
+                    }
+                }
+                e.Handled = true;
+            };
+
+            // 按钮卸载时注销
+            btn.Unloaded += (s, e) =>
+            {
+                PageButtonDropRegistry.Unregister(btn);
+            };
+        }
+
+        /// <summary>
+        /// 处理拖入到页面按钮的文件：解析 .exe/.lnk，提取图标，添加到页面缓存并刷新显示。
+        /// 如果页面尚未绑定文件夹，自动在 %LOCALAPPDATA%\NiceDockCad\Pages\{pageId}\ 创建并绑定。
+        /// 拖入成功后删除源文件（实现"移入"语��，而非"复制"）。
+        /// </summary>
+        private static async Task HandleFilesDroppedOnButton(
+            string pageId, string[] files, IConfigService configService)
+        {
+            try
+            {
+                // ★ 确保页面有绑定的文件夹
+                string pageFolder = await EnsurePageFolderAsync(pageId, configService);
+
+                List<CachedIcon> existingList;
+                if (!IconCacheManager.IconData.TryGetValue(pageId, out var list))
+                {
+                    list = new List<CachedIcon>();
+                    IconCacheManager.IconData[pageId] = list;
+                }
+                existingList = list;
+
+                bool addedAny = false;
+                var filesToDelete = new List<string>(); // 待删除的源文件
+
+                foreach (var filePath in files)
+                {
+                    try
+                    {
+                        if (!File.Exists(filePath)) continue;
+                        string ext = Path.GetExtension(filePath).ToLowerInvariant();
+                        if (ext != ".exe" && ext != ".lnk") continue;
+
+                        // 使用ShortcutHelper统一解析快捷方式
+                        string exePath = ShortcutHelper.ResolveTargetPath(filePath);
+                        string name = ShortcutHelper.GetDisplayName(filePath);
+
+                        // ★ 将源文件移动到页面文件夹（而非仅仅读取）
+                        string destPath = Path.Combine(pageFolder, Path.GetFileName(filePath));
+                        // 防止同名冲突
+                        if (File.Exists(destPath))
+                        {
+                            string destName = Path.GetFileNameWithoutExtension(filePath);
+                            string destExt = Path.GetExtension(filePath);
+                            destPath = Path.Combine(pageFolder, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                        }
+                        File.Move(filePath, destPath);
+                        Debug.WriteLine($"[ButtonBuilder] 文件已移动：{filePath} → {destPath}");
+
+                        using var icon = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
+                        if (icon == null) continue;
+                        using var bitmap = icon.ToBitmap();
+                        using var ms = new MemoryStream();
+                        bitmap.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+
+                        existingList.Add(new CachedIcon
+                        {
+                            Name = name,
+                            ExePath = exePath,
+                            FilePath = destPath,    // ★ 使用移动后的路径
+                            IconBytes = ms.ToArray(),
+                        });
+                        addedAny = true;
+                        Debug.WriteLine($"[ButtonBuilder] 拖入到页面 {pageId}：{filePath}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[ButtonBuilder] 拖入文件失败 {filePath}：{ex.Message}");
+                    }
+                }
+
+                if (addedAny)
+                {
+                    // 持久化图标缓存
+                    using var cacheMs = new MemoryStream();
+                    System.Text.Json.JsonSerializer.Serialize(cacheMs, existingList);
+                    await configService.SavePageCacheAsync(pageId, cacheMs.ToArray());
+
+                    // ★ 如果该页面 IconPage 存在（即使正在关闭延迟中），强制打开并刷新
+                    if (IconCacheManager.PageInstances.TryGetValue(pageId, out var page)
+                        && !page.IsDisposed)
+                    {
+                        await page.Dispatcher.InvokeAsync(() =>
+                        {
+                            page.CancelCloseDelay();
+                            page.IsOpen = true;
+                            page.RefreshFromCache();
+                        }, System.Windows.Threading.DispatcherPriority.Render);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ButtonBuilder] 拖入处理异常：{ex.Message}");
+            }
+        }
+        #endregion
+
+        /// <summary>
+        /// 确保页面有绑定的文件夹。
+        /// 如果 FolderPath 无效，自动在 %LOCALAPPDATA%\NiceDockCad\Pages\{pageId}\ 创建并保存 page.json。
+        /// </summary>
+        /// <returns>页面文件夹的绝对路径</returns>
+        private static async Task<string> EnsurePageFolderAsync(string pageId, IConfigService configService)
+        {
+            // 1. 加载页面元数据
+            var meta = await configService.LoadPageMetaAsync(pageId);
+            string folderPath = meta?.FolderPath ?? string.Empty;
+
+            // 2. 如果已有有效文件夹，直接返回
+            if (!string.IsNullOrEmpty(folderPath) && Directory.Exists(folderPath))
+            {
+                Debug.WriteLine($"[ButtonBuilder] 页面 {pageId} 已有绑定文件夹：{folderPath}");
+                return folderPath;
+            }
+
+            // 3. 创建新文件夹
+            string pagesRoot = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "NiceDockCad", "Pages", pageId);
+            System.IO.Directory.CreateDirectory(pagesRoot);
+            Debug.WriteLine($"[ButtonBuilder] 为页面 {pageId} 创建文件夹：{pagesRoot}");
+
+            // 4. 更新 page.json
+            if (meta != null)
+            {
+                meta.FolderPath = pagesRoot;
+                await configService.SavePageMetaAsync(meta);
+                Debug.WriteLine($"[ButtonBuilder] 页面 {pageId} 的 FolderPath 已更新为：{pagesRoot}");
+
+                // ★ 同步更新已打开的 IconPage 实例的 _pageMeta（否则其 Refresh 会读到旧的空 FolderPath）
+                if (IconCacheManager.PageInstances.TryGetValue(pageId, out var openPage)
+                    && openPage is UI.IconPage iconPage)
+                {
+                    iconPage.UpdatePageFolderPath(pagesRoot);
+                }
+            }
+
+            return pagesRoot;
+        }
+
+        #endregion
+    }
+}

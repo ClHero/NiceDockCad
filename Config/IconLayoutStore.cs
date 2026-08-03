@@ -1,0 +1,109 @@
+using NiceDockCad.Core.Helpers;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+
+namespace NiceDockCad.Config
+{
+    /// <summary>
+    /// 图标布局持久化存储。
+    /// 以 FilePath 为稳定键，保存每个图标的 GridRow / GridColumn / OrderIndex。
+    /// 存储路径：%LOCALAPPDATA%\NiceDockCad\Config\icon_layout_{pageId}.json
+    /// </summary>
+    public static class IconLayoutStore
+    {
+        private static readonly JsonSerializerOptions _jsonOptions = new()
+        {
+            WriteIndented = false,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        };
+
+        /// <summary>布局条目：FilePath → (Row, Col, Order)</summary>
+        private class LayoutEntry
+        {
+            public string Key { get; set; } = string.Empty;
+            public int Row { get; set; }
+            public int Col { get; set; }
+            public int Order { get; set; }
+        }
+
+        private static string GetFilePath(string pageId)
+        {
+            string dir = Path.Combine(PathHelper.AppDataDir, "Config");
+            Directory.CreateDirectory(dir);
+            return Path.Combine(dir, $"icon_layout_{SanitizeFileName(pageId)}.json");
+        }
+
+        private static string SanitizeFileName(string name)
+        {
+            foreach (char c in Path.GetInvalidFileNameChars())
+                name = name.Replace(c, '_');
+            return name;
+        }
+
+        /// <summary>
+        /// 保存指定页面的图标布局。
+        /// </summary>
+        public static void Save(string pageId, IEnumerable<CachedIcon> icons)
+        {
+            try
+            {
+                var entries = icons.Select(icon => new LayoutEntry
+                {
+                    Key = icon.FilePath ?? icon.Name, // fallback: 用 Name 做键
+                    Row = icon.GridRow,
+                    Col = icon.GridColumn,
+                    Order = icon.OrderIndex,
+                }).ToList();
+
+                string json = JsonSerializer.Serialize(entries, _jsonOptions);
+                File.WriteAllText(GetFilePath(pageId), json);
+                Debug.WriteLine($"[IconLayoutStore] 已保存布局，PageId={pageId}，图标数={entries.Count}");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconLayoutStore] 保存布局失败：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 加载指定页面的图标布局。返回以 Key 为索引的字典。
+        /// 若文件不存在或格式错误，返回空字典（回退到默认排列）。
+        /// </summary>
+        public static Dictionary<string, (int Row, int Col, int Order)> Load(string pageId)
+        {
+            try
+            {
+                string path = GetFilePath(pageId);
+                if (!File.Exists(path))
+                {
+                    Debug.WriteLine($"[IconLayoutStore] 布局文件不存在，回退默认排列。PageId={pageId}");
+                    return new Dictionary<string, (int, int, int)>();
+                }
+
+                string json = File.ReadAllText(path);
+                var entries = JsonSerializer.Deserialize<List<LayoutEntry>>(json, _jsonOptions);
+                if (entries == null || entries.Count == 0)
+                    return new Dictionary<string, (int, int, int)>();
+
+                var dict = new Dictionary<string, (int, int, int)>();
+                foreach (var entry in entries)
+                {
+                    if (!string.IsNullOrEmpty(entry.Key))
+                        dict[entry.Key] = (entry.Row, entry.Col, entry.Order);
+                }
+
+                Debug.WriteLine($"[IconLayoutStore] 已加载布局，PageId={pageId}，条目数={dict.Count}");
+                return dict;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconLayoutStore] 加载布局失败，回退默认排列：{ex.Message}");
+                return new Dictionary<string, (int, int, int)>();
+            }
+        }
+    }
+}

@@ -1,0 +1,89 @@
+<!-- UI/IconPage.xaml -->
+<Popup x:Class="NiceDockCad.UI.IconPage"
+       xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+       xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+       AllowsTransparency="True"
+       Placement="Absolute"
+       PlacementTarget="{Binding RelativeSource={RelativeSource Self}}"
+       StaysOpen="True"
+       PopupAnimation="None"
+       Focusable="False">
+    <!-- 固定尺寸边框：6×6视口，内容可滚动，滚动条完全隐藏 -->
+    <Border x:Name="RootBorder"
+            CornerRadius="8"
+            Padding="20">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- 顶部区域：左侧占位，右侧整理+刷新按钮 -->
+            <Grid Grid.Row="0" Margin="0,-10,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0"
+                           Text=" "
+                           Foreground="#AAFFFFFF"
+                           FontSize="12"
+                           VerticalAlignment="Center"/>
+                <Button x:Name="OrganizeBtn"
+                        Grid.Column="1"
+                        Content="整理"
+                        Width="60"
+                        Height="24"
+                        Margin="0,0,6,0"
+                        Background="#33555555"
+                        Foreground="White"
+                        BorderBrush="#66555555"
+                        Cursor="Hand"/>
+                <Button x:Name="RefreshBtn"
+                        Grid.Column="2"
+                        Content="刷新"
+                        Width="60"
+                        Height="24"
+                        Background="#33555555"
+                        Foreground="White"
+                        BorderBrush="#66555555"
+                        Cursor="Hand"/>
+            </Grid>
+
+            <!-- 图标区域：Canvas 绝对定位，支持自由拖动 + 槽位吸附重排 -->
+            <ScrollViewer Grid.Row="1"
+                          x:Name="IconScrollViewer"
+                          VerticalScrollBarVisibility="Hidden"
+                          HorizontalScrollBarVisibility="Disabled"
+                          CanContentScroll="False"
+                          PanningMode="VerticalOnly">
+                <Canvas x:Name="IconContainer"
+                        ClipToBounds="True"
+                        VerticalAlignment="Top"
+                        HorizontalAlignment="Center"
+                        Background="Transparent"/>
+            </ScrollViewer>
+
+            <!-- 加载中提示（骨架屏：空框弹出后、图标加载前显示） -->
+            <TextBlock x:Name="LoadingTip"
+                       Grid.Row="1"
+                       Text="加载中..."
+                       Foreground="#66FFFFFF"
+                       FontSize="14"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       Visibility="Visible"/>
+
+            <!-- 空状态提示（仅当无图标时显示） -->
+            <TextBlock x:Name="EmptyTip"
+                       Grid.Row="1"
+                       Text="文件夹为空，点击刷新或添加程序"
+                       Foreground="#AAFFFFFF"
+                       FontSize="12"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       Visibility="Collapsed"/>
+        </Grid>
+    </Border>
+</Popup>

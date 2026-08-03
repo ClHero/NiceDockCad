@@ -1,0 +1,23 @@
+# .NET build output
+bin/
+obj/
+*.exe
+*.dll
+*.pdb
+
+# VS
+.vs/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+
+# 小程序
+dist/
+unpackage/
+node_modules/
+
+# OS
+.DS_Store
+Thumbs.db

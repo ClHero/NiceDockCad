@@ -1,0 +1,154 @@
+using System.Collections.ObjectModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using NiceDockCad.Config;
+using NiceDockCad.Core.Services;
+
+namespace NiceDockCad.Dialogs
+{
+    /// <summary>
+    /// 页面列表项ViewModel
+    /// </summary>
+    public class PageListItem
+    {
+        public string Id { get; set; } = string.Empty;
+        public string Title { get; set; } = string.Empty;
+        public string FolderPath { get; set; } = string.Empty;
+        public ImageSource? IconSource { get; set; }
+    }
+
+    public partial class ManagePagesDialog : Window
+    {
+        private readonly AppConfig _appConfig;
+        private readonly IConfigService _configService;
+        private readonly IconCacheService _iconCache;
+        private readonly ObservableCollection<PageListItem> _items = new();
+
+        public event Action? PagesChanged;
+
+        public ManagePagesDialog(AppConfig appConfig, IConfigService configService, IconCacheService iconCache)
+        {
+            InitializeComponent();
+            _appConfig = appConfig;
+            _configService = configService;
+            _iconCache = iconCache;
+
+            PagesListBox.ItemsSource = _items;
+            _ = LoadPagesAsync();
+        }
+
+        private async Task LoadPagesAsync()
+        {
+            _items.Clear();
+            foreach (var pageId in _appConfig.PagesOrder)
+            {
+                var meta = await _configService.LoadPageMetaAsync(pageId);
+                if (meta == null) continue;
+
+                var item = new PageListItem
+                {
+                    Id = pageId,
+                    Title = meta.Title,
+                    FolderPath = meta.FolderPath
+                };
+
+                // 加载按钮图标
+                if (!string.IsNullOrEmpty(meta.ButtonIconPath))
+                {
+                    item.IconSource = Core.Helpers.IconHelper.LoadBitmapSource(meta.ButtonIconPath);
+                }
+
+                _items.Add(item);
+            }
+        }
+
+        private async void MoveUp_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not string id) return;
+            int index = _appConfig.PagesOrder.IndexOf(id);
+            if (index <= 0) return;
+
+            _appConfig.PagesOrder.RemoveAt(index);
+            _appConfig.PagesOrder.Insert(index - 1, id);
+            await _configService.SaveAppConfigAsync(_appConfig);
+            RefreshListOrder();
+            PagesChanged?.Invoke();
+        }
+
+        private async void MoveDown_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not string id) return;
+            int index = _appConfig.PagesOrder.IndexOf(id);
+            if (index < 0 || index >= _appConfig.PagesOrder.Count - 1) return;
+
+            _appConfig.PagesOrder.RemoveAt(index);
+            _appConfig.PagesOrder.Insert(index + 1, id);
+            await _configService.SaveAppConfigAsync(_appConfig);
+            RefreshListOrder();
+            PagesChanged?.Invoke();
+        }
+
+        private void RefreshListOrder()
+        {
+            // 按PagesOrder顺序重排列表
+            var ordered = _appConfig.PagesOrder
+                .Select(id => _items.FirstOrDefault(i => i.Id == id))
+                .Where(i => i != null)
+                .ToList();
+
+            _items.Clear();
+            foreach (var item in ordered)
+                _items.Add(item!);
+        }
+
+        private async void Edit_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not string id) return;
+            var meta = await _configService.LoadPageMetaAsync(id);
+            if (meta == null) return;
+
+            var dialog = new EditPageDialog(meta);
+            dialog.Owner = this;
+            if (dialog.ShowDialog() == true && dialog.IsConfirmed && dialog.UpdatedPage != null)
+            {
+                await _configService.SavePageMetaAsync(dialog.UpdatedPage);
+                await LoadPagesAsync();
+                PagesChanged?.Invoke();
+            }
+        }
+
+        private async void Delete_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button btn || btn.Tag is not string id) return;
+
+            // 获取页面标题用于确认提示（与 ButtonBuilder.HandleDeleteClick 一致）
+            var meta = await _configService.LoadPageMetaAsync(id);
+            string title = meta?.Title ?? id;
+
+            bool confirm = ConfirmDialog.Show(
+                "确认删除",
+                $"确定删除该页面吗？删除后无法恢复。");
+
+            if (!confirm) return;
+
+            // 统一使用 PageManagerService 执行删除（与主界面右键删除共用同一逻辑）
+            var manager = new PageManagerService(_configService);
+            bool success = await manager.DeletePageAsync(id);
+
+            if (success)
+            {
+                // 同步内存中的 AppConfig（与 MainWindow 共享同一对象引用，无需重新从文件加载）
+                _appConfig.PagesOrder.Remove(id);
+                _iconCache.ClearAllCache();
+                await LoadPagesAsync();
+                PagesChanged?.Invoke();
+            }
+        }
+
+        private void DoneBtn_Click(object sender, RoutedEventArgs e)
+        {
+            Close();
+        }
+    }
+}
