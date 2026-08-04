@@ -81,6 +81,9 @@ namespace NiceDockCad.Dialogs
 
             ShowAddButtonCheck.IsChecked = _config.ShowAddButton;
 
+            // 开机自启（默认未勾选；从配置读取持久化状态）
+            AutoStartCheck.IsChecked = _config.AutoStart;
+
             // 透明度滑块初始化
             MainOpacitySlider.Value = _config.MainWindowOpacity;
             PopupOpacitySlider.Value = _config.PopupOpacity;
@@ -96,6 +99,32 @@ namespace NiceDockCad.Dialogs
 
             ShowAddButtonCheck.Checked += (_, _) => { _config.ShowAddButton = true; SaveAndNotify(); };
             ShowAddButtonCheck.Unchecked += (_, _) => { _config.ShowAddButton = false; SaveAndNotify(); };
+
+            AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
+            AutoStartCheck.Unchecked += (_, _) => ApplyAutoStart(false);
+        }
+
+        /// <summary>
+        /// 应用开机自启设置：写入/删除注册表 Run 项，并持久化配置。
+        /// 若注册表操作失败，回滚勾选状态并提示用户，保证 UI 与实际行为一致。
+        /// </summary>
+        private void ApplyAutoStart(bool enable)
+        {
+            bool ok = AutoStartHelper.SetAutoStart(enable);
+            if (!ok)
+            {
+                // 操作失败：回滚勾选状态与配置，避免 UI 与实际行为不一致
+                _config.AutoStart = !enable;
+                AutoStartCheck.IsChecked = !enable;
+                MessageBox.Show(
+                    enable ? "启用开机自启失败，请检查注册表权限后重试。"
+                           : "取消开机自启失败，请检查注册表权限后重试。",
+                    "开机自启", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            _config.AutoStart = enable;
+            SaveAndNotify();
         }
 
         /// <summary>

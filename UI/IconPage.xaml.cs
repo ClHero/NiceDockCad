@@ -1,11 +1,13 @@
 using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
 using NiceDockCad.Core.Services;
+using NiceDockCad.Dialogs;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -14,13 +16,12 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using System.Runtime.InteropServices;
 using Drawing = System.Drawing;
 using DrawingImaging = System.Drawing.Imaging;
-using WinProcess = System.Diagnostics.Process;
-using WinPoint = System.Windows.Point;
 using WinBrush = System.Windows.Media.Brushes;
 using WinImage = System.Windows.Controls.Image;
+using WinPoint = System.Windows.Point;
+using WinProcess = System.Diagnostics.Process;
 using WpfPlacementMode = System.Windows.Controls.Primitives.PlacementMode;
 
 
@@ -1206,20 +1207,20 @@ namespace NiceDockCad.UI
                 else
                 {
                     // 没有关联的文件夹：提示用户
-                    MessageBox.Show(
+                    ConfirmDialog.Show(
+                        "打开文件夹",
                         "当前页面尚未关联文件夹。\n\n" +
                         "您可以：\n" +
-                        "1. 在页面按钮右键菜单中选择「修改属性」来设置文件夹路径\n" +
+                        "1. 选择「修改属性」来设置文件夹路径\n" +
                         "2. 直接将文件/文件夹拖入此页面，系统将自动创建并关联文件夹",
-                        "打开文件夹",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Information);
+                        showCancel: false);
                 }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[IconPage] 打开文件夹失败：{ex.Message}");
-                MessageBox.Show($"打开文件夹失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ConfirmDialog.Show("打开文件夹", $"打开文件夹失败：{ex.Message}", showCancel: false);
+
             }
         }
 

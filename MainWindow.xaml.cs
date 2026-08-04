@@ -172,6 +172,9 @@ namespace NiceDockCad
                 await _layoutCache.LoadAsync();
                 EnsureConfigDefaults();
 
+                // 同步开机自启注册表状态与配置一致（保证重启后勾选状态与实际行为一致）
+                NiceDockCad.Core.Helpers.AutoStartHelper.SyncRegistryWithConfig(_appConfig.AutoStart);
+
                 // 应用外观设置
                 _skinService.ApplyMainBackground(GlassBorder, _appConfig);
                 _dragService.IsEnabled = !_appConfig.IsLocked;

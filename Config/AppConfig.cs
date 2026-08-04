@@ -87,6 +87,12 @@ namespace NiceDockCad.Config
         public bool IsLocked { get; set; } = false;
 
         /// <summary>
+        /// 是否开机自启（默认未勾选）
+        /// 通过写入注册表 HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run 实现
+        /// </summary>
+        public bool AutoStart { get; set; } = false;
+
+        /// <summary>
         /// 当前激活的皮肤 ID（对应 SkinCatalog.BuiltInSkins 中的 Id）
         /// </summary>
         public string ActiveSkinId { get; set; } = "default";

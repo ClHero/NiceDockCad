@@ -37,11 +37,7 @@
                     <GroupBox Header="主界面">
                         <StackPanel Margin="8">
                             <CheckBox x:Name="ShowAddButtonCheck" Content="显示新增页面 + 按钮" IsChecked="True"/>
-                            <CheckBox x:Name="AutoStartCheck" Content="开机自启" IsEnabled="False">
-                                <CheckBox.ToolTip>
-                                    <ToolTip>后续版本支持</ToolTip>
-                                </CheckBox.ToolTip>
-                            </CheckBox>
+                            <CheckBox x:Name="AutoStartCheck" Content="开机自启"/>
                         </StackPanel>
                     </GroupBox>
                 </StackPanel>
