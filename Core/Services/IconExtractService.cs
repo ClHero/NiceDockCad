@@ -167,8 +167,11 @@ namespace NiceDockCad.Core.Services
                 var shfi = new SHFILEINFO();
                 uint flags = SHGFI_ICON | (iconSize >= 32 ? SHGFI_LARGEICON : SHGFI_SMALLICON);
 
-                // 对不存在的文件（如lnk指向的目标可能不存在）加上USEFILEATTRIBUTES
-                if (!File.Exists(filePath))
+                // 对不存在的文件/文件夹加上USEFILEATTRIBUTES（如lnk指向的目标可能不存在）
+                // 注意：文件夹虽然 File.Exists 返回 false，但它是实际存在的，不需要加这个标志
+                bool fileExists = File.Exists(filePath);
+                bool dirExists = Directory.Exists(filePath);
+                if (!fileExists && !dirExists)
                     flags |= SHGFI_USEFILEATTRIBUTES;
 
                 var result = SHGetFileInfo(filePath, FILE_ATTRIBUTE_NORMAL, ref shfi,

@@ -14,6 +14,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using System.Runtime.InteropServices;
 using Drawing = System.Drawing;
 using DrawingImaging = System.Drawing.Imaging;
 using WinProcess = System.Diagnostics.Process;
@@ -97,6 +98,132 @@ namespace NiceDockCad.UI
         public Config.PlacementMode IconPlacement { get; set; } = Config.PlacementMode.Top;
         #endregion
 
+        #region Win32 文件拖放（解决 AllowsTransparency=True 的 Popup 不支持 OLE 拖放）
+        // AllowsTransparency=True 的 Popup 使用分层窗口（WS_EX_LAYERED），
+        // WPF 的 AllowDrop（OLE 拖放）在分层窗口上不生效，导致从桌面/资源管理器拖入文件失败。
+        // 解决方案：通过 DragAcceptFiles + WM_DROPFILES 实现 Win32 级别的文件拖放。
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "DragQueryFileW")]
+        private static extern uint DragQueryFile(IntPtr hDrop, uint iFile, IntPtr lpszFile, uint cch);
+
+        [DllImport("shell32.dll")]
+        private static extern void DragAcceptFiles(IntPtr hWnd, bool fAccept);
+
+        [DllImport("shell32.dll")]
+        private static extern void DragFinish(IntPtr hDrop);
+
+        private const int WM_DROPFILES = 0x0233;
+
+        private HwndSource? _fileDropHwndSource;
+
+        /// <summary>
+        /// 在 Popup 的 HwndSource 上注册 DragAcceptFiles，并挂钩 WM_DROPFILES 消息。
+        /// </summary>
+        private void SetupFileDropSupport()
+        {
+            try
+            {
+                _fileDropHwndSource = PresentationSource.FromVisual(RootBorder) as HwndSource;
+                if (_fileDropHwndSource == null)
+                {
+                    // HwndSource 尚未就绪，延迟重试
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+                    {
+                        var src = PresentationSource.FromVisual(RootBorder) as HwndSource;
+                        if (src != null)
+                        {
+                            _fileDropHwndSource = src;
+                            DragAcceptFiles(src.Handle, true);
+                            src.AddHook(FileDropWndProc);
+                        }
+                    }));
+                    return;
+                }
+
+                DragAcceptFiles(_fileDropHwndSource.Handle, true);
+                _fileDropHwndSource.AddHook(FileDropWndProc);
+                Debug.WriteLine("[IconPage] Win32 文件拖放已注册");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 注册文件拖放失败：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 清理 Win32 文件拖放注册。
+        /// </summary>
+        private void CleanupFileDropSupport()
+        {
+            try
+            {
+                if (_fileDropHwndSource != null)
+                {
+                    DragAcceptFiles(_fileDropHwndSource.Handle, false);
+                    _fileDropHwndSource.RemoveHook(FileDropWndProc);
+                    _fileDropHwndSource = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 清理文件拖放失败：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// WM_DROPFILES 消息处理：从 hDrop 提取文件路径列表，转发给 HandleFilesDropped。
+        /// </summary>
+        private IntPtr FileDropWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == WM_DROPFILES)
+            {
+                IntPtr hDrop = wParam;
+                try
+                {
+                    var fileList = new List<string>();
+
+                    // 查询文件数量
+                    uint count = DragQueryFile(hDrop, 0xFFFFFFFF, IntPtr.Zero, 0);
+
+                    for (uint i = 0; i < count; i++)
+                    {
+                        // 查询文件路径长度
+                        uint len = DragQueryFile(hDrop, i, IntPtr.Zero, 0);
+                        // 分配缓冲区（Unicode: 2 bytes/char + null terminator）
+                        IntPtr buffer = Marshal.AllocHGlobal((int)(len + 1) * 2);
+                        try
+                        {
+                            DragQueryFile(hDrop, i, buffer, len + 1);
+                            string? path = Marshal.PtrToStringUni(buffer, (int)len);
+                            if (!string.IsNullOrEmpty(path))
+                                fileList.Add(path);
+                        }
+                        finally
+                        {
+                            Marshal.FreeHGlobal(buffer);
+                        }
+                    }
+
+                    if (fileList.Count > 0)
+                    {
+                        Debug.WriteLine($"[IconPage] WM_DROPFILES 收到 {fileList.Count} 个文件");
+                        HandleFilesDropped(fileList.ToArray());
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[IconPage] WM_DROPFILES 处理失败：{ex.Message}");
+                }
+                finally
+                {
+                    DragFinish(hDrop);
+                }
+                handled = true;
+            }
+            return IntPtr.Zero;
+        }
+        #endregion
+
         #region 构造函数（零延迟：禁止任何IO或耗时操作）
         public IconPage(
             PageMeta pageMeta,
@@ -148,6 +275,7 @@ namespace NiceDockCad.UI
             _closeDelayTimer.Tick += _closeDelayTickHandler;
 
             // 事件绑定（不再使用 Popup 级 MouseEnter/Leave，改用 RootBorder 级以解决 AllowsTransparency 不可靠问题）
+            OpenFolderBtn.Click += (s, e) => OpenFolder();
             OrganizeBtn.Click += (s, e) => OrganizeIcons();
             RefreshBtn.Click += async (s, e) => {
                 EmptyTip.Visibility = Visibility.Collapsed;
@@ -191,7 +319,13 @@ namespace NiceDockCad.UI
                     // 再次打开：先秒开缓存数据，同时后台静默刷新
                     _ = SilentRefreshAsync();
                 }
+
+                // 3. ★ 注册 Win32 文件拖放（解决 AllowsTransparency=True 不支持 OLE 拖放）
+                SetupFileDropSupport();
             };
+
+            // Closed事件：清理 Win32 文件拖放注册
+            Closed += (s, e) => CleanupFileDropSupport();
 
             OwnerButton.Unloaded += (s, e) => Dispose();
 
@@ -448,15 +582,16 @@ namespace NiceDockCad.UI
 
             try
             {
+                // ★ 在扫描前捕获旧列表引用（ScanIconsBackgroundAsync 可能替换 IconCacheManager 中的列表，
+                // 如果在扫描后读取，currentIcons 和 newIcons 会指向同一列表，hasChanged 永远为 false）
+                List<CachedIcon>? oldIcons = null;
+                if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var oldCached))
+                    oldIcons = oldCached;
+
                 // 后台扫描文件夹
                 var newIcons = await ScanIconsBackgroundAsync();
 
-                // 获取当前缓存数据用于比较
-                List<CachedIcon>? currentIcons = null;
-                if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var cached))
-                    currentIcons = cached;
-
-                bool hasChanged = HasIconListChanged(currentIcons, newIcons);
+                bool hasChanged = HasIconListChanged(oldIcons, newIcons);
 
                 if (hasChanged)
                 {
@@ -630,6 +765,40 @@ namespace NiceDockCad.UI
 
                 if (icons.Count > 0)
                 {
+                    // ★ 保留原列表引用：当 keys 不变时，不替换 IconCacheManager 中的列表，
+                    // 只更新已有对象的 IconBytes。这避免了拖拽回调闭包中的引用相等性失效
+                    // （Remove(icon) 用引用比较，如果列表被替换为新对象则移除失败 → 幽灵图标）
+                    if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var existing))
+                    {
+                        var existingKeys = existing
+                            .Select(i => i.FilePath ?? i.Name)
+                            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        var newKeys = icons
+                            .Select(i => i.FilePath ?? i.Name)
+                            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+
+                        if (existingKeys.SequenceEqual(newKeys, StringComparer.OrdinalIgnoreCase))
+                        {
+                            // Keys 一致：更新已有对象的 IconBytes，保留列表引用不变
+                            foreach (var newIcon in icons)
+                            {
+                                string key = newIcon.FilePath ?? newIcon.Name;
+                                var match = existing.FirstOrDefault(i =>
+                                    string.Equals(i.FilePath ?? i.Name, key,
+                                        StringComparison.OrdinalIgnoreCase));
+                                if (match != null && !ReferenceEquals(match.IconBytes, newIcon.IconBytes))
+                                {
+                                    match.IconBytes = newIcon.IconBytes;
+                                }
+                            }
+                            // 返回已有列表（保持引用一致性）
+                            return existing;
+                        }
+                    }
+
+                    // Keys 不同（文件增减）：替换列表并持久化
                     IconCacheManager.IconData[_pageMeta.Id] = icons;
                     using var cacheMs = new MemoryStream();
                     System.Text.Json.JsonSerializer.Serialize(cacheMs, icons);
@@ -657,7 +826,10 @@ namespace NiceDockCad.UI
             {
                 LoadingTip.Visibility = Visibility.Collapsed;
                 EmptyTip.Visibility = Visibility.Visible;
-                IconContainer.Height = 0;
+                // ★ 保持最小高度，确保空页面也能接收拖放
+                IconContainer.Height = GridRows * _itemSize;
+                // ★ 确保拖放目标已注册
+                AttachDropTargetIfNeeded();
                 return;
             }
 
@@ -746,6 +918,12 @@ namespace NiceDockCad.UI
         {
             try
             {
+                Debug.WriteLine($"[IconPage] HandleFilesDropped 被调用，拖入 {files.Length} 个文件/文件夹");
+                foreach (var f in files)
+                {
+                    Debug.WriteLine($"[IconPage]   - {f}");
+                }
+
                 // ★ 确保页面有绑定的文件夹
                 string pageFolder = EnsurePageFolder();
 
@@ -758,46 +936,91 @@ namespace NiceDockCad.UI
                 {
                     try
                     {
-                        if (!File.Exists(filePath)) continue;
-                        string ext = Path.GetExtension(filePath).ToLowerInvariant();
-                        if (ext != ".exe" && ext != ".lnk") continue;
+                        bool isFile = File.Exists(filePath);
+                        bool isDir = Directory.Exists(filePath);
+                        if (!isFile && !isDir) continue;
 
-                        // 使用ShortcutHelper统一解析快捷方式
-                        string exePath = ShortcutHelper.ResolveTargetPath(filePath);
-                        string name = ShortcutHelper.GetDisplayName(filePath);
+                        string name;
+                        string exePath;
+                        string destPath;
 
-                        // ★ 将源文件移动到页面文件夹
-                        string destPath = Path.Combine(pageFolder, Path.GetFileName(filePath));
-                        if (File.Exists(destPath))
+                        // 先计算目标路径
+                        string itemName = Path.GetFileName(filePath.TrimEnd(Path.DirectorySeparatorChar));
+                        destPath = Path.Combine(pageFolder, itemName);
+
+                        if (isFile)
                         {
-                            string destName = Path.GetFileNameWithoutExtension(filePath);
-                            string destExt = Path.GetExtension(filePath);
-                            destPath = Path.Combine(pageFolder, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                            if (File.Exists(destPath))
+                            {
+                                string destName = Path.GetFileNameWithoutExtension(filePath);
+                                string destExt = Path.GetExtension(filePath);
+                                destPath = Path.Combine(pageFolder, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                            }
                         }
-                        File.Move(filePath, destPath);
-                        Debug.WriteLine($"[IconPage] 文件已移动：{filePath} → {destPath}");
+                        else // 文件夹
+                        {
+                            if (Directory.Exists(destPath))
+                            {
+                                destPath = Path.Combine(pageFolder, $"{itemName}_{Guid.NewGuid():N[..8]}");
+                            }
+                        }
 
-#pragma warning disable CA1416
-                        using var icon = Drawing.Icon.ExtractAssociatedIcon(exePath);
-#pragma warning restore CA1416
-                        if (icon == null) continue;
-                        using var bitmap = icon.ToBitmap();
-                        using var ms = new MemoryStream();
-                        bitmap.Save(ms, DrawingImaging.ImageFormat.Png);
+                        // ★ 先提取图标（从源路径提取），失败则用占位图标
+                        var iconBytes = _iconExtractService.ExtractIconPng(filePath, 32);
+                        if (iconBytes == null)
+                        {
+                            iconBytes = IconExtractService.GeneratePlaceholderIcon(32);
+                            Debug.WriteLine($"[IconPage] 图标提取失败，使用占位图标：{filePath}");
+                        }
+
+                        // ★ 再移动文件/文件夹
+                        if (isFile)
+                        {
+                            File.Move(filePath, destPath);
+                            Debug.WriteLine($"[IconPage] 文件已移动：{filePath} → {destPath}");
+                        }
+                        else
+                        {
+                            Directory.Move(filePath, destPath);
+                            Debug.WriteLine($"[IconPage] 文件夹已移动：{filePath} → {destPath}");
+                        }
+
+                        // 设置名称和路径
+                        var ext = Path.GetExtension(destPath).ToLowerInvariant();
+                        if (ext == ".lnk")
+                        {
+                            // 快捷方式：解析目标路径，显示快捷方式名称
+                            exePath = ShortcutHelper.ResolveTargetPath(destPath);
+                            name = ShortcutHelper.GetDisplayName(destPath);
+                            if (string.IsNullOrEmpty(name))
+                                name = Path.GetFileNameWithoutExtension(destPath);
+                        }
+                        else if (isDir)
+                        {
+                            // 文件夹
+                            name = Path.GetFileName(destPath.TrimEnd(Path.DirectorySeparatorChar));
+                            exePath = destPath;
+                        }
+                        else
+                        {
+                            // 普通文件：显示完整文件名（含扩展名）
+                            name = Path.GetFileName(destPath);
+                            exePath = destPath;
+                        }
 
                         existingList.Add(new CachedIcon
                         {
                             Name = name,
                             ExePath = exePath,
                             FilePath = destPath,    // ★ 使用移动后的路径
-                            IconBytes = ms.ToArray(),
+                            IconBytes = iconBytes,
                         });
                         addedAny = true;
-                        Debug.WriteLine($"[IconPage] 拖入文件成功：{filePath}");
+                        Debug.WriteLine($"[IconPage] 拖入成功：{filePath}");
                     }
                     catch (Exception ex)
                     {
-                        Debug.WriteLine($"[IconPage] 拖入文件失败：{filePath}，{ex.Message}");
+                        Debug.WriteLine($"[IconPage] 拖入失败：{filePath}，{ex.Message}");
                     }
                 }
 
@@ -957,6 +1180,46 @@ namespace NiceDockCad.UI
             {
                 RefreshBtn.IsEnabled = true;
                 RefreshBtn.Content = "刷新";
+            }
+        }
+
+        /// <summary>
+        /// 打开关联的文件夹。
+        /// 如果没有关联的文件夹，提示用户添加文件夹或移入图标将自动创建文件夹。
+        /// </summary>
+        private void OpenFolder()
+        {
+            try
+            {
+                string folderPath = _pageMeta.FolderPath ?? string.Empty;
+
+                if (!string.IsNullOrEmpty(folderPath) && Directory.Exists(folderPath))
+                {
+                    // 有关联的文件夹：在资源管理器中打开
+                    WinProcess.Start(new ProcessStartInfo
+                    {
+                        FileName = folderPath,
+                        UseShellExecute = true
+                    });
+                    Debug.WriteLine($"[IconPage] 打开文件夹：{folderPath}");
+                }
+                else
+                {
+                    // 没有关联的文件夹：提示用户
+                    MessageBox.Show(
+                        "当前页面尚未关联文件夹。\n\n" +
+                        "您可以：\n" +
+                        "1. 在页面按钮右键菜单中选择「修改属性」来设置文件夹路径\n" +
+                        "2. 直接将文件/文件夹拖入此页面，系统将自动创建并关联文件夹",
+                        "打开文件夹",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 打开文件夹失败：{ex.Message}");
+                MessageBox.Show($"打开文件夹失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -1252,15 +1515,32 @@ namespace NiceDockCad.UI
                         // 直接操作 IconCacheManager.IconData，解决 allIcons 与内存缓存引用不一致的问题
                         if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var currentIcons))
                         {
-                            // 从内存缓存中移除（Remove 是幂等的，重复调用无副作用）
-                            currentIcons.Remove(icon);
-
-                            // 重新排列剩余图标（填补空位，从左到右、从上到下）
-                            for (int i = 0; i < currentIcons.Count; i++)
+                            // ★ 按键移除（FilePath/Name），而非引用移除
+                            // 当 SilentRefreshAsync/ScanIconsBackgroundAsync 替换了列表中的对象时，
+                            // currentIcons 中的对象与 icon 不是同一个引用，Remove(icon) 会静默失败，
+                            // 导致 RenderIcons 渲染了应被移除的图标 → 幽灵图标
+                            string iconKey = icon.FilePath ?? icon.Name;
+                            bool removed = false;
+                            for (int i = currentIcons.Count - 1; i >= 0; i--)
                             {
-                                currentIcons[i].GridRow = i / GridColumns;
-                                currentIcons[i].GridColumn = i % GridColumns;
-                                currentIcons[i].OrderIndex = i;
+                                string key = currentIcons[i].FilePath ?? currentIcons[i].Name;
+                                if (string.Equals(key, iconKey, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    currentIcons.RemoveAt(i);
+                                    removed = true;
+                                    break; // 只移除一个
+                                }
+                            }
+
+                            if (removed)
+                            {
+                                // 重新排列剩余图标（填补空位，从左到右、从上到下）
+                                for (int i = 0; i < currentIcons.Count; i++)
+                                {
+                                    currentIcons[i].GridRow = i / GridColumns;
+                                    currentIcons[i].GridColumn = i % GridColumns;
+                                    currentIcons[i].OrderIndex = i;
+                                }
                             }
 
                             // 重新渲染所有图标（自动保存布局 + 更新画布高度）
@@ -1441,6 +1721,10 @@ namespace NiceDockCad.UI
         {
             try
             {
+                Debug.WriteLine($"[IconPage] MoveIconToOtherPage 被调用，图标：{icon.Name}，目标页面：{targetPageId}");
+                Debug.WriteLine($"[IconPage]   FilePath: {icon.FilePath}");
+                Debug.WriteLine($"[IconPage]   IsFileSystemItem: {icon.IsFileSystemItem}");
+
                 // 同页面：忽略（防止图标重复）
                 if (targetPageId == _pageMeta.Id)
                 {
@@ -1468,20 +1752,41 @@ namespace NiceDockCad.UI
                     await _configService.SavePageMetaAsync(targetMeta);
                 }
 
-                // ★ 如果有实际文件，将其移动到目标页面文件夹
+                // ★ 如果有实际文件/文件夹，将其移动到目标页面文件夹
                 string newFilePath = icon.FilePath ?? string.Empty;
-                if (icon.IsFileSystemItem && !string.IsNullOrEmpty(icon.FilePath) && File.Exists(icon.FilePath))
+                if (icon.IsFileSystemItem && !string.IsNullOrEmpty(icon.FilePath))
                 {
-                    string destPath = Path.Combine(targetFolderPath, Path.GetFileName(icon.FilePath));
-                    if (File.Exists(destPath))
+                    bool isFile = File.Exists(icon.FilePath);
+                    bool isDir = Directory.Exists(icon.FilePath);
+
+                    if (isFile || isDir)
                     {
-                        string destName = Path.GetFileNameWithoutExtension(icon.FilePath);
-                        string destExt = Path.GetExtension(icon.FilePath);
-                        destPath = Path.Combine(targetFolderPath, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                        string itemName = Path.GetFileName(icon.FilePath.TrimEnd(Path.DirectorySeparatorChar));
+                        string destPath = Path.Combine(targetFolderPath, itemName);
+
+                        if (isFile)
+                        {
+                            if (File.Exists(destPath))
+                            {
+                                string destName = Path.GetFileNameWithoutExtension(icon.FilePath);
+                                string destExt = Path.GetExtension(icon.FilePath);
+                                destPath = Path.Combine(targetFolderPath, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                            }
+                            File.Move(icon.FilePath, destPath);
+                            newFilePath = destPath;
+                            Debug.WriteLine($"[IconPage] 跨页面移动文件：{icon.FilePath} → {destPath}");
+                        }
+                        else // 文件夹
+                        {
+                            if (Directory.Exists(destPath))
+                            {
+                                destPath = Path.Combine(targetFolderPath, $"{itemName}_{Guid.NewGuid():N[..8]}");
+                            }
+                            Directory.Move(icon.FilePath, destPath);
+                            newFilePath = destPath;
+                            Debug.WriteLine($"[IconPage] 跨页面移动文件夹：{icon.FilePath} → {destPath}");
+                        }
                     }
-                    File.Move(icon.FilePath, destPath);
-                    newFilePath = destPath;
-                    Debug.WriteLine($"[IconPage] 跨页面移动文件：{icon.FilePath} → {destPath}");
                 }
 
                 // 准备目标页面的图标列表
@@ -1494,10 +1799,15 @@ namespace NiceDockCad.UI
                 targetIcons = existing;
 
                 // 复制图标到目标页面（深拷贝以避免引用问题）
+                // ★ 对于普通文件/文件夹，ExePath 和 FilePath 相同，移动后都要更新
+                // ★ 对于快捷方式（.lnk），ExePath 是目标路径，移动 .lnk 文件后目标路径不变
+                bool isLnk = Path.GetExtension(icon.FilePath ?? string.Empty).Equals(".lnk", StringComparison.OrdinalIgnoreCase);
+                string newExePath = isLnk ? icon.ExePath : newFilePath;
+
                 var copiedIcon = new CachedIcon
                 {
                     Name = icon.Name,
-                    ExePath = icon.ExePath,
+                    ExePath = newExePath,          // ★ 快捷方式保持原目标路径，其他使用新路径
                     FilePath = newFilePath,     // ★ 使用移动后的路径
                     IconBytes = icon.IconBytes,
                     GridRow = -1,               // 由目标页面的 RenderIcons 分配槽位
@@ -1591,6 +1901,10 @@ namespace NiceDockCad.UI
             if (disposing)
             {
                 Debug.WriteLine($"[IconPage] 开始释放，PageId={_pageMeta?.Id}");
+
+                // ★ 清理 Win32 文件拖放注册
+                CleanupFileDropSupport();
+
                 IsOpen = false;
 
                 // 注销跨页面移动处理器

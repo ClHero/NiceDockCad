@@ -6,20 +6,28 @@ namespace NiceDockCad.Dialogs
     {
         public bool IsConfirmed { get; private set; } = false;
 
-        public ConfirmDialog(string title, string message)
+        public ConfirmDialog(string title, string message, bool showCancel = true)
         {
             InitializeComponent();
             TxtTitle.Text = title;
             TxtMessage.Text = message;
             Owner = Application.Current.MainWindow;
+
+            // 单按钮模式（用于信息/错误提示）：隐藏"取消"，确认按钮居中且去掉右侧间距
+            if (!showCancel)
+            {
+                BtnCancel.Visibility = Visibility.Collapsed;
+                BtnConfirm.Margin = new Thickness(0);
+            }
         }
 
         /// <summary>
         /// 静态便捷方法，全项目通用
         /// </summary>
-        public static bool Show(string title, string message)
+        /// <param name="showCancel">是否显示"取消"按钮。信息/错误提示传 false，确认型操作保持默认 true。</param>
+        public static bool Show(string title, string message, bool showCancel = true)
         {
-            var dialog = new ConfirmDialog(title, message);
+            var dialog = new ConfirmDialog(title, message, showCancel);
             dialog.ShowDialog();
             return dialog.IsConfirmed;
         }

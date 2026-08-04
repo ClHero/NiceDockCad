@@ -26,15 +26,6 @@ namespace NiceDockCad.Core.Helpers
     {
         public const string DefaultIconPath = "Resources/PageButtons/btn_gray.png";
 
-        // 缓存常用画刷，避免重复创建（内存优化）
-        private static readonly SolidColorBrush MenuBackgroundBrush =
-            new SolidColorBrush(Color.FromRgb(45, 45, 48));
-        private static readonly SolidColorBrush MenuBorderBrush =
-            new SolidColorBrush(Color.FromRgb(85, 85, 85));
-        private static readonly SolidColorBrush DeleteMenuItemBrush =
-            new SolidColorBrush(Color.FromRgb(255, 102, 102));
-        private static readonly SolidColorBrush TransparentBrush = Brushes.Transparent;
-
         // 毛玻璃按钮画刷
         private static readonly SolidColorBrush GlassButtonBackground =
             new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
@@ -42,8 +33,7 @@ namespace NiceDockCad.Core.Helpers
             new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
         private static readonly CornerRadius GlassButtonCorner = new CornerRadius(8);
 
-        // 缓存菜单项样式（性能优化）
-        private static readonly Thickness MenuItemPadding = new Thickness(10, 4, 10, 4);
+        // 缓存按钮样式（性能优化）
         private static readonly Thickness ButtonMargin = new Thickness(0, 0, 20, 0);
 
         /// <summary>
@@ -283,23 +273,8 @@ namespace NiceDockCad.Core.Helpers
             rootGrid.AppendChild(mainBorder);
             template.VisualTree = rootGrid;
 
-            // === 悬停触发器 ===
-            var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            // 主体：背景加深 + 边框增亮
-            hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty,
-                new SolidColorBrush(Color.FromArgb(0x38, 0xFF, 0xFF, 0xFF)),
-                "MainBorder"));
-            hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty,
-                new SolidColorBrush(Color.FromArgb(0x65, 0xFF, 0xFF, 0xFF)),
-                "MainBorder"));
-            // 光晕：增亮增厚（模拟悬停发光）
-            hoverTrigger.Setters.Add(new Setter(Border.BorderBrushProperty,
-                new SolidColorBrush(Color.FromArgb(0x55, 0xFF, 0xFF, 0xFF)),
-                "GlowBorder"));
-            hoverTrigger.Setters.Add(new Setter(Border.BorderThicknessProperty,
-                new Thickness(glowMargin + 1),
-                "GlowBorder"));
-            template.Triggers.Add(hoverTrigger);
+            // 注：悬停放大效果改由 BindHoverEvents 中的 PageButtonDropRegistry.SetHighlight 统一处理，
+            // 与"拖拽图标进入页面按钮"的表现形式完全一致（放大10% + 蓝色高亮），故此处不再设置模板触发器。
 
             btn.Template = template;
             return btn;
@@ -311,40 +286,68 @@ namespace NiceDockCad.Core.Helpers
             Func<PageMeta, Task>? onEdited,
             Func<Task>? onDeleted)
         {
-            var contextMenu = new ContextMenu
-            {
-                Background = MenuBackgroundBrush,
-                BorderBrush = MenuBorderBrush,
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(0),
-                MinWidth = 120
-            };
+            // ★ 使用与主界面右键菜单一致的默认样式（不设置自定义背景/边框，保持系统原生外观）
+            var contextMenu = new ContextMenu();
 
-            contextMenu.Items.Add(CreateMenuItem("修改属性", Brushes.White,
+            contextMenu.Items.Add(CreateMenuItem("打开文件夹",
+                (s, e) => HandleOpenFolderClick(pageMeta)));
+
+            contextMenu.Items.Add(new Separator());
+
+            contextMenu.Items.Add(CreateMenuItem("修改属性",
                 async (s, e) => await HandleEditClick(pageMeta, configService, onEdited)));
 
-            contextMenu.Items.Add(new Separator
-            {
-                Background = MenuBorderBrush,
-                Margin = new Thickness(0, 2, 0, 2),
-                Height = 1
-            });
+            contextMenu.Items.Add(new Separator());
 
-            contextMenu.Items.Add(CreateMenuItem("删除", DeleteMenuItemBrush,
+            contextMenu.Items.Add(CreateMenuItem("删除",
                 async (s, e) => await HandleDeleteClick(pageMeta, configService, onDeleted)));
 
             return contextMenu;
         }
 
-        private static MenuItem CreateMenuItem(string header, Brush foreground, RoutedEventHandler clickHandler)
+        /// <summary>
+        /// 处理"打开文件夹"菜单点击
+        /// </summary>
+        private static void HandleOpenFolderClick(PageMeta pageMeta)
+        {
+            try
+            {
+                string folderPath = pageMeta.FolderPath ?? string.Empty;
+
+                if (!string.IsNullOrEmpty(folderPath) && Directory.Exists(folderPath))
+                {
+                    // 有关联的文件夹：在资源管理器中打开
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = folderPath,
+                        UseShellExecute = true
+                    });
+                    Debug.WriteLine($"[ButtonBuilder] 打开文件夹：{folderPath}");
+                }
+                else
+                {
+                    // 没有关联的文件夹：提示用户（使用与删除确认弹窗一致的自定义样式）
+                    ConfirmDialog.Show(
+                        "打开文件夹",
+                        "当前页面尚未关联文件夹。\n\n" +
+                        "您可以：\n" +
+                        "1. 选择「修改属性」来设置文件夹路径\n" +
+                        "2. 直接将文件/文件夹拖入此页面，系统将自动创建并关联文件夹",
+                        showCancel: false);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ButtonBuilder] 打开文件夹失败：{ex.Message}");
+                ConfirmDialog.Show("打开文件夹", $"打开文件夹失败：{ex.Message}", showCancel: false);
+            }
+        }
+
+        private static MenuItem CreateMenuItem(string header, RoutedEventHandler clickHandler)
         {
             var item = new MenuItem
             {
-                Header = header,
-                Foreground = foreground,
-                Icon = null,
-                Padding = MenuItemPadding,
-                HorizontalContentAlignment = HorizontalAlignment.Left
+                Header = header
             };
 
             item.Click += clickHandler;
@@ -412,6 +415,9 @@ namespace NiceDockCad.Core.Helpers
                 if (MainWindow.IsRefreshing)
                     return;
 
+                // 悬停放大10% + 蓝色高亮，与"拖拽图标进入页面按钮"表现形式完全一致
+                PageButtonDropRegistry.SetHighlight(pageMeta.Id, true);
+
                 // 检查缓存
                 if (IconCacheManager.PageInstances.TryGetValue(pageMeta.Id, out currentIconPage))
                 {
@@ -444,6 +450,9 @@ namespace NiceDockCad.Core.Helpers
                 if (MainWindow.IsRefreshing)
                     return;
 
+                // 取消悬停放大，恢复原始尺寸与外观
+                PageButtonDropRegistry.SetHighlight(pageMeta.Id, false);
+
                 if (currentIconPage != null)
                 {
                     await currentIconPage.StartCloseDelay();
@@ -467,7 +476,7 @@ namespace NiceDockCad.Core.Helpers
         #region 拖放目标注册
         /// <summary>
         /// 将页面按钮注册为拖放目标：
-        /// - 从桌面/资源管理器拖入 .exe/.lnk 文件 → 添加到该页面
+        /// - 从桌面/资源管理器拖入文件/文件夹 → 添加到该页面
         /// - 从 IconPage 内拖拽图标悬停 → 高亮提示（命中检测由 PageButtonDropRegistry 完成）
         /// </summary>
         private static void RegisterAsDropTarget(Button btn, PageMeta pageMeta, IConfigService configService)
@@ -543,44 +552,90 @@ namespace NiceDockCad.Core.Helpers
                 existingList = list;
 
                 bool addedAny = false;
-                var filesToDelete = new List<string>(); // 待删除的源文件
+                var iconExtractService = new IconExtractService();
 
                 foreach (var filePath in files)
                 {
                     try
                     {
-                        if (!File.Exists(filePath)) continue;
-                        string ext = Path.GetExtension(filePath).ToLowerInvariant();
-                        if (ext != ".exe" && ext != ".lnk") continue;
+                        bool isFile = File.Exists(filePath);
+                        bool isDir = Directory.Exists(filePath);
+                        if (!isFile && !isDir) continue;
 
-                        // 使用ShortcutHelper统一解析快捷方式
-                        string exePath = ShortcutHelper.ResolveTargetPath(filePath);
-                        string name = ShortcutHelper.GetDisplayName(filePath);
+                        string name;
+                        string exePath;
+                        string destPath;
 
-                        // ★ 将源文件移动到页面文件夹（而非仅仅读取）
-                        string destPath = Path.Combine(pageFolder, Path.GetFileName(filePath));
-                        // 防止同名冲突
-                        if (File.Exists(destPath))
+                        // 计算目标路径
+                        string itemName = Path.GetFileName(filePath.TrimEnd(Path.DirectorySeparatorChar));
+                        destPath = Path.Combine(pageFolder, itemName);
+
+                        if (isFile)
                         {
-                            string destName = Path.GetFileNameWithoutExtension(filePath);
-                            string destExt = Path.GetExtension(filePath);
-                            destPath = Path.Combine(pageFolder, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                            if (File.Exists(destPath))
+                            {
+                                string destName = Path.GetFileNameWithoutExtension(filePath);
+                                string destExt = Path.GetExtension(filePath);
+                                destPath = Path.Combine(pageFolder, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
+                            }
                         }
-                        File.Move(filePath, destPath);
-                        Debug.WriteLine($"[ButtonBuilder] 文件已移动：{filePath} → {destPath}");
+                        else // 文件夹
+                        {
+                            if (Directory.Exists(destPath))
+                            {
+                                destPath = Path.Combine(pageFolder, $"{itemName}_{Guid.NewGuid():N[..8]}");
+                            }
+                        }
 
-                        using var icon = System.Drawing.Icon.ExtractAssociatedIcon(exePath);
-                        if (icon == null) continue;
-                        using var bitmap = icon.ToBitmap();
-                        using var ms = new MemoryStream();
-                        bitmap.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                        // ★ 提取图标（从源路径提取），失败则用占位图标
+                        var iconBytes = iconExtractService.ExtractIconPng(filePath, 32);
+                        if (iconBytes == null)
+                        {
+                            iconBytes = IconExtractService.GeneratePlaceholderIcon(32);
+                            Debug.WriteLine($"[ButtonBuilder] 图标提取失败，使用占位图标：{filePath}");
+                        }
+
+                        // ★ 移动文件/文件夹
+                        if (isFile)
+                        {
+                            File.Move(filePath, destPath);
+                            Debug.WriteLine($"[ButtonBuilder] 文件已移动：{filePath} → {destPath}");
+                        }
+                        else
+                        {
+                            Directory.Move(filePath, destPath);
+                            Debug.WriteLine($"[ButtonBuilder] 文件夹已移动：{filePath} → {destPath}");
+                        }
+
+                        // 设置名称和路径
+                        var ext = Path.GetExtension(destPath).ToLowerInvariant();
+                        if (ext == ".lnk")
+                        {
+                            // 快捷方式：解析目标路径，显示快捷方式名称
+                            exePath = ShortcutHelper.ResolveTargetPath(destPath);
+                            name = ShortcutHelper.GetDisplayName(destPath);
+                            if (string.IsNullOrEmpty(name))
+                                name = Path.GetFileNameWithoutExtension(destPath);
+                        }
+                        else if (isDir)
+                        {
+                            // 文件夹
+                            name = Path.GetFileName(destPath.TrimEnd(Path.DirectorySeparatorChar));
+                            exePath = destPath;
+                        }
+                        else
+                        {
+                            // 普通文件：显示完整文件名（含扩展名）
+                            name = Path.GetFileName(destPath);
+                            exePath = destPath;
+                        }
 
                         existingList.Add(new CachedIcon
                         {
                             Name = name,
                             ExePath = exePath,
                             FilePath = destPath,    // ★ 使用移动后的路径
-                            IconBytes = ms.ToArray(),
+                            IconBytes = iconBytes,
                         });
                         addedAny = true;
                         Debug.WriteLine($"[ButtonBuilder] 拖入到页面 {pageId}：{filePath}");

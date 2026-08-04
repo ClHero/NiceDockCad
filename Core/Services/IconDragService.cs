@@ -141,7 +141,15 @@ namespace NiceDockCad.Core.Services
             {
                 if (e.Data.GetDataPresent(DataFormats.FileDrop))
                 {
-                    e.Effects = DragDropEffects.Copy;
+                    // 根据按键状态决定效果：Shift=移动，Ctrl=复制，默认=移动
+                    if ((e.KeyStates & DragDropKeyStates.ControlKey) != 0)
+                    {
+                        e.Effects = DragDropEffects.Copy;
+                    }
+                    else
+                    {
+                        e.Effects = DragDropEffects.Move;
+                    }
                 }
                 else
                 {
@@ -256,9 +264,8 @@ namespace NiceDockCad.Core.Services
             if (outsideX || outsideY)
             {
                 // 先检查鼠标是否在其他页面按钮上
-                Point screenPos = btn.PointToScreen(new Point(0, 0));
-                screenPos.X += mouseInCanvas.X;
-                screenPos.Y += mouseInCanvas.Y;
+                // 修复：使用 Canvas 坐标转屏幕坐标，避免叠加按钮偏移导致命中检测失败
+                Point screenPos = state.Canvas.PointToScreen(mouseInCanvas);
 
                 if (PageButtonDropRegistry.HitTest(screenPos, out var targetPageId, out _)
                     && targetPageId != state.SourcePageId)
@@ -360,13 +367,14 @@ namespace NiceDockCad.Core.Services
                 if (state.HasMoved)
                 {
                     // ★ 检查鼠标是否在另一个页面按钮上（跨页面移动）
-                    Point screenPos = btn.PointToScreen(new Point(0, 0));
+                    // 修复：PointToScreen 已包含 Canvas.Left/Top + RenderTransform，
+                    // 原代码额外叠加 finalX/finalY 导致坐标偏移、命中检测失败
+                    Point mouseScreenPos = state.Canvas.PointToScreen(e.GetPosition(state.Canvas));
+                    // finalX/finalY 表示拖拽后图标在 Canvas 中的位置，用于 SnapToSlot
                     double finalX = state.OriginalCanvasPos.X + (state.Translate?.X ?? 0);
                     double finalY = state.OriginalCanvasPos.Y + (state.Translate?.Y ?? 0);
-                    screenPos.X += finalX;
-                    screenPos.Y += finalY;
 
-                    if (PageButtonDropRegistry.HitTest(screenPos, out var targetPageId, out _)
+                    if (PageButtonDropRegistry.HitTest(mouseScreenPos, out var targetPageId, out _)
                         && targetPageId != state.SourcePageId
                         && MoveToOtherPageHandlers.TryGetValue(state.SourcePageId, out var moveHandler))
                     {
