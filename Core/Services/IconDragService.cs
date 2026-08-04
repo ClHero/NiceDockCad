@@ -376,12 +376,25 @@ namespace NiceDockCad.Core.Services
                         var capturedOnCompleteSync = state.OnDragCompleteSync;
                         var capturedOnCompleteAsync = state.OnDragCompleteAsync;
 
-                        // 清理拖拽状态（不重置位置，因为按钮马上要被移除）
+                        // 完整清理拖拽状态和视觉（先重置视觉再移除按钮，避免半透明/放大/偏移残留）
                         state.IsDragging = false;
                         state.Icon.IsDragging = false;
+                        state.IsMousePressed = false;
                         Mouse.Capture(null);
                         Mouse.OverrideCursor = state.OldCursor;
                         Panel.SetZIndex(btn, state.OldZIndex);
+                        Keyboard.ClearFocus();
+                        btn.Opacity = state.OldOpacity;
+                        if (state.Scale != null)
+                        {
+                            state.Scale.ScaleX = 1.0;
+                            state.Scale.ScaleY = 1.0;
+                        }
+                        if (state.Translate != null)
+                        {
+                            state.Translate.X = 0;
+                            state.Translate.Y = 0;
+                        }
 
                         // ★ 立即从源列表移除并更新UI（不等目标端文件操作完成）
                         capturedAllIcons.Remove(capturedIcon);

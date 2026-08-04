@@ -38,6 +38,40 @@ namespace NiceDockCad.Dialogs
             _ = LoadPagesAsync();
         }
 
+        #region 横向滚动支持
+        /// <summary>
+        /// 鼠标滚轮横向滚动：当鼠标悬停在标题/路径的 ScrollViewer 上时，
+        /// 滚轮直接控制横向滚动（无需按 Shift）
+        /// </summary>
+        private void PagesListBox_PreviewMouseWheel(object sender, System.Windows.Input.MouseWheelEventArgs e)
+        {
+            // 从鼠标事件源向上查找 Tag="ScrollText" 的 ScrollViewer
+            var scrollViewer = FindScrollTextParent(e.OriginalSource as DependencyObject);
+            if (scrollViewer == null) return;
+
+            // 只有当内容确实超出时才处理横向滚动
+            if (scrollViewer.ScrollableWidth <= 0) return;
+
+            double newOffset = scrollViewer.HorizontalOffset - e.Delta;
+            scrollViewer.ScrollToHorizontalOffset(newOffset);
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// 向上查找 Tag="ScrollText" 的 ScrollViewer 父元素
+        /// </summary>
+        private static ScrollViewer? FindScrollTextParent(DependencyObject? obj)
+        {
+            while (obj != null)
+            {
+                if (obj is ScrollViewer sv && sv.Tag?.ToString() == "ScrollText")
+                    return sv;
+                obj = VisualTreeHelper.GetParent(obj);
+            }
+            return null;
+        }
+        #endregion
+
         private async Task LoadPagesAsync()
         {
             _items.Clear();

@@ -37,14 +37,18 @@ namespace NiceDockCad.Core.Services
         private const uint FILE_ATTRIBUTE_NORMAL = 0x80;
 
         /// <summary>
-        /// 从文件提取图标，返回PNG格式字节数组
+        /// 从文件或文件夹提取图标，返回PNG格式字节数组
+        /// 支持：exe、lnk、txt、文件夹等任意文件类型（使用系统关联图标）
         /// 提取失败返回null
         /// </summary>
         public byte[]? ExtractIconPng(string filePath, int iconSize = 32)
         {
             try
             {
-                if (!File.Exists(filePath))
+                // 检查文件或文件夹是否存在
+                bool fileExists = File.Exists(filePath);
+                bool dirExists = Directory.Exists(filePath);
+                if (!fileExists && !dirExists)
                     return null;
 
                 var ext = Path.GetExtension(filePath).ToLowerInvariant();
@@ -54,7 +58,7 @@ namespace NiceDockCad.Core.Services
                 {
                     // lnk快捷方式：解析目标路径后提取
                     var targetPath = ResolveLnkTarget(filePath);
-                    if (!string.IsNullOrEmpty(targetPath) && File.Exists(targetPath))
+                    if (!string.IsNullOrEmpty(targetPath) && (File.Exists(targetPath) || Directory.Exists(targetPath)))
                     {
                         icon = ExtractFromShell(targetPath, iconSize);
                     }
@@ -63,7 +67,7 @@ namespace NiceDockCad.Core.Services
                 }
                 else
                 {
-                    // exe等直接提取
+                    // 其他文件/文件夹：直接提取系统关联图标
                     icon = ExtractFromShell(filePath, iconSize);
                 }
 

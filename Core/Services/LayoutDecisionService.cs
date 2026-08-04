@@ -10,14 +10,15 @@ namespace NiceDockCad.Core.Services
     ///   2. 图标排列方向（水平/垂直）
     ///   3. IconPage 弹出方向（相对于按钮的位置）
     ///
-    /// 边缘检测使用滞回算法（进入8%，退出15%），防止在临界位置频繁切换
+    /// 边缘检测使用滞回算法（进入50px，退出80px），防止在临界位置频繁切换
+    /// 仅在手动拖拽结束时触发吸附判断
     /// </summary>
     public class LayoutDecisionService
     {
-        // 进入边缘区域阈值：距离边缘 8% 屏幕宽度/高度时吸附
-        private const double EnterThresholdPercent = 0.08;
-        // 退出边缘区域阈值：距离边缘 15% 屏幕宽度/高度时脱离（滞回，防抖动）
-        private const double ExitThresholdPercent = 0.15;
+        // 进入边缘区域阈值：距离边缘 50 像素时吸附
+        private const double EnterThresholdPixels = 50.0;
+        // 退出边缘区域阈值：距离边缘 80 像素时脱离（滞回，防抖动）
+        private const double ExitThresholdPixels = 80.0;
 
         /// <summary>
         /// 根据窗口当前位置计算布局决策
@@ -39,10 +40,10 @@ namespace NiceDockCad.Core.Services
             double winTop = window.Top;
             double winBottom = window.Top + window.ActualHeight;
 
-            double enterX = workArea.Width * EnterThresholdPercent;
-            double exitX = workArea.Width * ExitThresholdPercent;
-            double enterY = workArea.Height * EnterThresholdPercent;
-            double exitY = workArea.Height * ExitThresholdPercent;
+            double enterX = EnterThresholdPixels;
+            double exitX = ExitThresholdPixels;
+            double enterY = EnterThresholdPixels;
+            double exitY = ExitThresholdPixels;
 
             // 当前模式用于滞回判断：已在边缘模式时用更宽的退出阈值
             bool wasLeft = currentMode == LayoutMode.Left;

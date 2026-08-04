@@ -237,7 +237,7 @@ namespace NiceDockCad
         }
 
         /// <summary>
-        /// 拖拽结束：保存位置、更新布局方向、必要时刷新界面
+        /// 拖拽结束：保存位置、更新布局方向、边缘吸附、必要时刷新界面
         /// </summary>
         private async void DragService_DragEnded(object? sender, Rect finalRect)
         {
@@ -251,6 +251,11 @@ namespace NiceDockCad
                 _appConfig.CurrentLayoutMode = newMode;
                 _appConfig.IconOrientation = newOrientation;
                 _appConfig.IconPagePlacement = newPlacement;
+
+                // 手动拖拽结束时执行边缘吸附（仅拖拽时触发，增删按钮等操作不吸附）
+                _positionService.SnapToEdgeIfNeeded(this, newMode);
+
+                // 更新配置中的位置（吸附后）
                 _appConfig.WindowLeft = Left;
                 _appConfig.WindowTop = Top;
 

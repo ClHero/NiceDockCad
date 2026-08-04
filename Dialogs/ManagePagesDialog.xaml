@@ -13,7 +13,9 @@
         </Grid.RowDefinitions>
 
         <!-- 页面列表 -->
-        <ListBox x:Name="PagesListBox" Grid.Row="0" BorderThickness="1">
+        <ListBox x:Name="PagesListBox" Grid.Row="0" BorderThickness="1"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 PreviewMouseWheel="PagesListBox_PreviewMouseWheel">
             <ListBox.ItemContainerStyle>
                 <Style TargetType="ListBoxItem">
                     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -33,11 +35,24 @@
                                Source="{Binding IconSource}"
                                VerticalAlignment="Center"/>
 
-                        <!-- 标题 + 路径 -->
+                        <!-- 标题 + 路径（超长时可横向滚动查看，滚动条隐藏） -->
                         <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Medium"/>
-                            <TextBlock Text="{Binding FolderPath}" FontSize="11" Foreground="Gray"
-                                       TextTrimming="CharacterEllipsis"/>
+                            <!-- 标题：超长可横向滚动 -->
+                            <ScrollViewer HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollBarVisibility="Disabled"
+                                          Tag="ScrollText"
+                                          ToolTip="{Binding Title}"
+                                          Height="18">
+                                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Medium"/>
+                            </ScrollViewer>
+                            <!-- 路径：超长可横向滚动 -->
+                            <ScrollViewer HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollBarVisibility="Disabled"
+                                          Tag="ScrollText"
+                                          ToolTip="{Binding FolderPath}"
+                                          Height="15">
+                                <TextBlock Text="{Binding FolderPath}" FontSize="11" Foreground="Gray"/>
+                            </ScrollViewer>
                         </StackPanel>
 
                         <!-- 操作按钮 -->
