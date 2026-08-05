@@ -1,4 +1,4 @@
-﻿using NiceDockCad.Core.Helpers;
+using NiceDockCad.Core.Helpers;
 using NiceDockCad.UI;
 using System;
 using System.Collections.Concurrent;
@@ -22,8 +22,12 @@ namespace NiceDockCad.Config
         /// <summary>是否为文件系统对象（有真实路径则为 true，内置图标为 false）</summary>
         public bool IsFileSystemItem => !string.IsNullOrEmpty(FilePath);
 
-        /// <summary>图标像素数据</summary>
-        public byte[] IconBytes { get; set; } = Array.Empty<byte>();
+        /// <summary>IShellItem COM 指针（运行时使用，不序列化）</summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public IntPtr ShellItemPtr { get; set; } = IntPtr.Zero;
+
+        /// <summary>系统排序键（如 PKEY_ItemNameDisplay），用于与资源管理器一致的排序</summary>
+        public string SortKey { get; set; } = string.Empty;
 
         // ── 拖拽排序相关（序列化到布局文件） ──
         /// <summary>当前所在行（从 0 开始）</summary>

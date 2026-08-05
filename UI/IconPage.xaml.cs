@@ -79,6 +79,11 @@ namespace NiceDockCad.UI
         private bool _iconsLoaded;
         /// <summary>上下文菜单打开期间禁止自动关闭（Shell 菜单会阻塞 Dispatcher，MouseLeave 延迟关闭在 TPM 返回后立即触发导致误关）</summary>
         private volatile bool _suppressAutoClose;
+        /// <summary>右键菜单关闭后待执行的重命名目标（解决 ContextMenu 关闭抢焦点问题）</summary>
+        private CachedIcon? _pendingRenameIcon;
+
+        /// <summary>当前被「剪切」的图标（用于显示虚化视觉，模仿资源管理器）。</summary>
+        private CachedIcon? _cutIcon;
 
         /// <summary>★ 鼠标在当前 Popup 区域内（用 RootBorder 事件跟踪，比 Popup 级 MouseEnter/Leave 更可靠）</summary>
         private volatile bool _popupHasMouse;
@@ -225,6 +230,211 @@ namespace NiceDockCad.UI
         }
         #endregion
 
+        #region 全局键盘钩子（低层 WH_KEYBOARD_LL，确保 Popup 失焦时 F2 等快捷键仍可靠响应）
+        // ★ 根本原因：IconPage 是 AllowsTransparency=True 的 Popup（独立分层窗口）。
+        //    Keyboard.Focus / RootBorder.PreviewKeyDown 仅在「Popup 窗口持有键盘焦点」时才生效。
+        //    右键菜单关闭、点击桌面等场景会让 Popup 失去键盘焦点，导致 F2 / Enter / Escape 全部失效。
+        //    低层键盘钩子在任何窗口持有焦点时都能收到按键，彻底绕开 WPF 焦点路由问题。
+        private const int WH_KEYBOARD_LL = 13;
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_SYSKEYDOWN = 0x0104;
+
+        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+        private LowLevelKeyboardProc? _keyboardProc;
+        private IntPtr _keyboardHookId = IntPtr.Zero;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KBDLLHOOKSTRUCT
+        {
+            public int vkCode;
+            public int scanCode;
+            public int flags;
+            public int time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        private static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        /// <summary>安装低层键盘钩子（Popup 打开时调用）。</summary>
+        private void InstallKeyboardHook()
+        {
+            if (_keyboardHookId != IntPtr.Zero) return;
+            _keyboardProc = KeyboardHookCallback;
+            using var curProcess = System.Diagnostics.Process.GetCurrentProcess();
+            using var curModule = curProcess.MainModule;
+            if (curModule == null) return;
+            _keyboardHookId = SetWindowsHookEx(WH_KEYBOARD_LL, _keyboardProc, GetModuleHandle(curModule.ModuleName), 0);
+        }
+
+        /// <summary>卸载键盘钩子。</summary>
+        private void UninstallKeyboardHook()
+        {
+            if (_keyboardHookId != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_keyboardHookId);
+                _keyboardHookId = IntPtr.Zero;
+            }
+            _keyboardProc = null;
+        }
+
+        /// <summary>低层键盘钩子回调（在 UI 线程执行）。</summary>
+        private IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
+            {
+                int vk = Marshal.ReadInt32(lParam);
+                Key key = KeyInterop.KeyFromVirtualKey(vk);
+                // 仅当本 Popup 打开且本进程为前台时响应，避免误吞其它应用按键
+                if (this.IsOpen && IsOurWindowForeground())
+                {
+                    bool handled = HandleGlobalKey(key);
+                    if (handled)
+                        return (IntPtr)1; // 拦截该按键，不再向下传递
+                }
+            }
+            return CallNextHookEx(_keyboardHookId, nCode, wParam, lParam);
+        }
+
+        /// <summary>判断前台窗口是否属于本应用（Popup 或主窗口）。</summary>
+        private bool IsOurWindowForeground()
+        {
+            IntPtr fg = GetForegroundWindow();
+            IntPtr popupHwnd = GetPopupHwnd();
+            if (popupHwnd != IntPtr.Zero && fg == popupHwnd) return true;
+            var main = System.Windows.Application.Current?.MainWindow;
+            if (main != null)
+            {
+                IntPtr mainHwnd = new WindowInteropHelper(main).Handle;
+                if (fg == mainHwnd) return true;
+            }
+            return false;
+        }
+
+        /// <summary>获取 Popup 窗口句柄（用于 SetForegroundWindow / 焦点判断）。</summary>
+        private IntPtr GetPopupHwnd()
+        {
+            var src = PresentationSource.FromVisual(RootBorder) as HwndSource;
+            return src?.Handle ?? IntPtr.Zero;
+        }
+
+        /// <summary>
+        /// 全局按键处理（由低层钩子调用）。返回 true 表示已处理并拦截该按键。
+        /// 重命名编辑中：Enter=提交 / Escape=取消；其余按键放行给 TextBox 正常输入。
+        /// 非编辑中：F2=重命名 / Delete=删除 / Enter=打开 / Escape=取消选中。
+        /// </summary>
+        private bool HandleGlobalKey(Key key)
+        {
+            if (_renameBox != null)
+            {
+                if (key == Key.Enter) { CommitRename(); return true; }
+                if (key == Key.Escape) { CancelRename(); return true; }
+                // 其它键（含字符、退格、Delete）放行，由 TextBox 正常处理
+                return false;
+            }
+
+            switch (key)
+            {
+                case Key.F2:
+                    if (_selectedIcon != null) { BeginRenameIcon(_selectedIcon); return true; }
+                    return false;
+                case Key.Delete:
+                    if (_selectedIcon != null) { DeleteSelectedIcon(); return true; }
+                    return false;
+                case Key.Enter:
+                    if (_selectedIcon != null) { OpenSelectedIcon(); return true; }
+                    return false;
+                case Key.Escape:
+                    if (_selectedIcon != null) { DeselectAll(); return true; }
+                    return false;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>将 Popup 窗口置为前台，确保 WPF Keyboard.Focus 能成功（输入/焦点相关操作前调用）。</summary>
+        private void ActivatePopup()
+        {
+            try
+            {
+                IntPtr hwnd = GetPopupHwnd();
+                if (hwnd != IntPtr.Zero)
+                    SetForegroundWindow(hwnd);
+            }
+            catch { /* 置顶失败不应影响其它逻辑 */ }
+        }
+        #endregion
+
+        #region Win32 文件删除到回收站（SHFileOperation + FOF_ALLOWUNDO）
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEOPSTRUCT
+        {
+            public IntPtr hwnd;
+            public uint wFunc;
+            public string pFrom;
+            public string pTo;
+            public ushort fFlags;
+            [MarshalAs(UnmanagedType.Bool)]
+            public bool fAnyOperationsAborted;
+            public IntPtr hNameMappings;
+            public string lpszProgressTitle;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHFileOperation(ref SHFILEOPSTRUCT lpFileOp);
+
+        private const uint FO_DELETE = 0x0003;
+        private const ushort FOF_ALLOWUNDO = 0x0040;
+        private const ushort FOF_NOCONFIRMATION = 0x0010;
+        private const ushort FOF_SILENT = 0x0004;
+
+        /// <summary>
+        /// 将文件/文件夹发送到回收站（与资源管理器 Delete 行为一致）。
+        /// </summary>
+        private static bool SendToRecycleBin(string path)
+        {
+            try
+            {
+                // SHFileOperation 要求路径以双 null 结尾
+                var op = new SHFILEOPSTRUCT
+                {
+                    wFunc = FO_DELETE,
+                    pFrom = path + '\0' + '\0',
+                    fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT,
+                };
+                int hr = SHFileOperation(ref op);
+                if (hr != 0)
+                {
+                    Debug.WriteLine($"[IconPage] SHFileOperation 失败，HRESULT=0x{hr:X8}，路径：{path}");
+                    return false;
+                }
+                return !File.Exists(path) && !Directory.Exists(path);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] SendToRecycleBin 异常：{ex.Message}");
+                return false;
+            }
+        }
+        #endregion
+
         #region 构造函数（零延迟：禁止任何IO或耗时操作）
         public IconPage(
             PageMeta pageMeta,
@@ -295,7 +505,7 @@ namespace NiceDockCad.UI
                 _ = StartCloseDelay();
             };
 
-            // ★ Canvas 空白区域点击：取消图标选中
+            // ★ Canvas 空白区域点击：取消重命名 + 取消图标选中
             IconContainer.MouseLeftButtonDown += (s, e) =>
             {
                 // 仅当点击在 Canvas 自身（非子元素）时取消选中
@@ -303,9 +513,40 @@ namespace NiceDockCad.UI
                     DeselectAll();
             };
 
+            // ★ 空白处右键：弹出页面级右键菜单（图标按钮自身的右键由 btn.MouseRightButtonDown 处理）
+            //    使用隧道事件，在到达图标按钮前拦截；若右键落在图标按钮上则放行给图标菜单。
+            RootBorder.PreviewMouseRightButtonDown += (s, e) =>
+            {
+                if (IsInsideIconButton(e.OriginalSource as DependencyObject ?? RootBorder))
+                    return; // 落在图标按钮上 → 交给图标自己的右键菜单
+                e.Handled = true;
+                ShowPageContextMenu();
+            };
+
+            // ★ 键盘快捷键：F2 重命名 / Delete 删除 / Enter 打开 / Escape 取消
+            RootBorder.PreviewKeyDown += IconPage_PreviewKeyDown;
+
+            // ★ 隧道事件：重命名编辑中点击 TextBox 外部 → 取消重命名（不保存）
+            //    替代 LostFocus 自动提交，避免与 ContextMenu 焦点恢复竞态
+            RootBorder.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                if (_renameBox != null)
+                {
+                    // 点击目标是 TextBox 自身或其子元素 → 不处理（正常编辑）
+                    if (e.OriginalSource == _renameBox || _renameBox.IsAncestorOf((DependencyObject)e.OriginalSource))
+                        return;
+                    // 点击其他位置 → 取消重命名
+                    CancelRename();
+                }
+            };
+
             // Opened事件：Popup已打开，立即定位+立即开始加载图标（无任何延迟）
             Opened += (s, e) =>
             {
+                // 0. 安装全局键盘钩子 + 将 Popup 窗口置为前台，确保 F2 等快捷键可靠
+                InstallKeyboardHook();
+                ActivatePopup();
+
                 // 1. 同步定位到正确位置（此时按钮尺寸已确定）
                 UpdatePosition();
 
@@ -325,8 +566,15 @@ namespace NiceDockCad.UI
                 SetupFileDropSupport();
             };
 
-            // Closed事件：清理 Win32 文件拖放注册
-            Closed += (s, e) => CleanupFileDropSupport();
+            // Closed事件：清理 Win32 文件拖放注册 + 取消重命名 + 卸载键盘钩子
+            Closed += (s, e) =>
+            {
+                UninstallKeyboardHook();
+                CleanupFileDropSupport();
+                // ★ Popup 关闭时取消正在进行的重命名（不保存）
+                if (_renameBox != null)
+                    CancelRename();
+            };
 
             OwnerButton.Unloaded += (s, e) => Dispose();
 
@@ -355,7 +603,8 @@ namespace NiceDockCad.UI
         #region 固定尺寸计算
         private void CalculateFixedSize()
         {
-            _scale = _appConfig.IconScale <= 0 ? 1.0 : _appConfig.IconScale;
+            _scale = _appConfig.IconScale <= 0 || double.IsNaN(_appConfig.IconScale) || double.IsInfinity(_appConfig.IconScale)
+                ? 1.0 : _appConfig.IconScale;
             _itemSize = ItemBaseSize * _scale;
 
             _iconGridWidth = GridColumns * _itemSize;
@@ -617,11 +866,12 @@ namespace NiceDockCad.UI
                     // 更新缓存
                     IconCacheManager.IconData[_pageMeta.Id] = newIcons;
 
-                    // 保存布局和缓存
-                    SaveLayout();
+                    // ★ 只保存图标缓存，不在此处 SaveLayout
+                    //    因为此时部分图标 GridRow=-1（无布局信息），SaveLayout 会把 -1 写入布局文件
+                    //    RenderIcons 内部会完成布局分配并调用 SaveLayout
                     await SaveIconCacheAsync(newIcons);
 
-                    // 在UI线程重新渲染
+                    // 在UI线程重新渲染（RenderIcons 内部会分配布局并 SaveLayout）
                     await Dispatcher.InvokeAsync(() =>
                     {
                         RenderIcons(newIcons);
@@ -682,20 +932,29 @@ namespace NiceDockCad.UI
                                     dirInfo.Attributes.HasFlag(FileAttributes.System))
                                     continue;
 
-                                var iconBytes = _iconExtractService.ExtractIconPng(dir, 32);
-                                if (iconBytes == null) continue;
+                                // ★ 使用 ShellItemService 创建 IShellItem
+                                IntPtr shellItem = ShellItemService.Instance.CreateShellItem(dir);
+                                if (shellItem == IntPtr.Zero) continue;
+
+                                string displayName = ShellItemService.Instance.GetDisplayName(shellItem);
+                                string fsPath = ShellItemService.Instance.GetFileSystemPath(shellItem);
+                                string sortKey = ShellItemService.Instance.GetSortKey(shellItem);
+
+                                if (string.IsNullOrEmpty(displayName))
+                                    displayName = dirInfo.Name;
 
                                 result.Add(new CachedIcon
                                 {
-                                    Name = dirInfo.Name,
-                                    ExePath = dir,  // 双击在资源管理器中打开
-                                    FilePath = dir, // 标记为文件系统对象
-                                    IconBytes = iconBytes
+                                    Name = displayName,
+                                    ExePath = string.IsNullOrEmpty(fsPath) ? dir : fsPath,
+                                    FilePath = string.IsNullOrEmpty(fsPath) ? dir : fsPath,
+                                    ShellItemPtr = shellItem,
+                                    SortKey = sortKey
                                 });
                             }
                             catch (Exception ex)
                             {
-                                Debug.WriteLine($"[IconPage] 提取文件夹图标失败：{dir}，{ex.Message}");
+                                Debug.WriteLine($"[IconPage] 扫描文件夹失败：{dir}，{ex.Message}");
                             }
                         }
                     }
@@ -719,40 +978,29 @@ namespace NiceDockCad.UI
                                     fileInfo.Attributes.HasFlag(FileAttributes.System))
                                     continue;
 
-                                string name;
-                                string exePath;
-                                string filePath = file;
+                                // ★ 使用 ShellItemService 创建 IShellItem
+                                IntPtr shellItem = ShellItemService.Instance.CreateShellItem(file);
+                                if (shellItem == IntPtr.Zero) continue;
 
-                                var ext = Path.GetExtension(file).ToLowerInvariant();
-                                if (ext == ".lnk")
-                                {
-                                    // 快捷方式：解析目标路径，显示快捷方式名称
-                                    exePath = ShortcutHelper.ResolveTargetPath(file);
-                                    name = ShortcutHelper.GetDisplayName(file);
-                                    if (string.IsNullOrEmpty(name))
-                                        name = Path.GetFileNameWithoutExtension(file);
-                                }
-                                else
-                                {
-                                    // 普通文件：显示完整文件名（含扩展名）
-                                    name = fileInfo.Name;
-                                    exePath = file;
-                                }
+                                string displayName = ShellItemService.Instance.GetDisplayName(shellItem);
+                                string fsPath = ShellItemService.Instance.GetFileSystemPath(shellItem);
+                                string sortKey = ShellItemService.Instance.GetSortKey(shellItem);
 
-                                var iconBytes = _iconExtractService.ExtractIconPng(file, 32);
-                                if (iconBytes == null) continue;
+                                if (string.IsNullOrEmpty(displayName))
+                                    displayName = fileInfo.Name;
 
                                 result.Add(new CachedIcon
                                 {
-                                    Name = name,
-                                    ExePath = exePath,
-                                    FilePath = filePath,
-                                    IconBytes = iconBytes
+                                    Name = displayName,
+                                    ExePath = string.IsNullOrEmpty(fsPath) ? file : fsPath,
+                                    FilePath = string.IsNullOrEmpty(fsPath) ? file : fsPath,
+                                    ShellItemPtr = shellItem,
+                                    SortKey = sortKey
                                 });
                             }
                             catch (Exception ex)
                             {
-                                Debug.WriteLine($"[IconPage] 提取文件图标失败：{file}，{ex.Message}");
+                                Debug.WriteLine($"[IconPage] 扫描文件失败：{file}，{ex.Message}");
                             }
                         }
                     }
@@ -761,49 +1009,28 @@ namespace NiceDockCad.UI
                         Debug.WriteLine($"[IconPage] 扫描文件失败：{ex.Message}");
                     }
 
+                    // ★ 按 SortKey 排序（与资源管理器一致）
+                    result.Sort((a, b) => string.Compare(a.SortKey, b.SortKey, StringComparison.OrdinalIgnoreCase));
+
                     return result;
                 });
 
                 if (icons.Count > 0)
                 {
-                    // ★ 保留原列表引用：当 keys 不变时，不替换 IconCacheManager 中的列表，
-                    // 只更新已有对象的 IconBytes。这避免了拖拽回调闭包中的引用相等性失效
-                    // （Remove(icon) 用引用比较，如果列表被替换为新对象则移除失败 → 幽灵图标）
-                    if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var existing))
+                    // ★ 释放旧的 ShellItemPtr（如果有的话）
+                    if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var oldList))
                     {
-                        var existingKeys = existing
-                            .Select(i => i.FilePath ?? i.Name)
-                            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
-                            .ToList();
-                        var newKeys = icons
-                            .Select(i => i.FilePath ?? i.Name)
-                            .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
-                            .ToList();
-
-                        if (existingKeys.SequenceEqual(newKeys, StringComparer.OrdinalIgnoreCase))
+                        foreach (var oldIcon in oldList)
                         {
-                            // Keys 一致：更新已有对象的 IconBytes，保留列表引用不变
-                            foreach (var newIcon in icons)
+                            if (oldIcon.ShellItemPtr != IntPtr.Zero)
                             {
-                                string key = newIcon.FilePath ?? newIcon.Name;
-                                var match = existing.FirstOrDefault(i =>
-                                    string.Equals(i.FilePath ?? i.Name, key,
-                                        StringComparison.OrdinalIgnoreCase));
-                                if (match != null && !ReferenceEquals(match.IconBytes, newIcon.IconBytes))
-                                {
-                                    match.IconBytes = newIcon.IconBytes;
-                                }
+                                ShellItemService.Instance.ReleaseShellItem(oldIcon.ShellItemPtr);
                             }
-                            // 返回已有列表（保持引用一致性）
-                            return existing;
                         }
                     }
 
-                    // Keys 不同（文件增减）：替换列表并持久化
+                    // 更新缓存
                     IconCacheManager.IconData[_pageMeta.Id] = icons;
-                    using var cacheMs = new MemoryStream();
-                    System.Text.Json.JsonSerializer.Serialize(cacheMs, icons);
-                    await _configService.SavePageCacheAsync(_pageMeta.Id, cacheMs.ToArray());
                 }
 
                 return icons;
@@ -820,6 +1047,19 @@ namespace NiceDockCad.UI
         /// </summary>
         private void RenderIcons(List<CachedIcon> icons)
         {
+            // ★ 防御：_itemSize 必须为正数，否则所有图标位置都为 0 导致重叠
+            if (_itemSize <= 0 || double.IsNaN(_itemSize))
+            {
+                Debug.WriteLine($"[IconPage] _itemSize 异常({_itemSize})，重新计算");
+                CalculateFixedSize();
+                if (_itemSize <= 0 || double.IsNaN(_itemSize))
+                {
+                    Debug.WriteLine("[IconPage] _itemSize 仍异常，使用默认值 80");
+                    _itemSize = ItemBaseSize;
+                    _scale = 1.0;
+                }
+            }
+
             IconContainer.Children.Clear();
             _selectedIcon = null; // 清除选中状态
 
@@ -852,12 +1092,22 @@ namespace NiceDockCad.UI
                 string key = icon.FilePath ?? icon.Name;
                 if (savedLayout.TryGetValue(key, out var pos))
                 {
-                    icon.GridRow = pos.Row;
-                    icon.GridColumn = pos.Col;
-                    icon.OrderIndex = pos.Order;
-                    occupiedSlots.Add((pos.Row, pos.Col));
-                    if (pos.Order > maxOccupiedIndex)
-                        maxOccupiedIndex = pos.Order;
+                    // ★ 冲突检测：如果该位置已被其他图标占用，视为无布局，重新分配
+                    //    防止布局文件中多个图标在同一位置（数据损坏/竞态导致）
+                    if (pos.Row >= 0 && pos.Col >= 0 && pos.Col < GridColumns && occupiedSlots.Add((pos.Row, pos.Col)))
+                    {
+                        icon.GridRow = pos.Row;
+                        icon.GridColumn = pos.Col;
+                        icon.OrderIndex = pos.Order;
+                        if (pos.Order > maxOccupiedIndex)
+                            maxOccupiedIndex = pos.Order;
+                    }
+                    else
+                    {
+                        // 位置无效或已被占用 → 重新分配
+                        icon.GridRow = -1;
+                        icon.GridColumn = -1;
+                    }
                 }
                 else
                 {
@@ -897,6 +1147,10 @@ namespace NiceDockCad.UI
 
             LoadingTip.Visibility = Visibility.Collapsed;
             EmptyTip.Visibility = Visibility.Collapsed;
+
+            // ★ 重新渲染后恢复「剪切」虚化视觉（按钮已重建，需重新应用）
+            if (_cutIcon != null)
+                ApplyCutVisual(_cutIcon, true);
         }
 
         /// <summary>
@@ -915,7 +1169,23 @@ namespace NiceDockCad.UI
         /// 如果页面尚未绑定文件夹，自动创建并绑定。
         /// 拖入成功后删除源文件（"移入"语义）。
         /// </summary>
+        /// <summary>
+        /// 处理从桌面/资源管理器拖入的文件。
+        /// 如果页面尚未绑定文件夹，自动创建并绑定。
+        /// 默认是移动操作。
+        /// </summary>
         private void HandleFilesDropped(string[] files)
+        {
+            HandleFilesDropped(files, isMove: true);
+        }
+
+        /// <summary>
+        /// 处理从桌面/资源管理器拖入的文件。
+        /// 如果页面尚未绑定文件夹，自动创建并绑定。
+        /// </summary>
+        /// <param name="files">文件路径列表</param>
+        /// <param name="isMove">true=移动，false=复制</param>
+        private void HandleFilesDropped(string[] files, bool isMove)
         {
             try
             {
@@ -941,8 +1211,6 @@ namespace NiceDockCad.UI
                         bool isDir = Directory.Exists(filePath);
                         if (!isFile && !isDir) continue;
 
-                        string name;
-                        string exePath;
                         string destPath;
 
                         // 先计算目标路径
@@ -966,55 +1234,72 @@ namespace NiceDockCad.UI
                             }
                         }
 
-                        // ★ 先提取图标（从源路径提取），失败则用占位图标
-                        var iconBytes = _iconExtractService.ExtractIconPng(filePath, 32);
-                        if (iconBytes == null)
+                        // ★ 先创建 ShellItem（从源路径创建）
+                        IntPtr shellItem = ShellItemService.Instance.CreateShellItem(filePath);
+                        string displayName = string.Empty;
+                        string fsPath = string.Empty;
+                        string sortKey = string.Empty;
+
+                        if (shellItem != IntPtr.Zero)
                         {
-                            iconBytes = IconExtractService.GeneratePlaceholderIcon(32);
-                            Debug.WriteLine($"[IconPage] 图标提取失败，使用占位图标：{filePath}");
+                            displayName = ShellItemService.Instance.GetDisplayName(shellItem);
+                            fsPath = ShellItemService.Instance.GetFileSystemPath(shellItem);
+                            sortKey = ShellItemService.Instance.GetSortKey(shellItem);
                         }
 
-                        // ★ 再移动文件/文件夹
-                        if (isFile)
+                        // ★ 移动或复制文件/文件夹（使用 SHFileOperation，与资源管理器行为一致）
+                        bool opSuccess;
+                        if (isMove)
                         {
-                            File.Move(filePath, destPath);
-                            Debug.WriteLine($"[IconPage] 文件已移动：{filePath} → {destPath}");
+                            opSuccess = ShellItemService.Instance.MoveFile(filePath, destPath, silent: true);
+                            Debug.WriteLine($"[IconPage] 文件{(opSuccess ? "已移动" : "移动失败")}：{filePath} → {destPath}");
                         }
                         else
                         {
-                            Directory.Move(filePath, destPath);
-                            Debug.WriteLine($"[IconPage] 文件夹已移动：{filePath} → {destPath}");
+                            opSuccess = ShellItemService.Instance.CopyFile(filePath, destPath, silent: true);
+                            Debug.WriteLine($"[IconPage] 文件{(opSuccess ? "已复制" : "复制失败")}：{filePath} → {destPath}");
+                        }
+
+                        if (!opSuccess)
+                        {
+                            // 操作失败，释放 ShellItem 并跳过
+                            if (shellItem != IntPtr.Zero)
+                            {
+                                ShellItemService.Instance.ReleaseShellItem(shellItem);
+                            }
+                            continue;
+                        }
+
+                        // 移动后，重新创建 ShellItem（因为路径变了）
+                        if (shellItem != IntPtr.Zero)
+                        {
+                            ShellItemService.Instance.ReleaseShellItem(shellItem);
+                            shellItem = ShellItemService.Instance.CreateShellItem(destPath);
+                            if (shellItem != IntPtr.Zero)
+                            {
+                                displayName = ShellItemService.Instance.GetDisplayName(shellItem);
+                                fsPath = ShellItemService.Instance.GetFileSystemPath(shellItem);
+                                sortKey = ShellItemService.Instance.GetSortKey(shellItem);
+                            }
                         }
 
                         // 设置名称和路径
-                        var ext = Path.GetExtension(destPath).ToLowerInvariant();
-                        if (ext == ".lnk")
+                        if (string.IsNullOrEmpty(displayName))
                         {
-                            // 快捷方式：解析目标路径，显示快捷方式名称
-                            exePath = ShortcutHelper.ResolveTargetPath(destPath);
-                            name = ShortcutHelper.GetDisplayName(destPath);
-                            if (string.IsNullOrEmpty(name))
-                                name = Path.GetFileNameWithoutExtension(destPath);
+                            displayName = Path.GetFileName(destPath.TrimEnd(Path.DirectorySeparatorChar));
                         }
-                        else if (isDir)
+                        if (string.IsNullOrEmpty(fsPath))
                         {
-                            // 文件夹
-                            name = Path.GetFileName(destPath.TrimEnd(Path.DirectorySeparatorChar));
-                            exePath = destPath;
-                        }
-                        else
-                        {
-                            // 普通文件：显示完整文件名（含扩展名）
-                            name = Path.GetFileName(destPath);
-                            exePath = destPath;
+                            fsPath = destPath;
                         }
 
                         existingList.Add(new CachedIcon
                         {
-                            Name = name,
-                            ExePath = exePath,
+                            Name = displayName,
+                            ExePath = fsPath,
                             FilePath = destPath,    // ★ 使用移动后的路径
-                            IconBytes = iconBytes,
+                            ShellItemPtr = shellItem,
+                            SortKey = sortKey
                         });
                         addedAny = true;
                         Debug.WriteLine($"[IconPage] 拖入成功：{filePath}");
@@ -1115,12 +1400,15 @@ namespace NiceDockCad.UI
 
         /// <summary>
         /// 保存当前图标布局到本地文件（拖拽结束后调用）。
+        /// ★ 跳过无效位置（GridRow < 0 或 GridColumn < 0），防止 -1 被写入布局文件导致下次加载时图标重叠。
         /// </summary>
         private void SaveLayout()
         {
             if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var icons))
             {
-                IconLayoutStore.Save(_pageMeta.Id, icons);
+                // ★ 过滤掉无效位置的图标，只保存有效布局
+                var validIcons = icons.Where(i => i.GridRow >= 0 && i.GridColumn >= 0).ToList();
+                IconLayoutStore.Save(_pageMeta.Id, validIcons);
             }
         }
         #endregion
@@ -1308,14 +1596,27 @@ namespace NiceDockCad.UI
                 Tag = icon,
             };
 
-            var image = new BitmapImage();
-            using (var ms = new MemoryStream(icon.IconBytes))
+            // ★ 使用 ShellItemService 获取图标（直接传路径，稳定可靠，含覆盖层）
+            BitmapSource? imageSource = null;
+            if (!string.IsNullOrEmpty(icon.FilePath))
             {
-                image.BeginInit();
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.StreamSource = ms;
-                image.EndInit();
-                image.Freeze();
+                imageSource = ShellItemService.Instance.GetIcon(icon.FilePath, (int)(DefaultIconSize * _scale));
+            }
+
+            // 如果获取失败，使用占位图标
+            if (imageSource == null)
+            {
+                var placeholderBytes = IconExtractService.GeneratePlaceholderIcon((int)(DefaultIconSize * _scale));
+                using (var ms = new MemoryStream(placeholderBytes))
+                {
+                    var placeholderImage = new BitmapImage();
+                    placeholderImage.BeginInit();
+                    placeholderImage.CacheOption = BitmapCacheOption.OnLoad;
+                    placeholderImage.StreamSource = ms;
+                    placeholderImage.EndInit();
+                    placeholderImage.Freeze();
+                    imageSource = placeholderImage;
+                }
             }
 
             btn.Content = new StackPanel
@@ -1326,7 +1627,7 @@ namespace NiceDockCad.UI
                 {
                     new WinImage
                     {
-                        Source = image,
+                        Source = imageSource,
                         Width = DefaultIconSize * _scale,
                         Height = DefaultIconSize * _scale,
                         Stretch = Stretch.Uniform,
@@ -1385,11 +1686,12 @@ namespace NiceDockCad.UI
                 e.Handled = true;
                 try
                 {
-                    WinProcess.Start(new ProcessStartInfo
+                    // ★ 使用 ShellItemService.OpenItem（ShellExecuteEx），确保 UWP 应用、特殊文件夹等能正确打开
+                    string path = icon.FilePath ?? icon.ExePath;
+                    if (!string.IsNullOrEmpty(path))
                     {
-                        FileName = icon.ExePath,
-                        UseShellExecute = true
-                    });
+                        ShellItemService.Instance.OpenItem(path);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1402,9 +1704,8 @@ namespace NiceDockCad.UI
             btn.MouseRightButtonDown += (s, e) =>
             {
                 if (icon.IsDragging) return;
-                // 右键也触发选中
-                SelectIcon(icon);
                 e.Handled = true;
+                // ★ 选中在 ShowItemContextMenu 内部统一处理（避免重复 SelectIcon 触发 toggle 清空 _selectedIcon）
                 ShowItemContextMenu(btn, icon);
             };
 
@@ -1419,6 +1720,12 @@ namespace NiceDockCad.UI
         /// </summary>
         private void SelectIcon(CachedIcon icon)
         {
+            // ★ 如果正在重命名，直接取消（不保存），与资源管理器点击其他图标行为一致
+            if (_renameBox != null)
+            {
+                CancelRename();
+            }
+
             // 如果点击已选中的图标，取消选中（toggle 行为）
             if (_selectedIcon == icon)
             {
@@ -1438,7 +1745,13 @@ namespace NiceDockCad.UI
             _selectedIcon = icon;
             var btn = FindButtonForIcon(icon);
             if (btn != null)
+            {
                 ApplySelectedVisual(btn);
+                // ★ 先置前台窗口，再获取键盘焦点（否则 Popup 失焦时 Keyboard.Focus 静默失败 → F2 失效）
+                ActivatePopup();
+                btn.Focus();
+                Keyboard.Focus(btn);
+            }
         }
 
         /// <summary>
@@ -1446,6 +1759,12 @@ namespace NiceDockCad.UI
         /// </summary>
         private void DeselectAll()
         {
+            // ★ 如果正在重命名，先取消重命名（不保存）
+            if (_renameBox != null)
+            {
+                CancelRename();
+            }
+
             if (_selectedIcon != null)
             {
                 var btn = FindButtonForIcon(_selectedIcon);
@@ -1454,6 +1773,586 @@ namespace NiceDockCad.UI
                 _selectedIcon = null;
             }
         }
+
+        #region 键盘快捷键 + 内联重命名
+        /// <summary>当前正在编辑的 TextBox（重命名时非 null）</summary>
+        private TextBox? _renameBox;
+
+        /// <summary>
+        /// 键盘快捷键路由：F2 重命名 / Delete 删除 / Escape 取消。
+        /// </summary>
+        /// <summary>
+        /// 打开当前选中图标（与资源管理器 Enter / 双击行为一致）。
+        /// 供 RootBorder.PreviewKeyDown 与全局键盘钩子共用。
+        /// </summary>
+        private void OpenSelectedIcon()
+        {
+            if (_selectedIcon == null) return;
+            try
+            {
+                string path = _selectedIcon.FilePath ?? _selectedIcon.ExePath;
+                if (!string.IsNullOrEmpty(path))
+                {
+                    ShellItemService.Instance.OpenItem(path);
+                }
+                IsOpen = false;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] Enter 打开失败：{ex.Message}");
+            }
+        }
+
+        private void IconPage_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            // 重命名编辑中：只响应 Enter / Escape（兜底，主路径为全局键盘钩子）
+            if (_renameBox != null)
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    CommitRename();
+                }
+                else if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    CancelRename();
+                }
+                return;
+            }
+
+            if (e.Key == Key.F2 && _selectedIcon != null)
+            {
+                e.Handled = true;
+                BeginRenameIcon(_selectedIcon);
+            }
+            else if (e.Key == Key.Delete && _selectedIcon != null)
+            {
+                e.Handled = true;
+                DeleteSelectedIcon();
+            }
+            else if (e.Key == Key.Enter && _selectedIcon != null)
+            {
+                e.Handled = true;
+                OpenSelectedIcon();
+            }
+            else if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                DeselectAll();
+            }
+            // Ctrl + C：复制
+            else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && _selectedIcon != null)
+            {
+                e.Handled = true;
+                CopySelectedIcon();
+            }
+            // Ctrl + X：剪切
+            else if (e.Key == Key.X && Keyboard.Modifiers == ModifierKeys.Control && _selectedIcon != null)
+            {
+                e.Handled = true;
+                CutSelectedIcon();
+            }
+            // Ctrl + V：粘贴
+            else if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                e.Handled = true;
+                PasteFromClipboard();
+            }
+            // Ctrl + A：全选（当前为单选模式，选中第一个图标）
+            else if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                e.Handled = true;
+                if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var icons) && icons.Count > 0)
+                {
+                    SelectIcon(icons[0]);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 对选中图标启动内联重命名（F2）。
+        /// 将图标标签的 TextBlock 替换为 TextBox，选中文件名（不含扩展名），与资源管理器一致。
+        /// </summary>
+        private void BeginRenameIcon(CachedIcon icon)
+        {
+            if (!icon.IsFileSystemItem || string.IsNullOrEmpty(icon.FilePath))
+            {
+                Debug.WriteLine("[IconPage] 重命名跳过：非文件系统对象");
+                return;
+            }
+            if (!File.Exists(icon.FilePath) && !Directory.Exists(icon.FilePath))
+            {
+                Debug.WriteLine($"[IconPage] 重命名跳过：文件不存在 {icon.FilePath}");
+                return;
+            }
+
+            // ★ 确保 _selectedIcon 与当前重命名的图标一致
+            //    右键菜单路径中 SelectIcon 的 toggle 逻辑可能把 _selectedIcon 设为 null
+            if (_selectedIcon != icon)
+            {
+                if (_selectedIcon != null)
+                {
+                    var prevBtn = FindButtonForIcon(_selectedIcon);
+                    if (prevBtn != null) ApplyNormalVisual(prevBtn);
+                }
+                _selectedIcon = icon;
+                var selBtn = FindButtonForIcon(icon);
+                if (selBtn != null) ApplySelectedVisual(selBtn);
+            }
+
+            var btn = FindButtonForIcon(icon);
+            if (btn?.Content is not StackPanel panel) return;
+
+            // ★ 清理上次失败重命名残留的 TextBox，恢复正常 TextBlock
+            if (panel.Children.Count >= 2 && panel.Children[1] is TextBox leftoverBox)
+            {
+                _renameBox = null;
+                RestoreTextLabel(icon, leftoverBox, icon.Name);
+                // RestoreTextLabel 修改了 Children，重新获取引用
+                btn = FindButtonForIcon(icon);
+                if (btn?.Content is not StackPanel p2) return;
+                panel = p2;
+            }
+
+            // 找到文本标签（StackPanel 的第二个子元素）
+            if (panel.Children.Count < 2 || panel.Children[1] is not TextBlock label) return;
+
+            // ★ 使用完整文件名（含后缀），防止用户修改时丢失后缀
+            // 即使系统设置了隐藏扩展名，重命名时也显示完整文件名
+            string currentName = Path.GetFileName(icon.FilePath ?? icon.Name);
+            // 选中文件名部分（不含扩展名），但扩展名显示出来
+            // 文件夹和快捷方式全选
+            int selectLen = currentName.Length;
+            bool isDirectory = Directory.Exists(icon.FilePath);
+            bool isLnk = string.Equals(Path.GetExtension(icon.FilePath), ".lnk", StringComparison.OrdinalIgnoreCase);
+
+            if (!isDirectory && !isLnk)
+            {
+                int dotIndex = currentName.LastIndexOf('.');
+                if (dotIndex > 0)
+                    selectLen = dotIndex;
+            }
+
+            // 创建编辑 TextBox
+            _renameBox = new TextBox
+            {
+                Text = currentName,
+                FontSize = 12 * _scale,
+                Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)),
+                Foreground = WinBrush.Black,
+                BorderBrush = IconSelectedBorderBrush,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                MaxWidth = _itemSize - 16,
+                Margin = new Thickness(0, 2, 0, 0),
+                Padding = new Thickness(2, 0, 2, 0),
+                Focusable = true,
+            };
+
+            // 用 TextBox 替换 TextBlock
+            // ★ 不能用 panel.Children[index] = 索引器替换，会触发 Visual.ConnectChild
+            //    "指定的索引已经在使用" 异常。必须先 Remove 再 Insert。
+            int labelIndex = panel.Children.IndexOf(label);
+            panel.Children.RemoveAt(labelIndex);
+            panel.Children.Insert(labelIndex, _renameBox);
+
+            // ★ 直接在 TextBox 上订阅 PreviewKeyDown，确保 Enter/Escape 可靠响应
+            //    （RootBorder.PreviewKeyDown 在 Popup+AllowsTransparency 下不一定可靠）
+            _renameBox.PreviewKeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    CommitRename();
+                }
+                else if (e.Key == Key.Escape)
+                {
+                    e.Handled = true;
+                    CancelRename();
+                }
+            };
+
+            // ★ 延迟聚焦到下一帧，确保 TextBox 已完全加入视觉树
+            //    在 Popup + AllowsTransparency=True 环境下 Focus 可能失败，
+            //    关键：先 ActivatePopup() 把 Popup 窗口置为前台，否则 Keyboard.Focus 静默失败、无法输入。
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+            {
+                if (_renameBox == null) return;
+                ActivatePopup();
+                _renameBox.Focus();
+                Keyboard.Focus(_renameBox);
+                _renameBox.Select(0, selectLen);
+
+                // ★ 二次确认焦点（Input 优先级重试）
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                {
+                    if (_renameBox == null || _renameBox.IsKeyboardFocused) return;
+                    ActivatePopup();
+                    _renameBox.Focus();
+                    Keyboard.Focus(_renameBox);
+                    _renameBox.Select(0, selectLen);
+
+                    // ★ 三次确认（Background 优先级最终重试，确保 ContextMenu 清理完毕后仍能获焦）
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                    {
+                        if (_renameBox == null || _renameBox.IsKeyboardFocused) return;
+                        ActivatePopup();
+                        _renameBox.Focus();
+                        Keyboard.Focus(_renameBox);
+                        _renameBox.Select(0, selectLen);
+                    }));
+                }));
+            }));
+
+            // ★ 不使用 LostFocus 自动提交！
+            //    右键菜单关闭时 WPF 会异步恢复焦点，与 Keyboard.Focus 竞争导致
+            //    TextBox 刚获焦就失焦 → LostFocus 触发 → CommitRename 提前执行 →
+            //    _renameBox 被置 null 但 TextBox 残留 → F2 失效、无法退出编辑。
+            //    改用 RootBorder.PreviewMouseLeftButtonDown 隧道事件统一处理点击外部退出。
+        }
+
+        /// <summary>
+        /// 提交重命名：在磁盘上重命名文件，更新缓存并重新渲染。
+        /// </summary>
+        private void CommitRename()
+        {
+            if (_renameBox == null || _selectedIcon == null) return;
+
+            var box = _renameBox;
+            var icon = _selectedIcon;
+            _renameBox = null; // 先清空引用，防止 LostFocus 二次触发
+
+            string newName = box.Text.Trim();
+            // ★ 比对原始文件名（含扩展名），而非 icon.Name（可能是显示名，不含扩展名）
+            string oldFileName = Path.GetFileName(icon.FilePath) ?? icon.Name;
+
+            // 还原 TextBlock（无论成功失败都要恢复 UI）
+            // 如果名称未变，还原为原始文件名
+            string displayText = string.IsNullOrEmpty(newName) ? oldFileName : newName;
+            RestoreTextLabel(icon, box, displayText!);
+
+            // 空名或未改名 → 直接返回
+            if (string.IsNullOrEmpty(newName) || string.Equals(newName, oldFileName, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            try
+            {
+                string oldPath = icon.FilePath!;
+                string dir = Path.GetDirectoryName(oldPath)!;
+                string newPath = Path.Combine(dir, newName);
+
+                // ★ 新旧路径相同 → 无需操作
+                if (string.Equals(newPath, oldPath, StringComparison.OrdinalIgnoreCase))
+                    return;
+
+                // 防止覆盖已有文件
+                if (File.Exists(newPath) || Directory.Exists(newPath))
+                {
+                    ConfirmDialog.Show("重命名", $"目标名称已存在：\n{newName}", showCancel: false);
+                    return;
+                }
+
+                bool isFile = File.Exists(oldPath);
+                bool isDir = Directory.Exists(oldPath);
+
+                if (isFile)
+                    File.Move(oldPath, newPath);
+                else if (isDir)
+                    Directory.Move(oldPath, newPath);
+                else
+                    return;
+
+                // 更新缓存对象
+                icon.Name = newName;
+                icon.FilePath = newPath;
+
+                // 快捷方式：ExePath 保持目标不变；普通文件/目录：ExePath 跟随 FilePath
+                bool isLnk = newName.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+                if (!isLnk)
+                    icon.ExePath = newPath;
+
+                // 更新 ToolTip
+                var btn = FindButtonForIcon(icon);
+                if (btn != null)
+                    btn.ToolTip = icon.IsFileSystemItem ? $"{icon.Name}\n{icon.FilePath}" : icon.Name;
+
+                // 持久化
+                SaveLayout();
+                if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var currentIcons))
+                    _ = SaveIconCacheAsync(currentIcons);
+
+                Debug.WriteLine($"[IconPage] 重命名成功：{oldFileName} → {newName}");
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 重命名失败：{ex.Message}");
+                ConfirmDialog.Show("重命名", $"重命名失败：\n{ex.Message}", showCancel: false);
+            }
+        }
+
+        /// <summary>
+        /// 取消重命名：还原 TextBlock，不修改文件。
+        /// </summary>
+        private void CancelRename()
+        {
+            if (_renameBox == null || _selectedIcon == null) return;
+
+            var box = _renameBox;
+            var icon = _selectedIcon;
+            _renameBox = null;
+
+            RestoreTextLabel(icon, box, icon.Name);
+        }
+
+        /// <summary>
+        /// 将 TextBox 还原为 TextBlock 标签。
+        /// </summary>
+        private void RestoreTextLabel(CachedIcon icon, TextBox box, string displayText)
+        {
+            try
+            {
+                var btn = FindButtonForIcon(icon);
+                if (btn?.Content is StackPanel panel)
+                {
+                    int idx = panel.Children.IndexOf(box);
+                    if (idx >= 0)
+                    {
+                        var newLabel = new TextBlock
+                        {
+                            Text = displayText,
+                            Foreground = WinBrush.White,
+                            FontSize = 12 * _scale,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            TextAlignment = TextAlignment.Center,
+                            Margin = new Thickness(0, 2, 0, 0),
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            MaxWidth = _itemSize - 20,
+                        };
+                        // ★ 不能用 panel.Children[idx] = 索引器替换（同 BeginRenameIcon）
+                        panel.Children.RemoveAt(idx);
+                        panel.Children.Insert(idx, newLabel);
+                    }
+                }
+                // 重新聚焦按钮以保持键盘焦点
+                var btn2 = FindButtonForIcon(icon);
+                btn2?.Focus();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 还原标签失败：{ex.Message}");
+            }
+        }
+
+        #region 剪切/复制/粘贴
+
+        /// <summary>
+        /// 剪切选中的图标（放到剪贴板，效果为移动）
+        /// </summary>
+        private void CutSelectedIcon()
+        {
+            if (_selectedIcon == null || string.IsNullOrEmpty(_selectedIcon.FilePath)) return;
+
+            // ★ 先清除上一次「剪切」的虚化（避免多个图标同时虚化）
+            ClearCutVisual();
+
+            try
+            {
+                var dataObject = new DataObject();
+                dataObject.SetData(DataFormats.FileDrop, new[] { _selectedIcon.FilePath });
+
+                // 设置 Preferred DropEffect 为 Move（剪切）
+                byte[] moveEffect = new byte[] { (byte)DragDropEffects.Move, 0, 0, 0 };
+                MemoryStream ms = new MemoryStream(moveEffect);
+                dataObject.SetData("Preferred DropEffect", ms);
+
+                Clipboard.SetDataObject(dataObject, true);
+                Debug.WriteLine($"[IconPage] 剪切：{_selectedIcon.Name}");
+
+                // ★ 模仿资源管理器：剪切后图标虚化显示
+                _cutIcon = _selectedIcon;
+                ApplyCutVisual(_cutIcon, true);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 剪切失败：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 复制选中的图标（放到剪贴板，效果为复制）
+        /// </summary>
+        private void CopySelectedIcon()
+        {
+            if (_selectedIcon == null || string.IsNullOrEmpty(_selectedIcon.FilePath)) return;
+
+            try
+            {
+                var dataObject = new DataObject();
+                dataObject.SetData(DataFormats.FileDrop, new[] { _selectedIcon.FilePath });
+
+                // 设置 Preferred DropEffect 为 Copy
+                byte[] copyEffect = new byte[] { (byte)DragDropEffects.Copy, 0, 0, 0 };
+                MemoryStream ms = new MemoryStream(copyEffect);
+                dataObject.SetData("Preferred DropEffect", ms);
+
+                Clipboard.SetDataObject(dataObject, true);
+                Debug.WriteLine($"[IconPage] 复制：{_selectedIcon.Name}");
+
+                // ★ 复制会取消之前的「剪切」虚化（复制不虚化图标）
+                ClearCutVisual();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 复制失败：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 从剪贴板粘贴到当前页面文件夹
+        /// </summary>
+        private void PasteFromClipboard()
+        {
+            try
+            {
+                if (!Clipboard.ContainsFileDropList())
+                {
+                    Debug.WriteLine("[IconPage] 剪贴板中没有文件");
+                    return;
+                }
+
+                var files = Clipboard.GetFileDropList();
+                if (files == null || files.Count == 0) return;
+
+                string pageFolder = _pageMeta.FolderPath ?? string.Empty;
+                if (string.IsNullOrEmpty(pageFolder) || !Directory.Exists(pageFolder))
+                {
+                    EnsurePageFolder();
+                    pageFolder = _pageMeta.FolderPath ?? string.Empty;
+                    if (string.IsNullOrEmpty(pageFolder)) return;
+                }
+
+                // 检查是剪切还是复制
+                DragDropEffects effect = DragDropEffects.Copy; // 默认复制
+                try
+                {
+                    var data = Clipboard.GetData("Preferred DropEffect");
+                    if (data is MemoryStream ms)
+                    {
+                        byte[] buffer = new byte[4];
+                        ms.Read(buffer, 0, 4);
+                        effect = (DragDropEffects)buffer[0];
+                    }
+                }
+                catch { }
+
+                bool isMove = effect == DragDropEffects.Move;
+                Debug.WriteLine($"[IconPage] 粘贴：{files.Count} 个文件，模式：{(isMove ? "移动" : "复制")}");
+
+                // 调用 HandleFilesDropped 处理（复用现有逻辑）
+                var fileList = new List<string>();
+                foreach (string file in files)
+                {
+                    fileList.Add(file);
+                }
+
+                HandleFilesDropped(fileList.ToArray(), isMove);
+
+                // ★ 剪切（移动）粘贴完成后，清除源图标的虚化视觉
+                if (isMove)
+                    ClearCutVisual();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 粘贴失败：{ex.Message}");
+            }
+        }
+
+        #endregion
+
+        /// <summary>
+        /// 删除当前选中的图标（快捷键 Delete 调用）。内部委托给 DeleteIcon。
+        /// </summary>
+        private void DeleteSelectedIcon()
+        {
+            if (_selectedIcon != null)
+                DeleteIcon(_selectedIcon);
+        }
+
+        /// <summary>
+        /// 删除指定图标文件/文件夹（发送到回收站），并更新缓存。
+        /// 右键菜单直接传入被右键的图标（闭包捕获），不依赖 _selectedIcon 状态，
+        /// 避免 SelectIcon 的 toggle 行为在菜单打开期间清空选中导致删除无效。
+        /// </summary>
+        private void DeleteIcon(CachedIcon icon)
+        {
+            if (icon == null) return;
+
+            if (!icon.IsFileSystemItem || string.IsNullOrEmpty(icon.FilePath))
+            {
+                Debug.WriteLine("[IconPage] 删除跳过：非文件系统对象");
+                return;
+            }
+
+            // 确认对话框
+            bool confirmed = ConfirmDialog.Show(
+                "删除确认",
+                $"确定要将以下项目发送到回收站吗？\n\n{icon.Name}",
+                showCancel: true);
+
+            if (!confirmed) return;
+
+            try
+            {
+                bool ok = SendToRecycleBin(icon.FilePath);
+                if (!ok)
+                {
+                    // 回收站失败，尝试直接删除
+                    if (File.Exists(icon.FilePath))
+                        File.Delete(icon.FilePath);
+                    else if (Directory.Exists(icon.FilePath))
+                        Directory.Delete(icon.FilePath, true);
+                }
+
+                // 从缓存中移除
+                if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var currentIcons))
+                {
+                    string iconKey = icon.FilePath ?? icon.Name;
+                    for (int i = currentIcons.Count - 1; i >= 0; i--)
+                    {
+                        string key = currentIcons[i].FilePath ?? currentIcons[i].Name;
+                        if (string.Equals(key, iconKey, StringComparison.OrdinalIgnoreCase))
+                        {
+                            currentIcons.RemoveAt(i);
+                            break;
+                        }
+                    }
+
+                    // 重新排列
+                    for (int i = 0; i < currentIcons.Count; i++)
+                    {
+                        currentIcons[i].GridRow = i / GridColumns;
+                        currentIcons[i].GridColumn = i % GridColumns;
+                        currentIcons[i].OrderIndex = i;
+                    }
+
+                    if (_selectedIcon == icon)
+                        _selectedIcon = null;
+                    RenderIcons(currentIcons);
+                    SaveLayout();
+                    _ = SaveIconCacheAsync(currentIcons);
+
+                    Debug.WriteLine($"[IconPage] 删除成功：{icon.Name}，剩余 {currentIcons.Count} 个图标");
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconPage] 删除失败：{ex.Message}");
+                ConfirmDialog.Show("删除", $"删除失败：\n{ex.Message}", showCancel: false);
+            }
+        }
+        #endregion
 
         /// <summary>
         /// 应用选中视觉（蓝色半透背景 + 细边框）。
@@ -1580,7 +2479,20 @@ namespace NiceDockCad.UI
                 if (!icon.IsFileSystemItem || string.IsNullOrEmpty(icon.FilePath))
                     return false;
 
-                var dataObject = new System.Windows.DataObject(DataFormats.FileDrop, new[] { icon.FilePath });
+                var dataObject = new System.Windows.DataObject();
+
+                // ★ 格式1：CFSTR_SHELLIDLIST（Shell ID List Array）- 系统标准 Shell 拖拽格式
+                // 支持文件数量气泡、剪切/粘贴语义等高级拖拽效果
+                var shellIdListStream = ShellItemService.Instance.BuildShellIdListArray(new[] { icon.FilePath });
+                if (shellIdListStream != null)
+                {
+                    dataObject.SetData(NativeMethods.CFSTR_SHELLIDLIST, shellIdListStream);
+                    Debug.WriteLine("[IconPage] 拖出：已添加 CFSTR_SHELLIDLIST 格式");
+                }
+
+                // ★ 格式2：FileDrop - 标准文件拖拽格式（作为回退，确保兼容性）
+                dataObject.SetData(DataFormats.FileDrop, new[] { icon.FilePath });
+
                 // 支持 Copy 和 Move 效果
                 DragDropEffects effect = DragDrop.DoDragDrop(IconContainer, dataObject,
                     DragDropEffects.Copy | DragDropEffects.Move);
@@ -1615,79 +2527,38 @@ namespace NiceDockCad.UI
         /// </summary>
         private void ShowItemContextMenu(Button btn, CachedIcon icon)
         {
-            if (icon.IsFileSystemItem && !string.IsNullOrEmpty(icon.FilePath) &&
-                (File.Exists(icon.FilePath) || Directory.Exists(icon.FilePath)))
-            {
-                try
-                {
-                    var wpfPoint = btn.PointToScreen(new WinPoint(0, 0));
-                    int screenX = (int)wpfPoint.X;
-                    int screenY = (int)wpfPoint.Y + (int)btn.ActualHeight;
+            _suppressAutoClose = true;
+            CancelCloseDelay();
 
-                    // ★ 关键：右键菜单打开期间禁止自动关闭
-                    _suppressAutoClose = true;
-                    CancelCloseDelay();
+            // ★ 右键时自动选中该图标
+            SelectIcon(icon);
 
-                    Window? hostWindow = Window.GetWindow(this);
-                    if (hostWindow != null)
-                    {
-                        ShellContextMenuService.ShowContextMenu(
-                            hostWindow,
-                            icon.FilePath,
-                            screenX,
-                            screenY,
-                            () =>
-                            {
-                                // 菜单关闭后恢复自动关闭逻辑，并延迟刷新图标
-                                _suppressAutoClose = false;
-                                _ = Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(async () =>
-                                {
-                                    try
-                                    {
-                                        await RefreshIconsAsync();
-                                    }
-                                    catch (Exception ex)
-                                    {
-                                        Debug.WriteLine($"[IconPage] 右键菜单后刷新失败：{ex.Message}");
-                                    }
-                                }));
-                            });
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _suppressAutoClose = false;
-                    Debug.WriteLine($"[IconPage] Shell 菜单弹出失败：{ex.Message}");
-                    ShowFallbackContextMenu(btn, icon);
-                }
-            }
-            else
-            {
-                // WPF 回退菜单
-                _suppressAutoClose = true;
-                CancelCloseDelay();
-                ShowFallbackContextMenu(btn, icon);
-            }
+            // 使用自定义右键菜单
+            ShowCustomContextMenu(btn, icon);
         }
 
         /// <summary>
-        /// 当文件不存在 / 不是文件系统对象 / Shell 调用失败时，
-        /// 回退到 WPF 自带的 ContextMenu。
+        /// 自定义右键菜单（核心功能菜单）。
+        /// 包含：打开、打开所在文件夹、剪切、复制、粘贴、重命名、删除、属性等常用功能。
+        /// ★ 使用 AbsolutePoint 定位 + 主窗口作为 PlacementTarget，确保菜单层级高于 IconPage Popup。
         /// </summary>
-        private void ShowFallbackContextMenu(Button btn, CachedIcon icon)
+        private void ShowCustomContextMenu(Button btn, CachedIcon icon)
         {
             var menu = new ContextMenu();
+            bool isFileSystemItem = icon.IsFileSystemItem && !string.IsNullOrEmpty(icon.FilePath) &&
+                                    (File.Exists(icon.FilePath) || Directory.Exists(icon.FilePath));
 
+            // 1. 打开
             var openItem = new MenuItem { Header = "打开" };
             openItem.Click += (s, e) =>
             {
                 try
                 {
-                    WinProcess.Start(new ProcessStartInfo
+                    string path = icon.FilePath ?? icon.ExePath;
+                    if (!string.IsNullOrEmpty(path))
                     {
-                        FileName = icon.ExePath,
-                        UseShellExecute = true
-                    });
+                        ShellItemService.Instance.OpenItem(path);
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -1697,10 +2568,131 @@ namespace NiceDockCad.UI
             };
             menu.Items.Add(openItem);
 
-            // WPF ContextMenu 关闭后恢复自动关闭逻辑
+            if (isFileSystemItem)
+            {
+                // 2. 打开所在文件夹
+                var openFolderItem = new MenuItem { Header = "打开所在文件夹" };
+                openFolderItem.Click += (s, e) =>
+                {
+                    try
+                    {
+                        string path = icon.FilePath ?? string.Empty;
+                        if (!string.IsNullOrEmpty(path))
+                        {
+                            // 用 /select, 参数打开所在文件夹并选中文件
+                            WinProcess.Start(new ProcessStartInfo
+                            {
+                                FileName = "explorer.exe",
+                                Arguments = $"/select,\"{path}\"",
+                                UseShellExecute = true
+                            });
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[IconPage] 打开所在文件夹失败：{ex.Message}");
+                    }
+                };
+                menu.Items.Add(openFolderItem);
+
+                menu.Items.Add(new Separator());
+
+                // 3. 剪切
+                var cutItem = new MenuItem { Header = "剪切" };
+                cutItem.Click += (s, e) => CutSelectedIcon();
+                menu.Items.Add(cutItem);
+
+                // 4. 复制
+                var copyItem = new MenuItem { Header = "复制" };
+                copyItem.Click += (s, e) => CopySelectedIcon();
+                menu.Items.Add(copyItem);
+
+                // 5. 粘贴
+                var pasteItem = new MenuItem { Header = "粘贴" };
+                pasteItem.Click += (s, e) => PasteFromClipboard();
+                pasteItem.IsEnabled = Clipboard.ContainsFileDropList();
+                menu.Items.Add(pasteItem);
+
+                menu.Items.Add(new Separator());
+
+                // 6. 重命名
+                var renameItem = new MenuItem { Header = "重命名(F2)" };
+                renameItem.Click += (s, e) =>
+                {
+                    // ★ 不直接调用 BeginRenameIcon，因为 ContextMenu 还未关闭，
+                    //    关闭时会抢走焦点导致 TextBox 立刻 LostFocus。
+                    //    改为设置标记，在 menu.Closed 中延迟执行。
+                    _pendingRenameIcon = icon;
+                };
+                menu.Items.Add(renameItem);
+
+                // 7. 删除
+                var deleteItem = new MenuItem { Header = "删除" };
+                deleteItem.Click += (s, e) => DeleteIcon(icon);
+                menu.Items.Add(deleteItem);
+
+                menu.Items.Add(new Separator());
+
+                // 8. 属性
+                var propertiesItem = new MenuItem { Header = "属性" };
+                propertiesItem.Click += (s, e) =>
+                {
+                    try
+                    {
+                        string path = icon.FilePath ?? string.Empty;
+                        if (!string.IsNullOrEmpty(path))
+                        {
+                            // 调用 Shell 显示属性对话框
+                            ShellItemService.Instance.ShowProperties(path);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[IconPage] 打开属性失败：{ex.Message}");
+                    }
+                };
+                menu.Items.Add(propertiesItem);
+            }
+
+            // 菜单关闭后恢复自动关闭逻辑
             menu.Closed += (s, e) =>
             {
                 _suppressAutoClose = false;
+
+                // ★ 如果有待执行的重命名，延迟到菜单完全关闭后执行
+                if (_pendingRenameIcon != null)
+                {
+                    var iconToRename = _pendingRenameIcon;
+                    _pendingRenameIcon = null;
+                    // ★ 用 Background 优先级确保 ContextMenu 的焦点恢复完全完成后才执行
+                    //    Input 优先级可能与 ContextMenu 内部焦点恢复竞争导致 TextBox 无法获焦
+                    Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+                    {
+                        BeginRenameIcon(iconToRename);
+                    }));
+                }
+                else
+                {
+                    // ★ 将 Popup 窗口重新置为前台并聚焦，确保 F2 / Delete 等快捷键可用
+                    //    （ContextMenu 关闭后焦点常回到桌面，单纯 Focus() 会静默失败）
+                    Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                    {
+                        ActivatePopup();
+                        if (_selectedIcon != null)
+                        {
+                            var selBtn = FindButtonForIcon(_selectedIcon);
+                            if (selBtn != null)
+                                Keyboard.Focus(selBtn);
+                            else
+                                Keyboard.Focus(RootBorder);
+                        }
+                        else
+                        {
+                            Keyboard.Focus(RootBorder);
+                        }
+                    }));
+                }
+
                 // 如果鼠标不在页面区域，启动延迟关闭
                 if (!IsMouseOver && !_targetButton.IsMouseOver)
                 {
@@ -1711,7 +2703,164 @@ namespace NiceDockCad.UI
                 }
             };
 
+            // ★ 层级修复：使用 AbsolutePoint 定位 + 主窗口作为 PlacementTarget
+            // 避免 AllowsTransparency=True Popup 内 ContextMenu 被遮挡
+            try
+            {
+                var screenPoint = btn.PointToScreen(new WinPoint(0, btn.ActualHeight));
+                var mainWindow = System.Windows.Application.Current.MainWindow;
+                if (mainWindow != null)
+                {
+                    menu.PlacementTarget = mainWindow;
+                    menu.Placement = WpfPlacementMode.AbsolutePoint;
+                    menu.HorizontalOffset = screenPoint.X;
+                    menu.VerticalOffset = screenPoint.Y;
+                }
+            }
+            catch
+            {
+                // 定位失败时回退到默认（鼠标位置）
+            }
+
             menu.IsOpen = true;
+        }
+
+        /// <summary>
+        /// 页面级右键菜单（在 IconPage 空白处右键弹出）。
+        /// 包含：打开文件夹、刷新、整理、粘贴、属性。
+        /// 「打开文件夹 / 刷新 / 整理」直接复用顶部按钮的现有事件，不新建事件；
+        /// 「属性」打开 EditPageDialog 编辑当前页面。
+        /// ★ 同样使用 AbsolutePoint 定位 + 主窗口作为 PlacementTarget，确保层级高于 IconPage Popup。
+        /// </summary>
+        private void ShowPageContextMenu()
+        {
+            _suppressAutoClose = true;
+            CancelCloseDelay();
+
+            var menu = new ContextMenu();
+
+            // 1. 打开文件夹（触发右上角「打开文件夹」按钮事件）
+            var openFolderItem = new MenuItem { Header = "打开文件夹" };
+            openFolderItem.Click += (s, e) => OpenFolderBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, OpenFolderBtn));
+            menu.Items.Add(openFolderItem);
+
+            // 2. 刷新（触发「刷新」按钮事件）
+            var refreshItem = new MenuItem { Header = "刷新" };
+            refreshItem.Click += (s, e) => RefreshBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, RefreshBtn));
+            menu.Items.Add(refreshItem);
+
+            // 3. 整理
+            var organizeItem = new MenuItem { Header = "整理" };
+            organizeItem.Click += (s, e) => OrganizeBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, OrganizeBtn));
+            menu.Items.Add(organizeItem);
+
+            // 4. 粘贴
+            var pasteItem = new MenuItem { Header = "粘贴" };
+            pasteItem.Click += (s, e) => PasteFromClipboard();
+            pasteItem.IsEnabled = Clipboard.ContainsFileDropList();
+            menu.Items.Add(pasteItem);
+
+            menu.Items.Add(new Separator());
+
+            // 5. 属性（打开 EditPageDialog 编辑当前页面）
+            var propertiesItem = new MenuItem { Header = "属性" };
+            propertiesItem.Click += (s, e) =>
+            {
+                try
+                {
+                    var dialog = new EditPageDialog(_pageMeta) { Owner = System.Windows.Application.Current.MainWindow };
+                    bool? result = dialog.ShowDialog();
+                    if (result == true && dialog.IsConfirmed && dialog.UpdatedPage != null)
+                    {
+                        // 同步页面元数据（标题/文件夹/图标），并刷新图标反映文件夹变化
+                        _pageMeta.Title = dialog.UpdatedPage.Title;
+                        _pageMeta.FolderPath = dialog.UpdatedPage.FolderPath;
+                        _pageMeta.ButtonIconPath = dialog.UpdatedPage.ButtonIconPath;
+                        UpdatePageFolderPath(_pageMeta.FolderPath);
+                        _ = RefreshIconsAsync();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[IconPage] 打开页面属性失败：{ex.Message}");
+                }
+            };
+            menu.Items.Add(propertiesItem);
+
+            // 菜单关闭后恢复自动关闭逻辑并重新置前台
+            menu.Closed += (s, e) =>
+            {
+                _suppressAutoClose = false;
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+                {
+                    ActivatePopup();
+                    Keyboard.Focus(RootBorder);
+                }));
+                if (!IsMouseOver && !_targetButton.IsMouseOver)
+                {
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () =>
+                    {
+                        await StartCloseDelay();
+                    }));
+                }
+            };
+
+            // ★ 层级修复：使用 AbsolutePoint 定位 + 主窗口作为 PlacementTarget
+            try
+            {
+                var pos = Mouse.GetPosition(RootBorder);
+                var screenPoint = RootBorder.PointToScreen(new WinPoint(pos.X, pos.Y));
+                var mainWindow = System.Windows.Application.Current.MainWindow;
+                if (mainWindow != null)
+                {
+                    menu.PlacementTarget = mainWindow;
+                    menu.Placement = WpfPlacementMode.AbsolutePoint;
+                    menu.HorizontalOffset = screenPoint.X;
+                    menu.VerticalOffset = screenPoint.Y;
+                }
+            }
+            catch
+            {
+                // 定位失败时回退到默认（鼠标位置）
+            }
+
+            menu.IsOpen = true;
+        }
+
+        /// <summary>
+        /// 判断右键源是否落在某个图标按钮内部（其 Tag 为 CachedIcon）。
+        /// 用于区分「点中图标」和「空白区域」，决定弹出图标菜单还是页面菜单。
+        /// </summary>
+        private static bool IsInsideIconButton(DependencyObject source)
+        {
+            var d = source;
+            while (d != null)
+            {
+                if (d is Button btn && btn.Tag is CachedIcon)
+                    return true;
+                d = VisualTreeHelper.GetParent(d);
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 为被「剪切」的图标应用/清除虚化视觉（模仿资源管理器）。
+        /// </summary>
+        private void ApplyCutVisual(CachedIcon? icon, bool cut)
+        {
+            if (icon == null) return;
+            var btn = FindButtonForIcon(icon);
+            if (btn != null)
+                btn.Opacity = cut ? 0.4 : 1.0;
+        }
+
+        /// <summary>
+        /// 清除「剪切」虚化视觉并重置跟踪。
+        /// </summary>
+        private void ClearCutVisual()
+        {
+            ApplyCutVisual(_cutIcon, false);
+            _cutIcon = null;
         }
 
         /// <summary>
@@ -1753,7 +2902,7 @@ namespace NiceDockCad.UI
                     await _configService.SavePageMetaAsync(targetMeta);
                 }
 
-                // ★ 如果有实际文件/文件夹，将其移动到目标页面文件夹
+                // ★ 如果有实际文件/文件夹，将其移动到目标页面文件夹（使用 SHFileOperation）
                 string newFilePath = icon.FilePath ?? string.Empty;
                 if (icon.IsFileSystemItem && !string.IsNullOrEmpty(icon.FilePath))
                 {
@@ -1773,9 +2922,6 @@ namespace NiceDockCad.UI
                                 string destExt = Path.GetExtension(icon.FilePath);
                                 destPath = Path.Combine(targetFolderPath, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
                             }
-                            File.Move(icon.FilePath, destPath);
-                            newFilePath = destPath;
-                            Debug.WriteLine($"[IconPage] 跨页面移动文件：{icon.FilePath} → {destPath}");
                         }
                         else // 文件夹
                         {
@@ -1783,9 +2929,18 @@ namespace NiceDockCad.UI
                             {
                                 destPath = Path.Combine(targetFolderPath, $"{itemName}_{Guid.NewGuid():N[..8]}");
                             }
-                            Directory.Move(icon.FilePath, destPath);
+                        }
+
+                        // ★ 使用 SHFileOperation 移动文件（与资源管理器行为一致）
+                        bool moveSuccess = ShellItemService.Instance.MoveFile(icon.FilePath, destPath, silent: true);
+                        if (moveSuccess)
+                        {
                             newFilePath = destPath;
-                            Debug.WriteLine($"[IconPage] 跨页面移动文件夹：{icon.FilePath} → {destPath}");
+                            Debug.WriteLine($"[IconPage] 跨页面移动文件：{icon.FilePath} → {destPath}");
+                        }
+                        else
+                        {
+                            Debug.WriteLine($"[IconPage] 跨页面移动文件失败：{icon.FilePath} → {destPath}");
                         }
                     }
                 }
@@ -1805,12 +2960,25 @@ namespace NiceDockCad.UI
                 bool isLnk = Path.GetExtension(icon.FilePath ?? string.Empty).Equals(".lnk", StringComparison.OrdinalIgnoreCase);
                 string newExePath = isLnk ? icon.ExePath : newFilePath;
 
+                // ★ 为目标页面创建新的 ShellItem（COM 指针不能跨页面直接复用）
+                IntPtr newShellItem = IntPtr.Zero;
+                string newSortKey = string.Empty;
+                if (!string.IsNullOrEmpty(newFilePath))
+                {
+                    newShellItem = ShellItemService.Instance.CreateShellItem(newFilePath);
+                    if (newShellItem != IntPtr.Zero)
+                    {
+                        newSortKey = ShellItemService.Instance.GetSortKey(newShellItem);
+                    }
+                }
+
                 var copiedIcon = new CachedIcon
                 {
                     Name = icon.Name,
                     ExePath = newExePath,          // ★ 快捷方式保持原目标路径，其他使用新路径
                     FilePath = newFilePath,     // ★ 使用移动后的路径
-                    IconBytes = icon.IconBytes,
+                    ShellItemPtr = newShellItem,
+                    SortKey = newSortKey,
                     GridRow = -1,               // 由目标页面的 RenderIcons 分配槽位
                     GridColumn = -1,
                     OrderIndex = targetIcons.Count,
@@ -1903,8 +3071,27 @@ namespace NiceDockCad.UI
             {
                 Debug.WriteLine($"[IconPage] 开始释放，PageId={_pageMeta?.Id}");
 
+                // ★ 释放所有 ShellItem COM 指针
+                if (_pageMeta != null && IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var icons))
+                {
+                    foreach (var icon in icons)
+                    {
+                        if (icon.ShellItemPtr != IntPtr.Zero)
+                        {
+                            ShellItemService.Instance.ReleaseShellItem(icon.ShellItemPtr);
+                            icon.ShellItemPtr = IntPtr.Zero;
+                        }
+                    }
+                }
+
+                // ★ 取消正在进行的重命名编辑
+                _renameBox = null;
+
                 // ★ 清理 Win32 文件拖放注册
                 CleanupFileDropSupport();
+
+                // ★ 卸载全局键盘钩子
+                UninstallKeyboardHook();
 
                 IsOpen = false;
 

@@ -36,6 +36,10 @@ namespace NiceDockCad.Core.Services
         private const uint CMF_EXPLORE = 0x00000004;
         private const uint CMF_CANRENAME = 0x00000010;
 
+        // GetCommandString uType flags
+        private const uint GCS_VERBA = 0x00000000;     // ANSI verb (canonical English name)
+        private const uint GCS_VERBW = 0x00000004;     // Unicode verb
+
         private const uint CMIC_MASK_FLAG_NO_UI = 0x00000400;
         private const uint CMIC_MASK_ASYNCOK = 0x00100000;
         private const uint CMIC_MASK_UNICODE = 0x00004000;
@@ -405,7 +409,9 @@ namespace NiceDockCad.Core.Services
         /// <param name="filePath">文件的完整路径（必须真实存在）</param>
         /// <param name="screenX">菜单弹出 X 屏幕坐标</param>
         /// <param name="screenY">菜单弹出 Y 屏幕坐标</param>
-        public static void ShowContextMenu(Window window, string filePath, int screenX, int screenY)
+        /// <param name="onRenameIntercept">当用户选择 Shell"重命名"动词时的拦截回调（替代 InvokeCommand）</param>
+        public static void ShowContextMenu(Window window, string filePath, int screenX, int screenY,
+            Action? onRenameIntercept = null)
         {
             if (window == null) throw new ArgumentNullException(nameof(window));
             if (string.IsNullOrWhiteSpace(filePath)) throw new ArgumentNullException(nameof(filePath));
@@ -422,7 +428,7 @@ namespace NiceDockCad.Core.Services
                 return;
             }
 
-            ShowContextMenuInternal(hwnd, filePath, screenX, screenY);
+            ShowContextMenuInternal(hwnd, filePath, screenX, screenY, onRenameIntercept);
         }
 
         /// <summary>
@@ -433,15 +439,17 @@ namespace NiceDockCad.Core.Services
         /// <param name="screenX">菜单弹出 X 屏幕坐标</param>
         /// <param name="screenY">菜单弹出 Y 屏幕坐标</param>
         /// <param name="onMenuClosed">菜单关闭后的回调（在 UI 线程执行）</param>
+        /// <param name="onRenameIntercept">当用户选择 Shell"重命名"动词时的拦截回调（替代 InvokeCommand）</param>
         public static void ShowContextMenu(Window window, string filePath, int screenX, int screenY,
-            Action? onMenuClosed)
+            Action? onMenuClosed, Action? onRenameIntercept = null)
         {
-            ShowContextMenu(window, filePath, screenX, screenY);
+            ShowContextMenu(window, filePath, screenX, screenY, onRenameIntercept);
             onMenuClosed?.Invoke();
         }
 
         #region 内部实现
-        private static void ShowContextMenuInternal(IntPtr hwnd, string filePath, int screenX, int screenY)
+        private static void ShowContextMenuInternal(IntPtr hwnd, string filePath, int screenX, int screenY,
+            Action? onRenameIntercept = null)
         {
             IShellFolder? desktopFolder = null;
             IShellFolder? parentFolder = null;
@@ -452,6 +460,7 @@ namespace NiceDockCad.Core.Services
             IntPtr pidlFolder = IntPtr.Zero;
             IntPtr pidlFile = IntPtr.Zero;
             IntPtr hMenu = IntPtr.Zero;
+            bool isRenameSelected = false;
 
             try
             {
@@ -569,7 +578,20 @@ namespace NiceDockCad.Core.Services
                 if (selectedCmd != 0 && selectedCmd >= firstCmdId && selectedCmd <= lastCmdId)
                 {
                     uint cmdOffset = selectedCmd - firstCmdId;
-                    ExecuteCommand(contextMenu, contextMenu3, hwnd, cmdOffset, filePath, screenX, screenY);
+
+                    // ★ 拦截 "Rename" 动词：Shell InvokeCommand 对 Rename 返回 E_NOTIMPL，
+                    //    因为它需要 Explorer IShellView 上下文。改为调用宿主提供的回调。
+                    string? verb = GetCommandVerb(contextMenu, cmdOffset);
+                    if (string.Equals(verb, "Rename", StringComparison.OrdinalIgnoreCase)
+                        && onRenameIntercept != null)
+                    {
+                        isRenameSelected = true;
+                        Debug.WriteLine("[ShellContextMenu] 拦截 Rename 动词，交给宿主处理");
+                    }
+                    else
+                    {
+                        ExecuteCommand(contextMenu, contextMenu3, hwnd, cmdOffset, filePath, screenX, screenY);
+                    }
                 }
             }
             catch (Exception ex)
@@ -599,6 +621,12 @@ namespace NiceDockCad.Core.Services
                     if (malloc is IDisposable dispMalloc) dispMalloc.Dispose();
                     else Marshal.ReleaseComObject(malloc);
                 }
+            }
+
+            // ★ 在 COM 资源完全释放后，执行 Rename 拦截回调（在 UI 线程上）
+            if (isRenameSelected && onRenameIntercept != null)
+            {
+                onRenameIntercept.Invoke();
             }
         }
 
@@ -667,6 +695,27 @@ namespace NiceDockCad.Core.Services
             ctx.WndProcDelegate = null;
             ctx.ContextMenu2 = null;
             ctx.ContextMenu3 = null;
+        }
+
+        /// <summary>
+        /// 查询指定命令偏移对应的 Shell 动词名（如 "open", "Rename", "delete" 等）。
+        /// 动词名为规范的英文字符串，不受系统语言影响。
+        /// </summary>
+        private static string? GetCommandVerb(IContextMenu contextMenu, uint cmdOffset)
+        {
+            try
+            {
+                var sb = new StringBuilder(260);
+                int hr = contextMenu.GetCommandString(
+                    (IntPtr)cmdOffset, GCS_VERBA, IntPtr.Zero, sb, (uint)sb.Capacity);
+                if (hr == 0 && sb.Length > 0)
+                    return sb.ToString();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ShellContextMenu] GetCommandString 失败：{ex.Message}");
+            }
+            return null;
         }
 
         /// <summary>

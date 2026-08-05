@@ -562,8 +562,6 @@ namespace NiceDockCad.Core.Helpers
                         bool isDir = Directory.Exists(filePath);
                         if (!isFile && !isDir) continue;
 
-                        string name;
-                        string exePath;
                         string destPath;
 
                         // 计算目标路径
@@ -587,55 +585,62 @@ namespace NiceDockCad.Core.Helpers
                             }
                         }
 
-                        // ★ 提取图标（从源路径提取），失败则用占位图标
-                        var iconBytes = iconExtractService.ExtractIconPng(filePath, 32);
-                        if (iconBytes == null)
+                        // ★ 先创建 ShellItem（从源路径创建）
+                        IntPtr shellItem = ShellItemService.Instance.CreateShellItem(filePath);
+                        string displayName = string.Empty;
+                        string fsPath = string.Empty;
+                        string sortKey = string.Empty;
+
+                        if (shellItem != IntPtr.Zero)
                         {
-                            iconBytes = IconExtractService.GeneratePlaceholderIcon(32);
-                            Debug.WriteLine($"[ButtonBuilder] 图标提取失败，使用占位图标：{filePath}");
+                            displayName = ShellItemService.Instance.GetDisplayName(shellItem);
+                            fsPath = ShellItemService.Instance.GetFileSystemPath(shellItem);
+                            sortKey = ShellItemService.Instance.GetSortKey(shellItem);
                         }
 
-                        // ★ 移动文件/文件夹
-                        if (isFile)
+                        // ★ 移动文件/文件夹（使用 SHFileOperation，与资源管理器行为一致）
+                        bool moveSuccess = ShellItemService.Instance.MoveFile(filePath, destPath, silent: true);
+                        if (!moveSuccess)
                         {
-                            File.Move(filePath, destPath);
-                            Debug.WriteLine($"[ButtonBuilder] 文件已移动：{filePath} → {destPath}");
+                            Debug.WriteLine($"[ButtonBuilder] 文件移动失败：{filePath} → {destPath}");
+                            if (shellItem != IntPtr.Zero)
+                            {
+                                ShellItemService.Instance.ReleaseShellItem(shellItem);
+                            }
+                            continue;
                         }
-                        else
+                        Debug.WriteLine($"[ButtonBuilder] 文件已移动：{filePath} → {destPath}");
+
+                        // 移动后，重新创建 ShellItem（因为路径变了）
+                        if (shellItem != IntPtr.Zero)
                         {
-                            Directory.Move(filePath, destPath);
-                            Debug.WriteLine($"[ButtonBuilder] 文件夹已移动：{filePath} → {destPath}");
+                            ShellItemService.Instance.ReleaseShellItem(shellItem);
+                            shellItem = ShellItemService.Instance.CreateShellItem(destPath);
+                            if (shellItem != IntPtr.Zero)
+                            {
+                                displayName = ShellItemService.Instance.GetDisplayName(shellItem);
+                                fsPath = ShellItemService.Instance.GetFileSystemPath(shellItem);
+                                sortKey = ShellItemService.Instance.GetSortKey(shellItem);
+                            }
                         }
 
                         // 设置名称和路径
-                        var ext = Path.GetExtension(destPath).ToLowerInvariant();
-                        if (ext == ".lnk")
+                        if (string.IsNullOrEmpty(displayName))
                         {
-                            // 快捷方式：解析目标路径，显示快捷方式名称
-                            exePath = ShortcutHelper.ResolveTargetPath(destPath);
-                            name = ShortcutHelper.GetDisplayName(destPath);
-                            if (string.IsNullOrEmpty(name))
-                                name = Path.GetFileNameWithoutExtension(destPath);
+                            displayName = Path.GetFileName(destPath.TrimEnd(Path.DirectorySeparatorChar));
                         }
-                        else if (isDir)
+                        if (string.IsNullOrEmpty(fsPath))
                         {
-                            // 文件夹
-                            name = Path.GetFileName(destPath.TrimEnd(Path.DirectorySeparatorChar));
-                            exePath = destPath;
-                        }
-                        else
-                        {
-                            // 普通文件：显示完整文件名（含扩展名）
-                            name = Path.GetFileName(destPath);
-                            exePath = destPath;
+                            fsPath = destPath;
                         }
 
                         existingList.Add(new CachedIcon
                         {
-                            Name = name,
-                            ExePath = exePath,
+                            Name = displayName,
+                            ExePath = fsPath,
                             FilePath = destPath,    // ★ 使用移动后的路径
-                            IconBytes = iconBytes,
+                            ShellItemPtr = shellItem,
+                            SortKey = sortKey
                         });
                         addedAny = true;
                         Debug.WriteLine($"[ButtonBuilder] 拖入到页面 {pageId}：{filePath}");

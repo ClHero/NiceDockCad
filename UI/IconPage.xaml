@@ -11,7 +11,8 @@
     <!-- 固定尺寸边框：6×6视口，内容可滚动，滚动条完全隐藏 -->
     <Border x:Name="RootBorder"
             CornerRadius="8"
-            Padding="20">
+            Padding="20"
+            Focusable="True">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
