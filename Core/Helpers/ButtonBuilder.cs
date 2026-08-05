@@ -2,6 +2,7 @@ using NiceDockCad.Config;
 using NiceDockCad.Core.ErrorHandling;
 using NiceDockCad.Core.Services;
 using NiceDockCad.Dialogs;
+using NiceDockCad.Help;
 using NiceDockCad.UI;
 using System;
 using System.Diagnostics;
@@ -101,6 +102,9 @@ namespace NiceDockCad.Core.Helpers
                     if (dialog.IsConfirmed)
                         await onRefresh.Invoke();
                 };
+
+                // ★ 工具提示：新建页面
+                ToolTipHelper.Set(addButton, HelpContent.PageButton.Add);
 
                 return addButton;
             }
@@ -277,6 +281,10 @@ namespace NiceDockCad.Core.Helpers
             // 与"拖拽图标进入页面按钮"的表现形式完全一致（放大10% + 蓝色高亮），故此处不再设置模板触发器。
 
             btn.Template = template;
+
+            // ★ 工具提示：点击打开关联文件夹
+            ToolTipHelper.Set(btn, HelpContent.PageButton.Open);
+
             return btn;
         }
 
@@ -301,6 +309,18 @@ namespace NiceDockCad.Core.Helpers
 
             contextMenu.Items.Add(CreateMenuItem("删除",
                 async (s, e) => await HandleDeleteClick(pageMeta, configService, onDeleted)));
+
+            // ★ 工具提示：页面图标右键菜单各项
+            if (contextMenu.Items[0] is MenuItem openFolderMi)
+                ToolTipHelper.Set(openFolderMi, HelpContent.PageButton.MenuOpenFolder);
+            if (contextMenu.Items[2] is MenuItem editMi)
+                ToolTipHelper.Set(editMi, HelpContent.PageButton.MenuEdit);
+            if (contextMenu.Items[4] is MenuItem deleteMi)
+                ToolTipHelper.Set(deleteMi, HelpContent.PageButton.MenuDelete);
+
+            // ★ 跟随皮肤颜色变化：页面按钮的 ContextMenu 在按钮创建时只生成一次，
+            //    故订阅 Opened 事件，每次打开时重新应用当前皮肤画刷，确保切换皮肤后立即生效。
+            contextMenu.Opened += (_, __) => SkinThemeManager.ApplyToContextMenu(contextMenu);
 
             return contextMenu;
         }

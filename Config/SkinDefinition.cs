@@ -77,6 +77,13 @@ namespace NiceDockCad.Config
                 LogoRelativePath = "Resources/Main/logo_strawberry.png",
                 BackgroundColor = Color.FromRgb(0xE2, 0xDE, 0xCC)
             },
+            new()
+            {
+                Id = "logo_midnight",
+                Name = "深夜模式",
+                LogoRelativePath = "Resources/Main/logo_midnight.png",
+                BackgroundColor = Color.FromRgb(0x1E, 0x22, 0x2A)
+            },
         };
 
         /// <summary>根据 Id 查找皮肤定义，找不到则返回默认</summary>

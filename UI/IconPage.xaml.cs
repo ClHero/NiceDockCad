@@ -2,6 +2,7 @@ using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
 using NiceDockCad.Core.Services;
 using NiceDockCad.Dialogs;
+using NiceDockCad.Help;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1587,7 +1588,10 @@ namespace NiceDockCad.UI
                 Background = WinBrush.Transparent,
                 BorderBrush = WinBrush.Transparent,
                 Cursor = Cursors.Arrow,          // ★ 桌面图标风格：箭头光标
-                ToolTip = icon.IsFileSystemItem ? $"{icon.Name}\n{icon.FilePath}" : icon.Name,
+                // ★ 工具提示：显示「名称 / 路径」识别信息，并追加功能性操作提示（来自 HelpContent 单一信息源）
+                ToolTip = icon.IsFileSystemItem
+                    ? $"{icon.Name}\n{icon.FilePath}\n\n{HelpContent.IconPage.IconHint}"
+                    : $"{icon.Name}\n\n{HelpContent.IconPage.IconHint}",
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -2076,7 +2080,9 @@ namespace NiceDockCad.UI
                 // 更新 ToolTip
                 var btn = FindButtonForIcon(icon);
                 if (btn != null)
-                    btn.ToolTip = icon.IsFileSystemItem ? $"{icon.Name}\n{icon.FilePath}" : icon.Name;
+                    btn.ToolTip = icon.IsFileSystemItem
+                        ? $"{icon.Name}\n{icon.FilePath}\n\n{HelpContent.IconPage.IconHint}"
+                        : $"{icon.Name}\n\n{HelpContent.IconPage.IconHint}";
 
                 // 持久化
                 SaveLayout();
@@ -2550,6 +2556,7 @@ namespace NiceDockCad.UI
 
             // 1. 打开
             var openItem = new MenuItem { Header = "打开" };
+            ToolTipHelper.Set(openItem, HelpContent.IconPage.IconMenu.Open);
             openItem.Click += (s, e) =>
             {
                 try
@@ -2572,6 +2579,7 @@ namespace NiceDockCad.UI
             {
                 // 2. 打开所在文件夹
                 var openFolderItem = new MenuItem { Header = "打开所在文件夹" };
+                ToolTipHelper.Set(openFolderItem, HelpContent.IconPage.IconMenu.OpenFolder);
                 openFolderItem.Click += (s, e) =>
                 {
                     try
@@ -2599,16 +2607,19 @@ namespace NiceDockCad.UI
 
                 // 3. 剪切
                 var cutItem = new MenuItem { Header = "剪切" };
+                ToolTipHelper.Set(cutItem, HelpContent.IconPage.IconMenu.Cut);
                 cutItem.Click += (s, e) => CutSelectedIcon();
                 menu.Items.Add(cutItem);
 
                 // 4. 复制
                 var copyItem = new MenuItem { Header = "复制" };
+                ToolTipHelper.Set(copyItem, HelpContent.IconPage.IconMenu.Copy);
                 copyItem.Click += (s, e) => CopySelectedIcon();
                 menu.Items.Add(copyItem);
 
                 // 5. 粘贴
                 var pasteItem = new MenuItem { Header = "粘贴" };
+                ToolTipHelper.Set(pasteItem, HelpContent.IconPage.IconMenu.Paste);
                 pasteItem.Click += (s, e) => PasteFromClipboard();
                 pasteItem.IsEnabled = Clipboard.ContainsFileDropList();
                 menu.Items.Add(pasteItem);
@@ -2617,6 +2628,7 @@ namespace NiceDockCad.UI
 
                 // 6. 重命名
                 var renameItem = new MenuItem { Header = "重命名(F2)" };
+                ToolTipHelper.Set(renameItem, HelpContent.IconPage.IconMenu.Rename);
                 renameItem.Click += (s, e) =>
                 {
                     // ★ 不直接调用 BeginRenameIcon，因为 ContextMenu 还未关闭，
@@ -2628,6 +2640,7 @@ namespace NiceDockCad.UI
 
                 // 7. 删除
                 var deleteItem = new MenuItem { Header = "删除" };
+                ToolTipHelper.Set(deleteItem, HelpContent.IconPage.IconMenu.Delete);
                 deleteItem.Click += (s, e) => DeleteIcon(icon);
                 menu.Items.Add(deleteItem);
 
@@ -2635,6 +2648,7 @@ namespace NiceDockCad.UI
 
                 // 8. 属性
                 var propertiesItem = new MenuItem { Header = "属性" };
+                ToolTipHelper.Set(propertiesItem, HelpContent.IconPage.IconMenu.Properties);
                 propertiesItem.Click += (s, e) =>
                 {
                     try
@@ -2742,21 +2756,25 @@ namespace NiceDockCad.UI
 
             // 1. 打开文件夹（触发右上角「打开文件夹」按钮事件）
             var openFolderItem = new MenuItem { Header = "打开文件夹" };
+            ToolTipHelper.Set(openFolderItem, HelpContent.IconPage.PageMenu.OpenFolder);
             openFolderItem.Click += (s, e) => OpenFolderBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, OpenFolderBtn));
             menu.Items.Add(openFolderItem);
 
             // 2. 刷新（触发「刷新」按钮事件）
             var refreshItem = new MenuItem { Header = "刷新" };
+            ToolTipHelper.Set(refreshItem, HelpContent.IconPage.PageMenu.Refresh);
             refreshItem.Click += (s, e) => RefreshBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, RefreshBtn));
             menu.Items.Add(refreshItem);
 
             // 3. 整理
             var organizeItem = new MenuItem { Header = "整理" };
+            ToolTipHelper.Set(organizeItem, HelpContent.IconPage.PageMenu.Organize);
             organizeItem.Click += (s, e) => OrganizeBtn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, OrganizeBtn));
             menu.Items.Add(organizeItem);
 
             // 4. 粘贴
             var pasteItem = new MenuItem { Header = "粘贴" };
+            ToolTipHelper.Set(pasteItem, HelpContent.IconPage.PageMenu.Paste);
             pasteItem.Click += (s, e) => PasteFromClipboard();
             pasteItem.IsEnabled = Clipboard.ContainsFileDropList();
             menu.Items.Add(pasteItem);
@@ -2765,6 +2783,7 @@ namespace NiceDockCad.UI
 
             // 5. 属性（打开 EditPageDialog 编辑当前页面）
             var propertiesItem = new MenuItem { Header = "属性" };
+            ToolTipHelper.Set(propertiesItem, HelpContent.IconPage.PageMenu.Properties);
             propertiesItem.Click += (s, e) =>
             {
                 try

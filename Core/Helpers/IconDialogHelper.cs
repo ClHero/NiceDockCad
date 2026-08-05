@@ -1,6 +1,7 @@
 using Microsoft.Win32;
 using NiceDockCad.Config;
 using NiceDockCad.Dialogs;
+using NiceDockCad.Help;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -130,6 +131,8 @@ namespace NiceDockCad.Core.Helpers
                     LoadBuiltinIcon(dynamicBtn, relativePath);
                     // ★ 使用 IconTileButton 样式，避免鼠标悬停时默认模板用高亮背景覆盖图标图片
                     dynamicBtn.Style = (Style?)Application.Current?.TryFindResource("IconTileButton");
+                    // ★ 工具提示：选择一个内置图标作为页面图标
+                    ToolTipHelper.Set(dynamicBtn, HelpContent.PageDialog.BuiltinIcon);
                     dynamicBtn.Click += clickHandler;
                     panel.Children.Add(dynamicBtn);
                 }
@@ -208,6 +211,8 @@ namespace NiceDockCad.Core.Helpers
             externalBtn.Background = new ImageBrush(bitmap);
             // ★ 使用 IconTileButton 样式，避免鼠标悬停时默认模板用高亮背景覆盖图标图片
             externalBtn.Style = (Style?)Application.Current?.TryFindResource("IconTileButton");
+            // ★ 工具提示：选择一个已保存的外部图标作为页面图标
+            ToolTipHelper.Set(externalBtn, HelpContent.PageDialog.ExternalIcon);
 
             externalBtn.Click += clickHandler;
             return externalBtn;

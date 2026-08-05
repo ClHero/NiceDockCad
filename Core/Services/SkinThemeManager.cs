@@ -29,36 +29,64 @@ namespace NiceDockCad.Core.Services
             var skin = SkinCatalog.FindById(config.ActiveSkinId);
             var baseColor = skin.BackgroundColor;
 
-            // 前景文字：皮肤足够亮时用深色文字，否则用白色（保证对比度）
-            var textColor = TextOn(baseColor);
+            // 根据背景亮度自动区分亮/暗两套配色策略：
+            // 暗色皮肤下若继续使用 Darken，派生色会比底色更深，导致边框、按钮、强调色几乎不可见。
+            bool isDark = IsDarkColor(baseColor);
 
-            // 由皮肤派生的同色系画刷（越往后越深）
-            SetBrush("SkinDialogBackground", baseColor);                 // 弹窗面板：皮肤原色（不透明）
-            SetBrush("SkinDialogBorder", Darken(baseColor, 0.62));       // 边框：较深
-            SetBrush("SkinDialogForeground", textColor);                 // 主文字
-            SetBrush("SkinDialogMutedForeground", Color.FromRgb(0x55, 0x55, 0x55)); // 次级文字（标签）
+            if (isDark)
+            {
+                // 暗色模式：以底色为基准，向亮色方向派生，保证对比度。
+                SetBrush("SkinDialogBackground", baseColor);                         // 弹窗面板：皮肤原色
+                SetBrush("SkinDialogBorder", Lighten(baseColor, 0.35));              // 边框：适度提亮，可见但不刺眼
+                SetBrush("SkinDialogForeground", Colors.White);                      // 主文字：白色
+                SetBrush("SkinDialogMutedForeground", Color.FromRgb(0xAD, 0xB5, 0xC2)); // 次级文字：浅灰蓝
 
-            SetBrush("SkinInputBackground", Colors.White);              // 输入框背景：白
-            SetBrush("SkinInputForeground", textColor);                  // 输入框文字
-            SetBrush("SkinInputBorder", Darken(baseColor, 0.70));        // 输入框边框
+                SetBrush("SkinInputBackground", Lighten(baseColor, 0.18));           // 输入框背景：比底色稍亮
+                SetBrush("SkinInputForeground", Colors.White);                       // 输入框文字：白色
+                SetBrush("SkinInputBorder", Lighten(baseColor, 0.45));               // 输入框边框：较明显
 
-            SetBrush("SkinButtonBackground", Darken(baseColor, 0.82));   // 普通按钮：略深
-            SetBrush("SkinButtonForeground", textColor);                 // 普通按钮文字
-            SetBrush("SkinButtonBorder", Darken(baseColor, 0.60));       // 普通按钮边框
+                SetBrush("SkinButtonBackground", Lighten(baseColor, 0.12));          // 普通按钮：略亮于底色
+                SetBrush("SkinButtonForeground", Colors.White);                      // 普通按钮文字：白色
+                SetBrush("SkinButtonBorder", Lighten(baseColor, 0.25));              // 普通按钮边框：比按钮稍亮，可见但不突兀
 
-            SetBrush("SkinAccent", Darken(baseColor, 0.50));             // 强调色：明显更深（同色系）
-            SetBrush("SkinAccentForeground", TextOn(Darken(baseColor, 0.50))); // 强调色文字
-            SetBrush("SkinAccentBorder", Darken(baseColor, 0.40));       // 强调色边框
+                var accent = Lighten(baseColor, 0.70);                               // 强调色：大幅提亮，形成焦点
+                SetBrush("SkinAccent", accent);
+                SetBrush("SkinAccentForeground", TextOn(accent));                    // 强调色文字自动适配
+                SetBrush("SkinAccentBorder", Lighten(baseColor, 0.80));
+            }
+            else
+            {
+                // 前景文字：皮肤足够亮时用深色文字，否则用白色（保证对比度）
+                var textColor = TextOn(baseColor);
 
-            // 语义色（与皮肤无关，保持协调）
+                // 由皮肤派生的同色系画刷（越往后越深）
+                SetBrush("SkinDialogBackground", baseColor);                 // 弹窗面板：皮肤原色（不透明）
+                SetBrush("SkinDialogBorder", Darken(baseColor, 0.62));       // 边框：较深
+                SetBrush("SkinDialogForeground", textColor);                 // 主文字
+                SetBrush("SkinDialogMutedForeground", Color.FromRgb(0x55, 0x55, 0x55)); // 次级文字（标签）
+
+                SetBrush("SkinInputBackground", Colors.White);              // 输入框背景：白
+                SetBrush("SkinInputForeground", textColor);                  // 输入框文字
+                SetBrush("SkinInputBorder", Darken(baseColor, 0.70));        // 输入框边框
+
+                SetBrush("SkinButtonBackground", Darken(baseColor, 0.82));   // 普通按钮：略深
+                SetBrush("SkinButtonForeground", textColor);                 // 普通按钮文字
+                SetBrush("SkinButtonBorder", Darken(baseColor, 0.60));       // 普通按钮边框
+
+                SetBrush("SkinAccent", Darken(baseColor, 0.50));             // 强调色：明显更深（同色系）
+                SetBrush("SkinAccentForeground", TextOn(Darken(baseColor, 0.50))); // 强调色文字
+                SetBrush("SkinAccentBorder", Darken(baseColor, 0.40));       // 强调色边框
+            }
+
+            // 语义色（与皮肤无关，保持协调；危险色在暗色模式下保持醒目）
             SetBrush("SkinDanger", Color.FromRgb(0xD9, 0x30, 0x25));
             SetBrush("SkinDangerButton", Color.FromRgb(0xC0, 0x39, 0x2B));
             SetBrush("SkinDangerButtonForeground", Colors.White);
-            SetBrush("SkinDisabledForeground", Color.FromRgb(0x99, 0x99, 0x99));
-            SetBrush("SkinDisabledBackground", Color.FromRgb(0xE8, 0xE8, 0xE8));
-            SetBrush("SkinDisabledBorder", Color.FromRgb(0xD5, 0xD5, 0xD5));
-            SetBrush("SkinDangerButtonDisabledBackground", Color.FromRgb(0xE6, 0xB0, 0xA8));
-            SetBrush("SkinDangerButtonDisabledForeground", Color.FromRgb(0x88, 0x88, 0x88));
+            SetBrush("SkinDisabledForeground", isDark ? Color.FromRgb(0x70, 0x78, 0x88) : Color.FromRgb(0x99, 0x99, 0x99));
+            SetBrush("SkinDisabledBackground", isDark ? Lighten(baseColor, 0.10) : Color.FromRgb(0xE8, 0xE8, 0xE8));
+            SetBrush("SkinDisabledBorder", isDark ? Lighten(baseColor, 0.25) : Color.FromRgb(0xD5, 0xD5, 0xD5));
+            SetBrush("SkinDangerButtonDisabledBackground", isDark ? Color.FromRgb(0x5A, 0x2A, 0x2A) : Color.FromRgb(0xE6, 0xB0, 0xA8));
+            SetBrush("SkinDangerButtonDisabledForeground", isDark ? Color.FromRgb(0x99, 0x88, 0x88) : Color.FromRgb(0x88, 0x88, 0x88));
 
             SkinChanged?.Invoke(null, skin.Id);
         }
@@ -128,6 +156,27 @@ namespace NiceDockCad.Core.Services
             // 感知亮度（Rec. 601）
             double luminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
             return luminance > 0.6 ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White;
+        }
+
+        /// <summary>
+        /// 判断颜色是否属于暗色：亮度阈值与 TextOn 保持一致，≤0.6 视为暗底。
+        /// </summary>
+        private static bool IsDarkColor(Color c)
+        {
+            double luminance = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
+            return luminance <= 0.6;
+        }
+
+        /// <summary>
+        /// 按系数提亮颜色（f 越大越接近白色，范围 0~1）。
+        /// </summary>
+        private static Color Lighten(Color c, double f)
+        {
+            f = Math.Clamp(f, 0.0, 1.0);
+            return Color.FromRgb(
+                (byte)(c.R + (255 - c.R) * f),
+                (byte)(c.G + (255 - c.G) * f),
+                (byte)(c.B + (255 - c.B) * f));
         }
     }
 }
