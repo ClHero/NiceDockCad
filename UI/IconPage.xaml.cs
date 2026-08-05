@@ -598,6 +598,15 @@ namespace NiceDockCad.UI
             var skinService = new SkinService();
             skinService.ApplyPopupBackground(RootBorder, _appConfig);
         }
+
+        /// <summary>
+        /// 将皮肤画刷应用到右键菜单：面板背景/边框与对话框一致，文字颜色随皮肤深浅自动取深/浅。
+        /// 通过 <see cref="SkinThemeManager"/> 读取 Application 资源，皮肤变化后新弹出的菜单自动跟随。
+        /// </summary>
+        private static void ApplySkinToContextMenu(ContextMenu menu)
+        {
+            SkinThemeManager.ApplyToContextMenu(menu);
+        }
         #endregion
 
         #region 固定尺寸计算
@@ -1217,21 +1226,12 @@ namespace NiceDockCad.UI
                         string itemName = Path.GetFileName(filePath.TrimEnd(Path.DirectorySeparatorChar));
                         destPath = Path.Combine(pageFolder, itemName);
 
-                        if (isFile)
+                        // ★ 目标已存在（如：同页面内复制粘贴到自身所在文件夹）→ 按 Windows 重名规则生成唯一名称
+                        //   文件：name.ext → name (2).ext → name (3).ext ...
+                        //   文件夹：name → name (2) → name (3) ...
+                        if (File.Exists(destPath) || Directory.Exists(destPath))
                         {
-                            if (File.Exists(destPath))
-                            {
-                                string destName = Path.GetFileNameWithoutExtension(filePath);
-                                string destExt = Path.GetExtension(filePath);
-                                destPath = Path.Combine(pageFolder, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
-                            }
-                        }
-                        else // 文件夹
-                        {
-                            if (Directory.Exists(destPath))
-                            {
-                                destPath = Path.Combine(pageFolder, $"{itemName}_{Guid.NewGuid():N[..8]}");
-                            }
+                            destPath = UniqueNameHelper.GetUniquePath(pageFolder, itemName, isDir);
                         }
 
                         // ★ 先创建 ShellItem（从源路径创建）
@@ -2722,6 +2722,7 @@ namespace NiceDockCad.UI
                 // 定位失败时回退到默认（鼠标位置）
             }
 
+            ApplySkinToContextMenu(menu);
             menu.IsOpen = true;
         }
 
@@ -2824,6 +2825,7 @@ namespace NiceDockCad.UI
                 // 定位失败时回退到默认（鼠标位置）
             }
 
+            ApplySkinToContextMenu(menu);
             menu.IsOpen = true;
         }
 
@@ -2914,21 +2916,10 @@ namespace NiceDockCad.UI
                         string itemName = Path.GetFileName(icon.FilePath.TrimEnd(Path.DirectorySeparatorChar));
                         string destPath = Path.Combine(targetFolderPath, itemName);
 
-                        if (isFile)
+                        // ★ 目标已存在（跨页面移动到同名文件）→ 按 Windows 重名规则生成唯一名称
+                        if (File.Exists(destPath) || Directory.Exists(destPath))
                         {
-                            if (File.Exists(destPath))
-                            {
-                                string destName = Path.GetFileNameWithoutExtension(icon.FilePath);
-                                string destExt = Path.GetExtension(icon.FilePath);
-                                destPath = Path.Combine(targetFolderPath, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
-                            }
-                        }
-                        else // 文件夹
-                        {
-                            if (Directory.Exists(destPath))
-                            {
-                                destPath = Path.Combine(targetFolderPath, $"{itemName}_{Guid.NewGuid():N[..8]}");
-                            }
+                            destPath = UniqueNameHelper.GetUniquePath(targetFolderPath, itemName, isDir);
                         }
 
                         // ★ 使用 SHFileOperation 移动文件（与资源管理器行为一致）

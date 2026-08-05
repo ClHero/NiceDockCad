@@ -82,6 +82,9 @@ namespace NiceDockCad.Core.Services
                 exitItem.Click += (s, e) => OnExit();
             menu.Items.Add(exitItem);
 
+            // ★ 应用皮肤画刷（与对话框/IconPage 右键菜单一致，跟随主界面皮肤）
+            SkinThemeManager.ApplyToContextMenu(menu);
+
             return menu;
         }
     }

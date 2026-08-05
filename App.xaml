@@ -4,6 +4,37 @@
              xmlns:local="clr-namespace:NiceDockCad"
              StartupUri="MainWindow.xaml">
     <Application.Resources>
-         
+        <!--
+            皮肤画刷资源：所有弹出窗口（对话框、右键菜单）通过 DynamicResource 引用这些键。
+            初始值对应默认皮肤（default / 0xC5DCFF）。运行时由 SkinThemeManager 根据当前
+            ActiveSkinId 重新计算并替换，从而实现「跟随主界面皮肤颜色变化」。
+            注意：这里必须使用 SolidColorBrush 资源键，SkinThemeManager 在皮肤变化时整体替换。
+        -->
+        <SolidColorBrush x:Key="SkinDialogBackground" Color="#FFC5DCFF"/>
+        <SolidColorBrush x:Key="SkinDialogBorder" Color="#FF798894"/>
+        <SolidColorBrush x:Key="SkinDialogForeground" Color="#FF1F1F1F"/>
+        <SolidColorBrush x:Key="SkinDialogMutedForeground" Color="#FF555555"/>
+
+        <SolidColorBrush x:Key="SkinInputBackground" Color="#FFFFFFFF"/>
+        <SolidColorBrush x:Key="SkinInputForeground" Color="#FF1F1F1F"/>
+        <SolidColorBrush x:Key="SkinInputBorder" Color="#FF8A9AA7"/>
+
+        <SolidColorBrush x:Key="SkinButtonBackground" Color="#FFA2B6C4"/>
+        <SolidColorBrush x:Key="SkinButtonForeground" Color="#FF1F1F1F"/>
+        <SolidColorBrush x:Key="SkinButtonBorder" Color="#FF76858F"/>
+
+        <SolidColorBrush x:Key="SkinAccent" Color="#FF626E77"/>
+        <SolidColorBrush x:Key="SkinAccentForeground" Color="#FFFFFFFF"/>
+        <SolidColorBrush x:Key="SkinAccentBorder" Color="#FF4F585F"/>
+
+        <!-- 语义色（与皮肤无关，保持协调的灰/红） -->
+        <SolidColorBrush x:Key="SkinDanger" Color="#FFD93025"/>
+        <SolidColorBrush x:Key="SkinDangerButton" Color="#FFC0392B"/>
+        <SolidColorBrush x:Key="SkinDangerButtonForeground" Color="#FFFFFFFF"/>
+        <SolidColorBrush x:Key="SkinDisabledForeground" Color="#FF999999"/>
+        <SolidColorBrush x:Key="SkinDisabledBackground" Color="#FFE8E8E8"/>
+        <SolidColorBrush x:Key="SkinDisabledBorder" Color="#FFD5D5D5"/>
+        <SolidColorBrush x:Key="SkinDangerButtonDisabledBackground" Color="#FFE6B0A8"/>
+        <SolidColorBrush x:Key="SkinDangerButtonDisabledForeground" Color="#FF888888"/>
     </Application.Resources>
 </Application>

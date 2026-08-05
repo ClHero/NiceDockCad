@@ -175,8 +175,9 @@ namespace NiceDockCad
                 // 同步开机自启注册表状态与配置一致（保证重启后勾选状态与实际行为一致）
                 NiceDockCad.Core.Helpers.AutoStartHelper.SyncRegistryWithConfig(_appConfig.AutoStart);
 
-                // 应用外观设置
+                // 应用外观设置（主界面皮肤 + 全局对话框/菜单画刷）
                 _skinService.ApplyMainBackground(GlassBorder, _appConfig);
+                SkinThemeManager.Apply(_appConfig);
                 _dragService.IsEnabled = !_appConfig.IsLocked;
 
                 // 首次运行初始化
@@ -668,6 +669,10 @@ namespace NiceDockCad
                 dialog.SettingsChanged += async () =>
                 {
                     _skinService.ApplyMainBackground(GlassBorder, _appConfig);
+                    // ★ 皮肤变化时同步刷新对话框/菜单画刷，使所有弹出窗口跟随主界面皮肤
+                    SkinThemeManager.Apply(_appConfig);
+                    // ★ 重建停靠栏右键菜单，使其立即应用新皮肤（菜单在加载时创建一次）
+                    GlassBorder.ContextMenu = _menuService.CreateMainContextMenu(_appConfig.IsLocked);
                     await _layoutCache.InvalidateAllSizesAsync();
                     await RefreshMainContainerSeamlessAsync();
                     _ = UpdateButtonOffsetsFromUIAsync();

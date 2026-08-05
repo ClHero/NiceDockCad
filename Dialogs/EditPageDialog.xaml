@@ -7,7 +7,7 @@
         SizeToContent="Height"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
-        Background="#FF333333"
+        Background="{DynamicResource SkinDialogBackground}"
         >
     <Grid Margin="10">
         <Grid.ColumnDefinitions>
@@ -16,11 +16,11 @@
         </Grid.ColumnDefinitions>
 
         <!-- 左侧预览区（和AddPageDialog完全一致，复用布局） -->
-        <Border Grid.Column="0" BorderBrush="#FF555555" BorderThickness="1" Padding="10" Margin="0,0,10,0">
+        <Border Grid.Column="0" BorderBrush="{DynamicResource SkinDialogBorder}" BorderThickness="1" Padding="10" Margin="0,0,10,0">
             <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="标题预览：" Foreground="#FFAAAAAA" FontSize="12"/>
-                <TextBlock x:Name="PreviewTitle" Foreground="White" FontSize="14" Margin="0,5,0,15" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="图标预览：" Foreground="#FFAAAAAA" FontSize="12"/>
+                <TextBlock Text="标题预览：" Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="12"/>
+                <TextBlock x:Name="PreviewTitle" Foreground="{DynamicResource SkinDialogForeground}" FontSize="14" Margin="0,5,0,15" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="图标预览：" Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="12"/>
                 <Image x:Name="PreviewIcon" Width="48" Height="48" Margin="0,5,0,5" Stretch="Uniform"/>
 
                 <!-- 重新裁剪按钮（仅外部图片裁剪后可用） -->
@@ -34,33 +34,33 @@
                         HorizontalAlignment="Left">
                     <Button.Style>
                         <Style TargetType="Button">
-                            <Setter Property="Background" Value="#FF444444"/>
-                            <Setter Property="Foreground" Value="White"/>
-                            <Setter Property="BorderBrush" Value="#FF555555"/>
+                            <Setter Property="Background" Value="{DynamicResource SkinButtonBackground}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource SkinButtonForeground}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource SkinButtonBorder}"/>
                             <Setter Property="Opacity" Value="1"/>
                             <Style.Triggers>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Foreground" Value="#FF888888"/>
-                                    <Setter Property="Background" Value="#FF3A3A3A"/>
-                                    <Setter Property="BorderBrush" Value="#FF444444"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource SkinDisabledForeground}"/>
+                                    <Setter Property="Background" Value="{DynamicResource SkinDisabledBackground}"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SkinDisabledBorder}"/>
                                     <Setter Property="Opacity" Value="1"/>
                                 </Trigger>
                             </Style.Triggers>
                         </Style>
                     </Button.Style>
                 </Button>
-                <TextBlock Text="文件夹预览：" Foreground="#FFAAAAAA" FontSize="12"/>
-                <TextBlock x:Name="PreviewFolder" Foreground="White" FontSize="10" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Text="文件夹预览：" Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="12"/>
+                <TextBlock x:Name="PreviewFolder" Foreground="{DynamicResource SkinDialogForeground}" FontSize="10" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
         </Border>
 
         <!-- 右侧选项区（和AddPageDialog一致，仅默认值来自传入的PageMeta） -->
         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-            <TextBlock Text="页面标题（最多4个汉字）：" Foreground="#FFAAAAAA" FontSize="12"/>
-            <TextBox x:Name="InputTitle" Height="25" Margin="0,5,0,10" Background="#FF222222" Foreground="White" BorderBrush="#FF555555" TextChanged="InputTitle_TextChanged"/>
-            <TextBlock x:Name="TitleError" Foreground="#FFFF6666" FontSize="11" Margin="0,-5,0,10" Visibility="Collapsed"/>
+            <TextBlock Text="页面标题（最多4个汉字）：" Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="12"/>
+            <TextBox x:Name="InputTitle" Height="25" Margin="0,5,0,10" Background="{DynamicResource SkinInputBackground}" Foreground="{DynamicResource SkinInputForeground}" BorderBrush="{DynamicResource SkinInputBorder}" TextChanged="InputTitle_TextChanged"/>
+            <TextBlock x:Name="TitleError" Foreground="{DynamicResource SkinDanger}" FontSize="11" Margin="0,-5,0,10" Visibility="Collapsed"/>
 
-            <TextBlock Text="页面图标：" Foreground="#FFAAAAAA" FontSize="12"/>
+            <TextBlock Text="页面图标：" Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="12"/>
             <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,5,0,10">
                 <WrapPanel x:Name="BuiltinIconsPanel" Orientation="Horizontal" HorizontalAlignment="Left">
                     <!-- 内置图标，和AddPageDialog一致 -->
@@ -70,8 +70,9 @@
                 </WrapPanel>
             </ScrollViewer>
             <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,10">
-                <Button x:Name="BtnExternal" Width="40" Height="40" Click="ExternalIcon_Click" ToolTip="选择外部图片">
-                    <TextBlock Text="+" FontSize="20" Foreground="White"/>
+                <Button x:Name="BtnExternal" Width="40" Height="40" Click="ExternalIcon_Click" ToolTip="选择外部图片"
+                        Background="{DynamicResource SkinButtonBackground}" BorderBrush="{DynamicResource SkinButtonBorder}">
+                    <TextBlock Text="+" FontSize="20" Foreground="{DynamicResource SkinButtonForeground}"/>
                 </Button>
                 <Button x:Name="BtnDeleteExternal"
                         Content="✕"
@@ -84,15 +85,15 @@
                         FontWeight="Bold">
                     <Button.Style>
                         <Style TargetType="Button">
-                            <Setter Property="Background" Value="#FF553333"/>
-                            <Setter Property="Foreground" Value="#FFFF8888"/>
-                            <Setter Property="BorderBrush" Value="#FF555555"/>
+                            <Setter Property="Background" Value="{DynamicResource SkinDangerButton}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource SkinDangerButtonForeground}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource SkinButtonBorder}"/>
                             <Setter Property="Opacity" Value="1"/>
                             <Style.Triggers>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Foreground" Value="#FF885555"/>
-                                    <Setter Property="Background" Value="#FF3A2A2A"/>
-                                    <Setter Property="BorderBrush" Value="#FF444444"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource SkinDangerButtonDisabledForeground}"/>
+                                    <Setter Property="Background" Value="{DynamicResource SkinDangerButtonDisabledBackground}"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SkinDisabledBorder}"/>
                                     <Setter Property="Opacity" Value="1"/>
                                 </Trigger>
                             </Style.Triggers>
@@ -101,20 +102,20 @@
                 </Button>
             </WrapPanel>
 
-            <TextBlock Text="图标文件夹路径（可为空）：" Foreground="#FFAAAAAA" FontSize="12"/>
+            <TextBlock Text="图标文件夹路径（可为空）：" Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="12"/>
             <Grid Margin="0,5,0,10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBox x:Name="InputFolder" Height="25" Background="#FF222222" Foreground="White" BorderBrush="#FF555555" TextChanged="InputFolder_TextChanged"/>
-                <Button x:Name="BtnBrowseFolder" Grid.Column="1" Width="30" Height="25" Margin="5,0,0,0" Content="..." Click="BtnBrowseFolder_Click" Background="#FF444444" Foreground="White" BorderBrush="#FF555555"/>
+                <TextBox x:Name="InputFolder" Height="25" Background="{DynamicResource SkinInputBackground}" Foreground="{DynamicResource SkinInputForeground}" BorderBrush="{DynamicResource SkinInputBorder}" TextChanged="InputFolder_TextChanged"/>
+                <Button x:Name="BtnBrowseFolder" Grid.Column="1" Width="30" Height="25" Margin="5,0,0,0" Content="..." Click="BtnBrowseFolder_Click" Background="{DynamicResource SkinButtonBackground}" Foreground="{DynamicResource SkinButtonForeground}" BorderBrush="{DynamicResource SkinButtonBorder}"/>
             </Grid>
-            <TextBlock x:Name="FolderError" Foreground="#FFFF6666" FontSize="11" Margin="0,-5,0,15" Visibility="Collapsed"/>
+            <TextBlock x:Name="FolderError" Foreground="{DynamicResource SkinDanger}" FontSize="11" Margin="0,-5,0,15" Visibility="Collapsed"/>
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="BtnConfirm" Width="60" Height="25" Margin="0,0,10,0" Content="保存" Click="BtnConfirm_Click" Background="#FF2A82DA" Foreground="White" BorderBrush="#FF555555"/>
-                <Button x:Name="BtnCancel" Width="60" Height="25" Content="取消" Click="BtnCancel_Click" Background="#FF555555" Foreground="White" BorderBrush="#FF555555"/>
+                <Button x:Name="BtnConfirm" Width="60" Height="25" Margin="0,0,10,0" Content="保存" Click="BtnConfirm_Click" Background="{DynamicResource SkinAccent}" Foreground="{DynamicResource SkinAccentForeground}" BorderBrush="{DynamicResource SkinAccentBorder}"/>
+                <Button x:Name="BtnCancel" Width="60" Height="25" Content="取消" Click="BtnCancel_Click" Background="{DynamicResource SkinButtonBackground}" Foreground="{DynamicResource SkinButtonForeground}" BorderBrush="{DynamicResource SkinButtonBorder}"/>
             </StackPanel>
         </StackPanel>
     </Grid>

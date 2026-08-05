@@ -7,20 +7,21 @@
         SizeToContent="Height"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
-        Background="#FF333333"
+        Background="{DynamicResource SkinDialogBackground}"
         WindowStyle="None"
         AllowsTransparency="True">
-    <Border BorderBrush="#FF555555" BorderThickness="1" CornerRadius="4" Padding="20">
+    <Border BorderBrush="{DynamicResource SkinDialogBorder}" BorderThickness="1" CornerRadius="4" Padding="20"
+            Background="{DynamicResource SkinDialogBackground}">
         <StackPanel>
             <!-- 标题 -->
             <TextBlock x:Name="TxtTitle" 
-                       Foreground="White" 
+                       Foreground="{DynamicResource SkinDialogForeground}" 
                        FontSize="14" 
                        FontWeight="Bold"
                        Margin="0,0,0,10"/>
             <!-- 内容 -->
             <TextBlock x:Name="TxtMessage" 
-                       Foreground="#FFAAAAAA" 
+                       Foreground="{DynamicResource SkinDialogMutedForeground}" 
                        FontSize="12"
                        TextWrapping="Wrap"
                        Margin="0,0,0,20"/>
@@ -32,17 +33,17 @@
                         Margin="0,0,10,0"
                         Content="确认"
                         Click="BtnConfirm_Click"
-                        Background="#FF2A82DA"
-                        Foreground="White"
-                        BorderBrush="#FF555555"/>
+                        Background="{DynamicResource SkinAccent}"
+                        Foreground="{DynamicResource SkinAccentForeground}"
+                        BorderBrush="{DynamicResource SkinAccentBorder}"/>
                 <Button x:Name="BtnCancel" 
                         Width="70" 
                         Height="26"
                         Content="取消"
                         Click="BtnCancel_Click"
-                        Background="#FF555555"
-                        Foreground="White"
-                        BorderBrush="#FF555555"/>
+                        Background="{DynamicResource SkinButtonBackground}"
+                        Foreground="{DynamicResource SkinButtonForeground}"
+                        BorderBrush="{DynamicResource SkinButtonBorder}"/>
             </StackPanel>
         </StackPanel>
     </Border>

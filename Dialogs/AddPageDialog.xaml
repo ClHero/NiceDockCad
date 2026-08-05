@@ -7,7 +7,7 @@
         SizeToContent="Height"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
-        Background="#FF333333">
+        Background="{DynamicResource SkinDialogBackground}">
     <Grid Margin="10">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="160"/>
@@ -18,24 +18,24 @@
 
         <!-- 左侧：预览区（完全匹配需求） -->
         <Border Grid.Column="0" 
-                BorderBrush="#FF555555" 
+                BorderBrush="{DynamicResource SkinDialogBorder}" 
                 BorderThickness="1" 
                 Padding="10"
                 Margin="0,0,10,0">
             <StackPanel VerticalAlignment="Center">
                 <!-- 标题预览 -->
                 <TextBlock Text="标题预览：" 
-                           Foreground="#FFAAAAAA" 
+                           Foreground="{DynamicResource SkinDialogMutedForeground}" 
                            FontSize="12"/>
                 <TextBlock x:Name="PreviewTitle" 
-                           Foreground="White" 
+                           Foreground="{DynamicResource SkinDialogForeground}" 
                            FontSize="14" 
                            Margin="0,5,0,15"
                            TextTrimming="CharacterEllipsis"/>
 
                 <!-- 图标预览 -->
                 <TextBlock Text="图标预览：" 
-                           Foreground="#FFAAAAAA" 
+                           Foreground="{DynamicResource SkinDialogMutedForeground}" 
                            FontSize="12"/>
                 <Image x:Name="PreviewIcon" 
                        Width="48" 
@@ -54,15 +54,15 @@
                         HorizontalAlignment="Left">
                     <Button.Style>
                         <Style TargetType="Button">
-                            <Setter Property="Background" Value="#FF444444"/>
-                            <Setter Property="Foreground" Value="White"/>
-                            <Setter Property="BorderBrush" Value="#FF555555"/>
+                            <Setter Property="Background" Value="{DynamicResource SkinButtonBackground}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource SkinButtonForeground}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource SkinButtonBorder}"/>
                             <Setter Property="Opacity" Value="1"/>
                             <Style.Triggers>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Foreground" Value="#FF888888"/>
-                                    <Setter Property="Background" Value="#FF3A3A3A"/>
-                                    <Setter Property="BorderBrush" Value="#FF444444"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource SkinDisabledForeground}"/>
+                                    <Setter Property="Background" Value="{DynamicResource SkinDisabledBackground}"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SkinDisabledBorder}"/>
                                     <Setter Property="Opacity" Value="1"/>
                                 </Trigger>
                             </Style.Triggers>
@@ -72,10 +72,10 @@
 
                 <!-- 文件夹路径预览 -->
                 <TextBlock Text="文件夹预览：" 
-                           Foreground="#FFAAAAAA" 
+                           Foreground="{DynamicResource SkinDialogMutedForeground}" 
                            FontSize="12"/>
                 <TextBlock x:Name="PreviewFolder" 
-                           Foreground="White" 
+                           Foreground="{DynamicResource SkinDialogForeground}" 
                            FontSize="10" 
                            Margin="0,5,0,0"
                            TextWrapping="Wrap"
@@ -87,24 +87,24 @@
         <StackPanel Grid.Column="1" VerticalAlignment="Center">
             <!-- 标题输入 -->
             <TextBlock Text="页面标题（最多4个汉字）：" 
-                       Foreground="#FFAAAAAA" 
+                       Foreground="{DynamicResource SkinDialogMutedForeground}" 
                        FontSize="12"/>
             <TextBox x:Name="InputTitle" 
                      Height="25" 
                      Margin="0,5,0,10"
-                     Background="#FF222222"
-                     Foreground="White"
-                     BorderBrush="#FF555555"
+                     Background="{DynamicResource SkinInputBackground}"
+                     Foreground="{DynamicResource SkinInputForeground}"
+                     BorderBrush="{DynamicResource SkinInputBorder}"
                      TextChanged="InputTitle_TextChanged"/>
             <TextBlock x:Name="TitleError" 
-                       Foreground="#FFFF6666" 
+                       Foreground="{DynamicResource SkinDanger}" 
                        FontSize="11" 
                        Margin="0,-5,0,10"
                        Visibility="Collapsed"/>
 
             <!-- 图标选择 -->
             <TextBlock Text="页面图标：" 
-                       Foreground="#FFAAAAAA" 
+                       Foreground="{DynamicResource SkinDialogMutedForeground}" 
                        FontSize="12"/>
             <ScrollViewer MaxHeight="120" 
                           VerticalScrollBarVisibility="Auto"
@@ -124,10 +124,12 @@
                         Width="40" 
                         Height="40"
                         Click="ExternalIcon_Click"
-                        ToolTip="选择外部图片">
+                        ToolTip="选择外部图片"
+                        Background="{DynamicResource SkinButtonBackground}"
+                        BorderBrush="{DynamicResource SkinButtonBorder}">
                     <TextBlock Text="+" 
                                FontSize="20" 
-                               Foreground="White"/>
+                               Foreground="{DynamicResource SkinButtonForeground}"/>
                 </Button>
                 <Button x:Name="BtnDeleteExternal"
                         Content="✕"
@@ -140,15 +142,15 @@
                         FontWeight="Bold">
                     <Button.Style>
                         <Style TargetType="Button">
-                            <Setter Property="Background" Value="#FF553333"/>
-                            <Setter Property="Foreground" Value="#FFFF8888"/>
-                            <Setter Property="BorderBrush" Value="#FF555555"/>
+                            <Setter Property="Background" Value="{DynamicResource SkinDangerButton}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource SkinDangerButtonForeground}"/>
+                            <Setter Property="BorderBrush" Value="{DynamicResource SkinButtonBorder}"/>
                             <Setter Property="Opacity" Value="1"/>
                             <Style.Triggers>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter Property="Foreground" Value="#FF885555"/>
-                                    <Setter Property="Background" Value="#FF3A2A2A"/>
-                                    <Setter Property="BorderBrush" Value="#FF444444"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource SkinDangerButtonDisabledForeground}"/>
+                                    <Setter Property="Background" Value="{DynamicResource SkinDangerButtonDisabledBackground}"/>
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SkinDisabledBorder}"/>
                                     <Setter Property="Opacity" Value="1"/>
                                 </Trigger>
                             </Style.Triggers>
@@ -159,7 +161,7 @@
 
             <!-- 文件夹路径输入 -->
             <TextBlock Text="图标文件夹路径（可为空）：" 
-                       Foreground="#FFAAAAAA" 
+                       Foreground="{DynamicResource SkinDialogMutedForeground}" 
                        FontSize="12"/>
             <Grid Margin="0,5,0,10">
                 <Grid.ColumnDefinitions>
@@ -169,9 +171,9 @@
                 <TextBox x:Name="InputFolder" 
                          Grid.Column="0"
                          Height="25"
-                         Background="#FF222222"
-                         Foreground="White"
-                         BorderBrush="#FF555555"
+                         Background="{DynamicResource SkinInputBackground}"
+                         Foreground="{DynamicResource SkinInputForeground}"
+                         BorderBrush="{DynamicResource SkinInputBorder}"
                          TextChanged="InputFolder_TextChanged"/>
                 <Button x:Name="BtnBrowseFolder" 
                         Grid.Column="1"
@@ -180,12 +182,12 @@
                         Margin="5,0,0,0"
                         Content="..."
                         Click="BtnBrowseFolder_Click"
-                        Background="#FF444444"
-                        Foreground="White"
-                        BorderBrush="#FF555555"/>
+                        Background="{DynamicResource SkinButtonBackground}"
+                        Foreground="{DynamicResource SkinButtonForeground}"
+                        BorderBrush="{DynamicResource SkinButtonBorder}"/>
             </Grid>
             <TextBlock x:Name="FolderError" 
-                       Foreground="#FFFF6666" 
+                       Foreground="{DynamicResource SkinDanger}" 
                        FontSize="11" 
                        Margin="0,-5,0,15"
                        Visibility="Collapsed"/>
@@ -198,17 +200,17 @@
                         Margin="0,0,10,0"
                         Content="确认"
                         Click="BtnConfirm_Click"
-                        Background="#FF2A82DA"
-                        Foreground="White"
-                        BorderBrush="#FF555555"/>
+                        Background="{DynamicResource SkinAccent}"
+                        Foreground="{DynamicResource SkinAccentForeground}"
+                        BorderBrush="{DynamicResource SkinAccentBorder}"/>
                 <Button x:Name="BtnCancel" 
                         Width="60" 
                         Height="25"
                         Content="取消"
                         Click="BtnCancel_Click"
-                        Background="#FF555555"
-                        Foreground="White"
-                        BorderBrush="#FF555555"/>
+                        Background="{DynamicResource SkinButtonBackground}"
+                        Foreground="{DynamicResource SkinButtonForeground}"
+                        BorderBrush="{DynamicResource SkinButtonBorder}"/>
             </StackPanel>
         </StackPanel>
     </Grid>

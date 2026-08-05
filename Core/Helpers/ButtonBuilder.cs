@@ -568,21 +568,12 @@ namespace NiceDockCad.Core.Helpers
                         string itemName = Path.GetFileName(filePath.TrimEnd(Path.DirectorySeparatorChar));
                         destPath = Path.Combine(pageFolder, itemName);
 
-                        if (isFile)
+                        // ★ 目标已存在（如：同页面内复制粘贴到自身所在文件夹）→ 按 Windows 重名规则生成唯一名称
+                        //   文件：name.ext → name (2).ext → name (3).ext ...
+                        //   文件夹：name → name (2) → name (3) ...
+                        if (File.Exists(destPath) || Directory.Exists(destPath))
                         {
-                            if (File.Exists(destPath))
-                            {
-                                string destName = Path.GetFileNameWithoutExtension(filePath);
-                                string destExt = Path.GetExtension(filePath);
-                                destPath = Path.Combine(pageFolder, $"{destName}_{Guid.NewGuid():N[..8]}{destExt}");
-                            }
-                        }
-                        else // 文件夹
-                        {
-                            if (Directory.Exists(destPath))
-                            {
-                                destPath = Path.Combine(pageFolder, $"{itemName}_{Guid.NewGuid():N[..8]}");
-                            }
+                            destPath = UniqueNameHelper.GetUniquePath(pageFolder, itemName, isDir);
                         }
 
                         // ★ 先创建 ShellItem（从源路径创建）
