@@ -36,5 +36,36 @@
         <SolidColorBrush x:Key="SkinDisabledBorder" Color="#FFD5D5D5"/>
         <SolidColorBrush x:Key="SkinDangerButtonDisabledBackground" Color="#FFE6B0A8"/>
         <SolidColorBrush x:Key="SkinDangerButtonDisabledForeground" Color="#FF888888"/>
+
+        <!--
+            图标选择瓦片按钮（内置图标 / 外部已保存图标 / "+"添加按钮）。
+            背景由代码设为图片 ImageBrush，此处不使用默认 Button 模板的 MouseOver 悬停视觉，
+            否则 WPF 默认模板在鼠标悬停时会用半透明高亮背景覆盖掉图标图片，导致图标“消失”。
+            模板仅通过 TemplateBinding 直接呈现 Background / BorderBrush / BorderThickness 与 Content，
+            选中高亮（蓝色边框）由 IconDialogHelper.SelectIconButton 代码设置 BorderBrush/Thickness 实现。
+        -->
+        <Style x:Key="IconTileButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter x:Name="Cp"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Application.Resources>
 </Application>

@@ -3,7 +3,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="修改页面属性"
-        Width="500"
+        Width="520"
         SizeToContent="Height"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
@@ -64,14 +64,15 @@
             <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,5,0,10">
                 <WrapPanel x:Name="BuiltinIconsPanel" Orientation="Horizontal" HorizontalAlignment="Left">
                     <!-- 内置图标，和AddPageDialog一致 -->
-                    <Button x:Name="BtnGrey" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_gray.png" Click="BuiltinIcon_Click"/>
-                    <Button x:Name="BtnBlue" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_blue.png" Click="BuiltinIcon_Click"/>
-                    <Button x:Name="BtnRed" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_red.png" Click="BuiltinIcon_Click"/>
+                    <Button x:Name="BtnGrey" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_gray.png" Click="BuiltinIcon_Click" Style="{DynamicResource IconTileButton}"/>
+                    <Button x:Name="BtnBlue" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_blue.png" Click="BuiltinIcon_Click" Style="{DynamicResource IconTileButton}"/>
+                    <Button x:Name="BtnRed" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_red.png" Click="BuiltinIcon_Click" Style="{DynamicResource IconTileButton}"/>
                 </WrapPanel>
             </ScrollViewer>
             <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,10">
                 <Button x:Name="BtnExternal" Width="40" Height="40" Click="ExternalIcon_Click" ToolTip="选择外部图片"
-                        Background="{DynamicResource SkinButtonBackground}" BorderBrush="{DynamicResource SkinButtonBorder}">
+                        Background="{DynamicResource SkinButtonBackground}" BorderBrush="{DynamicResource SkinButtonBorder}"
+                        Style="{DynamicResource IconTileButton}">
                     <TextBlock Text="+" FontSize="20" Foreground="{DynamicResource SkinButtonForeground}"/>
                 </Button>
                 <Button x:Name="BtnDeleteExternal"

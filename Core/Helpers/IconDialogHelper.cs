@@ -128,6 +128,8 @@ namespace NiceDockCad.Core.Helpers
                         Cursor = Cursors.Hand
                     };
                     LoadBuiltinIcon(dynamicBtn, relativePath);
+                    // ★ 使用 IconTileButton 样式，避免鼠标悬停时默认模板用高亮背景覆盖图标图片
+                    dynamicBtn.Style = (Style?)Application.Current?.TryFindResource("IconTileButton");
                     dynamicBtn.Click += clickHandler;
                     panel.Children.Add(dynamicBtn);
                 }
@@ -204,6 +206,8 @@ namespace NiceDockCad.Core.Helpers
             bitmap.EndInit();
             if (bitmap.CanFreeze) bitmap.Freeze();
             externalBtn.Background = new ImageBrush(bitmap);
+            // ★ 使用 IconTileButton 样式，避免鼠标悬停时默认模板用高亮背景覆盖图标图片
+            externalBtn.Style = (Style?)Application.Current?.TryFindResource("IconTileButton");
 
             externalBtn.Click += clickHandler;
             return externalBtn;
@@ -440,6 +444,10 @@ namespace NiceDockCad.Core.Helpers
                 var cropDialog = new CropImageDialog(state.CachedOriginalImage);
                 if (cropDialog.ShowDialog() == true && cropDialog.Result != null)
                 {
+                    // ★ 关键修复：重新裁剪时若用户在裁剪框中点了“重新选择”换了原图，
+                    //   SourceBitmap 会指向新选的图片，必须把新的原图写回缓存，
+                    //   否则下次点“重新裁剪”仍会打开上一次保存的（第一张）原图。
+                    state.CachedOriginalImage = cropDialog.SourceBitmap;
                     state.CachedCroppedImage = cropDialog.Result;
                     updatePreview();
                     Debug.WriteLine($"[{logPrefix}] 重新裁剪完成");

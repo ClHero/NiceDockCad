@@ -113,9 +113,9 @@
                 <!-- 内置图标（完全匹配需求） -->
                 <WrapPanel x:Name="BuiltinIconsPanel" Orientation="Horizontal" HorizontalAlignment="Left">
                     <!-- 原有三个Button保留在这里，动态图标会自动追加 -->
-                    <Button x:Name="BtnGrey" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_gray.png" Click="BuiltinIcon_Click"/>
-                    <Button x:Name="BtnBlue" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_blue.png" Click="BuiltinIcon_Click"/>
-                    <Button x:Name="BtnRed" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_red.png" Click="BuiltinIcon_Click"/>
+                    <Button x:Name="BtnGrey" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_gray.png" Click="BuiltinIcon_Click" Style="{DynamicResource IconTileButton}"/>
+                    <Button x:Name="BtnBlue" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_blue.png" Click="BuiltinIcon_Click" Style="{DynamicResource IconTileButton}"/>
+                    <Button x:Name="BtnRed" Width="40" Height="40" Margin="4" Tag="Resources/PageButtons/btn_red.png" Click="BuiltinIcon_Click" Style="{DynamicResource IconTileButton}"/>
                 </WrapPanel>
             </ScrollViewer>
             <!-- 外部图标操作 -->
@@ -126,7 +126,8 @@
                         Click="ExternalIcon_Click"
                         ToolTip="选择外部图片"
                         Background="{DynamicResource SkinButtonBackground}"
-                        BorderBrush="{DynamicResource SkinButtonBorder}">
+                        BorderBrush="{DynamicResource SkinButtonBorder}"
+                        Style="{DynamicResource IconTileButton}">
                     <TextBlock Text="+" 
                                FontSize="20" 
                                Foreground="{DynamicResource SkinButtonForeground}"/>
