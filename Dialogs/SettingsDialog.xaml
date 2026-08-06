@@ -5,8 +5,50 @@
         Width="480" Height="520"
         WindowStartupLocation="CenterScreen"
         ResizeMode="NoResize"
-        Topmost="True">
-    <Grid Margin="16">
+        Topmost="True"
+        Background="{DynamicResource SkinDialogBackground}">
+    <!--
+        皮肤适配：本对话框此前完全是系统默认外观 + 硬编码深色文字，切到暗色皮肤时
+        会出现「亮底深字 / 白花花控件」的割裂感。这里用一组隐式样式把常用控件
+        （GroupBox / CheckBox / RadioButton / Slider / Button / TabControl / TextBlock / Separator）
+        统一绑定到 SkinThemeManager 提供的 DynamicResource 画刷；所有画刷在切换皮肤时
+        会被整体替换，因此本对话框（即便正打开着）也会实时跟随主界面皮肤变化。
+    -->
+    <Window.Resources>
+        <Style TargetType="GroupBox">
+            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SkinDialogBorder}"/>
+        </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+        </Style>
+        <Style TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+        </Style>
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+        </Style>
+        <Style TargetType="TabControl">
+            <Setter Property="Background" Value="{DynamicResource SkinDialogBackground}"/>
+            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SkinDialogBorder}"/>
+        </Style>
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+        </Style>
+        <Style TargetType="Separator">
+            <Setter Property="Background" Value="{DynamicResource SkinDialogBorder}"/>
+        </Style>
+        <!-- 操作按钮与关闭按钮统一使用皮肤按钮配色；普通按钮在暗色下为略亮于底色的深色，文字白色 -->
+        <Style TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource SkinButtonBackground}"/>
+            <Setter Property="Foreground" Value="{DynamicResource SkinButtonForeground}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource SkinButtonBorder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+        </Style>
+    </Window.Resources>
+    <Grid Margin="16" Background="{DynamicResource SkinDialogBackground}">
         <TabControl x:Name="SettingsTabs">
             <TabControl.Resources>
                 <!-- 皮肤选中状态：将 bool IsSelected 转为可见性 -->
@@ -50,9 +92,10 @@
                         <ItemsControl x:Name="SkinList">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
+                                    <!-- 皮肤选择卡片：边框/预览底均改为皮肤画刷，保证在亮/暗皮肤下都可见 -->
                                     <Border Margin="0,0,0,10" Padding="10"
                                             Background="Transparent"
-                                            BorderBrush="#40FFFFFF"
+                                            BorderBrush="{DynamicResource SkinDialogBorder}"
                                             BorderThickness="1"
                                             CornerRadius="8"
                                             Cursor="Hand"
@@ -67,7 +110,7 @@
                                             <!-- 皮肤预览图 -->
                                             <Border Grid.Column="0" Width="52" Height="52"
                                                     CornerRadius="6" ClipToBounds="True"
-                                                    Background="#20FFFFFF"
+                                                    Background="{DynamicResource SkinInputBackground}"
                                                     IsHitTestVisible="False">
                                                 <Image Source="{Binding Preview}"
                                                        Stretch="UniformToFill"
@@ -79,17 +122,17 @@
                                             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
                                                 <TextBlock x:Name="SkinNameText" 
                                                            Text="{Binding Name}"
-                                                           Foreground="#FF333333" FontSize="14" FontWeight="SemiBold"/>
+                                                           Foreground="{DynamicResource SkinDialogForeground}" FontSize="14" FontWeight="SemiBold"/>
                                                 <TextBlock x:Name="SkinDescText"
                                                            Text="{Binding Id}"
-                                                           Foreground="#FF666666" FontSize="11" Margin="0,2,0,0"/>
+                                                           Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="11" Margin="0,2,0,0"/>
                                             </StackPanel>
 
                                             <!-- 选中指示 -->
                                             <Border Grid.Column="2"
                                                     Width="22" Height="22"
                                                     CornerRadius="11"
-                                                    BorderBrush="#80FFFFFF"
+                                                    BorderBrush="{DynamicResource SkinDialogBorder}"
                                                     BorderThickness="2"
                                                     VerticalAlignment="Center">
                                                 <Border.Style>
@@ -125,7 +168,7 @@
                         <GroupBox Header="透明度设置" Margin="0,16,0,0">
                             <StackPanel Margin="8">
                                 <!-- 主界面透明度 -->
-                                <TextBlock Text="主界面背景不透明度" Foreground="#FF333333" FontSize="12" Margin="0,0,0,4"/>
+                                <TextBlock Text="主界面背景不透明度" Foreground="{DynamicResource SkinDialogForeground}" FontSize="12" Margin="0,0,0,4"/>
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -137,18 +180,19 @@
                                             Value="1.0"
                                             TickFrequency="0.05"
                                             IsSnapToTickEnabled="True"
+                                            Foreground="{DynamicResource SkinAccent}"
                                             ValueChanged="OpacitySlider_ValueChanged"/>
                                     <TextBlock x:Name="MainOpacityValue" 
                                                Grid.Column="1"
                                                Text="100%" 
                                                Width="45"
                                                TextAlignment="Right"
-                                               Foreground="#FF666666" FontSize="11"
+                                               Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="11"
                                                VerticalAlignment="Center"/>
                                 </Grid>
 
                                 <!-- 弹出页面透明度 -->
-                                <TextBlock Text="弹出页面背景不透明度" Foreground="#FF333333" FontSize="12" Margin="0,0,0,4"/>
+                                <TextBlock Text="弹出页面背景不透明度" Foreground="{DynamicResource SkinDialogForeground}" FontSize="12" Margin="0,0,0,4"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
@@ -160,13 +204,14 @@
                                             Value="0.20"
                                             TickFrequency="0.05"
                                             IsSnapToTickEnabled="True"
+                                            Foreground="{DynamicResource SkinAccent}"
                                             ValueChanged="OpacitySlider_ValueChanged"/>
                                     <TextBlock x:Name="PopupOpacityValue" 
                                                Grid.Column="1"
                                                Text="20%" 
                                                Width="45"
                                                TextAlignment="Right"
-                                               Foreground="#FF666666" FontSize="11"
+                                               Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="11"
                                                VerticalAlignment="Center"/>
                                 </Grid>
                             </StackPanel>
@@ -197,8 +242,8 @@
                     <Separator Margin="0,8,0,0"/>
                     
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="版本：" Foreground="Gray"/>
-                        <TextBlock x:Name="VersionText" Text="1.0.0" Foreground="Gray"/>
+                        <TextBlock Text="版本：" Foreground="{DynamicResource SkinDialogMutedForeground}"/>
+                        <TextBlock x:Name="VersionText" Text="1.0.0" Foreground="{DynamicResource SkinDialogMutedForeground}"/>
                     </StackPanel>
                 </StackPanel>
             </TabItem>

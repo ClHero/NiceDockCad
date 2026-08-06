@@ -12,6 +12,13 @@
     <ApplicationIcon>Resources\Main\logo.ico</ApplicationIcon>
   </PropertyGroup>
 
+  <!-- 排除历史遗留的临时/旧配置生成目录，避免其中的 .g.cs 被 **/*.cs 通配重复编译。
+       注意：当前配置（如 obj/Release）的 .g.cs 由 WPF 标记编译目标经 GeneratedCompile 显式加入，
+       不受此排除影响，仍能正常参与编译。 -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;bin_temp\**;bin\**</DefaultItemExcludes>
+  </PropertyGroup>
+
   <!-- 移除WinForms和Drawing的全局隐式using，避免与WPF同名类型冲突 -->
   <ItemGroup>
     <Using Remove="System.Windows.Forms" />
@@ -21,7 +28,8 @@
   <ItemGroup>
     <Folder Include="Config\Pages\" />
     <Folder Include="Config\Runtime\" />
-	  <None Include="Config\**\*">
+	  <!-- 仅复制 Config 下的非源码数据文件；排除 .cs 源文件，避免源码被拷到输出目录后被 **/*.cs 重复编译 -->
+	  <None Include="Config\**\*" Exclude="Config\**\*.cs">
 		  <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 	  </None>
 	  <None Include="Resources\**\*">

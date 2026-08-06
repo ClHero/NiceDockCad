@@ -1,0 +1,15 @@
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\NiceDockCad.csproj.AssemblyReference.cache
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\Dialogs\ManagePagesDialog.baml
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\Dialogs\SettingsDialog.baml
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\Dialogs\AddPageDialog.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\Dialogs\ConfirmDialog.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\Dialogs\CropImageDialog.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\Dialogs\EditPageDialog.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\Dialogs\ManagePagesDialog.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\Dialogs\SettingsDialog.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\MainWindow.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\UI\IconPage.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\App.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\NiceDockCad_Content.g.cs
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\NiceDockCad_MarkupCompile.cache
+c:\AppCrt\NiceDockCad\NiceDockCad\obj_temp\Release\net8.0-windows\NiceDockCad_MarkupCompile.lref
