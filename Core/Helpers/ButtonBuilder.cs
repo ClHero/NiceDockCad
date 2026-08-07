@@ -343,6 +343,7 @@ namespace NiceDockCad.Core.Helpers
                         UseShellExecute = true
                     });
                     Debug.WriteLine($"[ButtonBuilder] 打开文件夹：{folderPath}");
+                    AppLog.Action(LogCategory.Page, $"打开页面文件夹｜ID={pageMeta.Id}｜标题={pageMeta.Title}｜{folderPath}");
                 }
                 else
                 {
@@ -388,6 +389,8 @@ namespace NiceDockCad.Core.Helpers
             if (dialog.IsConfirmed && dialog.UpdatedPage != null && onEdited != null)
             {
                 await onEdited.Invoke(dialog.UpdatedPage);
+                AppLog.Action(LogCategory.Page,
+                    $"修改页面属性｜ID={pageMeta.Id}｜旧标题={meta.Title}｜新标题={dialog.UpdatedPage.Title}｜文件夹={dialog.UpdatedPage.FolderPath}");
             }
         }
 
@@ -664,6 +667,8 @@ namespace NiceDockCad.Core.Helpers
 
                 if (addedAny)
                 {
+                    AppLog.Action(LogCategory.Icon,
+                        $"向页面「{pageId}」拖入新增 {files.Length} 个文件/文件夹");
                     // 持久化图标缓存
                     using var cacheMs = new MemoryStream();
                     System.Text.Json.JsonSerializer.Serialize(cacheMs, existingList);

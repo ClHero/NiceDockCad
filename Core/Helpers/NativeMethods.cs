@@ -262,6 +262,22 @@ namespace NiceDockCad.Core.Helpers
 
         #endregion
 
+        #region 全局热键 API (user32.dll)
+
+        /// <summary>
+        /// 注册进程级全局热键。任何前台程序下按下该组合都会向 hWnd 发送 WM_HOTKEY。
+        /// </summary>
+        [DllImport("user32.dll")]
+        public static extern bool RegisterHotKey(IntPtr hWnd, int id, int fsModifiers, int vk);
+
+        /// <summary>
+        /// 注销先前注册的全局热键。
+        /// </summary>
+        [DllImport("user32.dll")]
+        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+        #endregion
+
         #region BHID 常量 (BindToHandler 的 Handler ID)
 
         public static readonly Guid BHID_SFUIObject = new Guid("3981e225-f559-11d3-8e3a-00c04f6837d5");

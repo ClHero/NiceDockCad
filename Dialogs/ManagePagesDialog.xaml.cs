@@ -108,6 +108,13 @@ namespace NiceDockCad.Dialogs
             await _configService.SaveAppConfigAsync(_appConfig);
             RefreshListOrder();
             PagesChanged?.Invoke();
+
+            var item = _items.FirstOrDefault(i => i.Id == id);
+            string title = item?.Title ?? string.Empty;
+            string label = string.IsNullOrEmpty(title) ? $"ID={id}" : $"「{title}」(ID={id})";
+            int newPos = _appConfig.PagesOrder.IndexOf(id) + 1;
+            AppLog.Action(LogCategory.Page,
+                $"上移页面 {label}｜新位置={newPos}/{_appConfig.PagesOrder.Count}");
         }
 
         private async void MoveDown_Click(object sender, RoutedEventArgs e)
@@ -121,6 +128,13 @@ namespace NiceDockCad.Dialogs
             await _configService.SaveAppConfigAsync(_appConfig);
             RefreshListOrder();
             PagesChanged?.Invoke();
+
+            var item = _items.FirstOrDefault(i => i.Id == id);
+            string title = item?.Title ?? string.Empty;
+            string label = string.IsNullOrEmpty(title) ? $"ID={id}" : $"「{title}」(ID={id})";
+            int newPos = _appConfig.PagesOrder.IndexOf(id) + 1;
+            AppLog.Action(LogCategory.Page,
+                $"下移页面 {label}｜新位置={newPos}/{_appConfig.PagesOrder.Count}");
         }
 
         private void RefreshListOrder()
@@ -141,6 +155,7 @@ namespace NiceDockCad.Dialogs
             if (sender is not Button btn || btn.Tag is not string id) return;
             var meta = await _configService.LoadPageMetaAsync(id);
             if (meta == null) return;
+            string oldTitle = meta.Title;
 
             var dialog = new EditPageDialog(meta);
             dialog.Owner = this;
@@ -149,6 +164,8 @@ namespace NiceDockCad.Dialogs
                 await _configService.SavePageMetaAsync(dialog.UpdatedPage);
                 await LoadPagesAsync();
                 PagesChanged?.Invoke();
+                AppLog.Action(LogCategory.Page,
+                    $"修改页面属性｜ID={id}｜旧标题={oldTitle}｜新标题={dialog.UpdatedPage.Title}｜文件夹={dialog.UpdatedPage.FolderPath}");
             }
         }
 

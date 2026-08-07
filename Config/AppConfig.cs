@@ -44,6 +44,19 @@ namespace NiceDockCad.Config
         public bool ShowAddButton { get; set; } = true;
 
         /// <summary>
+        /// 主界面 Logo 是否显示（默认显示；与 ShowAddButton 同为“勾选显示”语义，
+        /// 受设置对话框“显示 Logo”控制）。旧字段 HideLogo（勾选隐藏）在配置加载时迁移为 ShowLogo = !HideLogo。
+        /// </summary>
+        public bool ShowLogo { get; set; } = true;
+
+        /// <summary>
+        /// 主界面“显示/隐藏”全局快捷键，持久化格式为 "修饰键+WPF键枚举名"（如 "Shift+Oem3"）。
+        /// 默认 Shift+`（反引号）：占用率低、单手可达，且不与 Windows PowerShell 的 Win+` 冲突；解析/展示见 HotkeyHelper。
+        /// 必须包含至少一个修饰键（Win/Ctrl/Alt/Shift），避免与其他软件单键全局热键冲突。
+        /// </summary>
+        public string HotkeyMainToggle { get; set; } = "Shift+Oem3";
+
+        /// <summary>
         /// 页面ID有序列表（管理页面排序约定内容）
         /// </summary>
         public List<string> PagesOrder { get; set; } = [];

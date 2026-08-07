@@ -56,11 +56,14 @@ namespace NiceDockCad.Core.Services
         {
             var children = new List<UIElement>();
 
-            // 1. 添加Logo
-            var logo = _logoService.CreateLogoElement(appConfig.PageButtonSize, appConfig);
-            if (logo != null)
+            // 1. 添加Logo（受 ShowLogo 设置控制，默认显示；与 ShowAddButton 同为“勾选显示”语义）
+            if (appConfig.ShowLogo)
             {
-                children.Add(logo);
+                var logo = _logoService.CreateLogoElement(appConfig.PageButtonSize, appConfig);
+                if (logo != null)
+                {
+                    children.Add(logo);
+                }
             }
 
             // 2. 加载所有页面元数据并创建按钮

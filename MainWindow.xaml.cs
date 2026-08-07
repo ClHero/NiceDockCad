@@ -41,6 +41,7 @@ namespace NiceDockCad
         private readonly WindowPositionService _positionService;
         private readonly DockContextMenuService _menuService;
         private readonly MainUiBuilderService _uiBuilder;
+        private readonly GlobalHotkeyService _hotkeyService = new();
         #endregion
 
         #region 状态字段
@@ -66,6 +67,8 @@ namespace NiceDockCad
             _logoService = new LogoService(_configService);
             _iconCacheService = new IconCacheService(_configService, _folderScanService, _iconExtractService);
             _loggerService = new LoggerService(_configService.GetLogFolderPath());
+            // ★ 绑定全局日志门面，使无法注入 LoggerService 的服务类（PageManagerService/IconPage/ButtonBuilder…）也能记录操作
+            AppLog.Initialize(_loggerService);
             _layoutCache = new LayoutCacheService(_configService);
             _dragService = new WindowDragService();
             _layoutDecision = new LayoutDecisionService();
@@ -137,6 +140,59 @@ namespace NiceDockCad
             _trayService.ManagePagesRequested += () => MenuManagePages_Click(this, new RoutedEventArgs());
             _trayService.ExitRequested += () => MenuExit_Click(this, new RoutedEventArgs());
         }
+
+        /// <summary>
+        /// 依据当前配置注册主界面“显示/隐藏”全局热键。
+        /// 若解析失败或组合被其它程序占用，则仅记录日志并继续（窗口仍可通过托盘操作）。
+        /// </summary>
+        private string? _lastRegisteredHotkey;
+
+        private void RegisterMainHotkey()
+        {
+            var combo = _appConfig.HotkeyMainToggle;
+            // 组合键与上次注册一致时跳过：避免每次设置变更都重复注销/注册并刷屏日志
+            if (combo == _lastRegisteredHotkey)
+                return;
+
+            var parsed = HotkeyHelper.Parse(combo);
+            if (parsed == null)
+            {
+                _loggerService.Warn($"全局热键配置无效，已忽略：{combo}");
+                return;
+            }
+            var (modifiers, vk) = parsed.Value;
+            bool ok = _hotkeyService.Register(modifiers, vk);
+            string display = HotkeyHelper.ToDisplayString(combo);
+            if (!ok)
+            {
+                _loggerService.Warn(LogCategory.Hotkey,
+                    $"全局热键 {display} 注册失败，可能已被其它程序占用。请到设置中更换组合键。");
+            }
+            else
+            {
+                _loggerService.Info(LogCategory.Hotkey, $"全局热键已注册：{display}（显示/隐藏主界面）");
+            }
+            _lastRegisteredHotkey = combo;
+        }
+
+        /// <summary>
+        /// 切换主界面显示/隐藏（全局热键与托盘菜单共用）。
+        /// 窗口被 Hide() 后句柄仍有效，全局热键可继续捕获。
+        /// </summary>
+        private void ToggleMainWindowVisibility()
+        {
+            if (Visibility == Visibility.Visible)
+            {
+                Hide();
+                _loggerService.Action(LogCategory.Window, "隐藏主界面（全局快捷键）");
+            }
+            else
+            {
+                Show();
+                Activate();
+                _loggerService.Action(LogCategory.Window, "显示主界面（全局快捷键）");
+            }
+        }
         #endregion
 
         #region 窗口生命周期
@@ -146,6 +202,7 @@ namespace NiceDockCad
             {
                 _dragService.Detach();
                 _trayService.Dispose();
+                _hotkeyService.Dispose();
                 DisposeAllIconPages();
             }
             catch (Exception ex)
@@ -172,6 +229,13 @@ namespace NiceDockCad
                 await _layoutCache.LoadAsync();
                 EnsureConfigDefaults();
 
+                // 会话横幅：一天内多次启动时便于分段，同时快照关键配置，便于复现问题
+                _loggerService.LogSessionStart(
+                    $"程序启动｜版本={GetAppVersion()}｜页面数={_appConfig.PagesOrder.Count}" +
+                    $"｜皮肤={SkinCatalog.FindById(_appConfig.ActiveSkinId).Name}" +
+                    $"｜锁定={(_appConfig.IsLocked ? "是" : "否")}｜缩放={_appConfig.IconScale:0.##}" +
+                    $"｜开机自启={(_appConfig.AutoStart ? "是" : "否")}｜配置目录={_configService.GetConfigFolderPath()}");
+
                 // 同步开机自启注册表状态与配置一致（保证重启后勾选状态与实际行为一致）
                 NiceDockCad.Core.Helpers.AutoStartHelper.SyncRegistryWithConfig(_appConfig.AutoStart);
 
@@ -179,6 +243,11 @@ namespace NiceDockCad
                 _skinService.ApplyMainBackground(GlassBorder, _appConfig);
                 SkinThemeManager.Apply(_appConfig);
                 _dragService.IsEnabled = !_appConfig.IsLocked;
+
+                // 挂接并注册主界面“显示/隐藏”全局热键（Shift+` 默认，可在设置中重绑）
+                _hotkeyService.HotkeyPressed += ToggleMainWindowVisibility;
+                _hotkeyService.Attach(this);
+                RegisterMainHotkey();
 
                 // 首次运行初始化
                 if (_appConfig.PagesOrder.Count == 0)
@@ -209,6 +278,10 @@ namespace NiceDockCad
 
                 // 更新按钮偏移缓存
                 _ = UpdateButtonOffsetsFromUIAsync();
+
+                _loggerService.Info(LogCategory.System,
+                    $"界面渲染完成｜位置=({Left:F0},{Top:F0})｜布局={_appConfig.CurrentLayoutMode}" +
+                    $"｜方向={_appConfig.IconOrientation}");
             }
             catch (Exception ex)
             {
@@ -216,6 +289,19 @@ namespace NiceDockCad
                 ErrorPresenter.ShowIfHasErrors();
                 _loggerService.Error("程序启动失败", ex);
             }
+        }
+
+        /// <summary>
+        /// 读取程序集版本号（写入启动日志，便于区分不同构建产生的问题）
+        /// </summary>
+        private static string GetAppVersion()
+        {
+            try
+            {
+                var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+                return ver?.ToString() ?? "未知";
+            }
+            catch { return "未知"; }
         }
 
         /// <summary>
@@ -266,6 +352,9 @@ namespace NiceDockCad
                 // 保存位置到配置文件
                 await _configService.SaveAppConfigAsync(_appConfig);
                 Debug.WriteLine($"[Drag] 拖拽结束：Mode={newMode}, Orientation={newOrientation}, Placement={newPlacement}, Pos=({Left:F0},{Top:F0})");
+                _loggerService.Action(LogCategory.Window,
+                    $"移动主界面到 ({Left:F0},{Top:F0})｜布局={newMode}｜排列={newOrientation}" +
+                    $"｜弹出方向={newPlacement}{(orientationChanged ? "｜排列方向已变化，触发重排" : string.Empty)}");
 
                 // 如果排列方向变化（水平↔垂直），需要刷新界面
                 if (orientationChanged && !_isLayoutUpdating)
@@ -613,6 +702,8 @@ namespace NiceDockCad
                 // 重新创建右键菜单以更新锁定/解锁文字
                 GlassBorder.ContextMenu = _menuService.CreateMainContextMenu(_appConfig.IsLocked);
                 Debug.WriteLine($"[MainWindow] 锁定状态：{_appConfig.IsLocked}");
+                _loggerService.Action(LogCategory.Window,
+                    _appConfig.IsLocked ? "锁定主界面（禁止拖动）" : "解锁主界面（允许拖动）");
             }
             catch (Exception ex)
             {
@@ -629,7 +720,8 @@ namespace NiceDockCad
                 {
                     _appConfig = await _configService.LoadAppConfigAsync();
                     await RefreshMainContainerSeamlessAsync();
-                    _loggerService.Info("新增页面完成");
+                    // 页面标题/路径等明细由 PageManagerService.CreatePageAsync 记录，这里补充结果状态
+                    _loggerService.Info(LogCategory.Page, $"新增页面流程完成｜当前页面数={_appConfig.PagesOrder.Count}");
                 }
             }
             catch (Exception ex)
@@ -673,6 +765,8 @@ namespace NiceDockCad
                     SkinThemeManager.Apply(_appConfig);
                     // ★ 重建停靠栏右键菜单，使其立即应用新皮肤（菜单在加载时创建一次）
                     GlassBorder.ContextMenu = _menuService.CreateMainContextMenu(_appConfig.IsLocked);
+                    // ★ 全局热键组合若被修改，立即重新注册使之生效
+                    RegisterMainHotkey();
                     await _layoutCache.InvalidateAllSizesAsync();
                     await RefreshMainContainerSeamlessAsync();
                     _ = UpdateButtonOffsetsFromUIAsync();

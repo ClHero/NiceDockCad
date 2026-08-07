@@ -1313,6 +1313,8 @@ namespace NiceDockCad.UI
 
                 if (addedAny)
                 {
+                    AppLog.Action(LogCategory.Icon,
+                        $"向页面(ID={_pageMeta.Id})拖入新增 {files.Length} 个文件/文件夹");
                     IconCacheManager.IconData[_pageMeta.Id] = existingList;
                     // 重新渲染（会重新分配槽位并保存布局）
                     _ = Dispatcher.InvokeAsync(() => RenderIcons(existingList), DispatcherPriority.Render);
@@ -1431,13 +1433,13 @@ namespace NiceDockCad.UI
                     if (icons.Count > 0)
                     {
                         await Dispatcher.InvokeAsync(() => RenderIcons(icons), DispatcherPriority.Render);
-                        Debug.WriteLine($"[IconPage] 刷新：从文件夹扫描到 {icons.Count} 个图标。PageId={_pageMeta.Id}");
+                        AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：扫描到 {icons.Count} 个图标");
                         return;
                     }
                     // 文件夹为空：也清空页面显示
                     IconCacheManager.IconData[_pageMeta.Id] = new List<CachedIcon>();
                     await Dispatcher.InvokeAsync(() => RenderIcons(new List<CachedIcon>()), DispatcherPriority.Render);
-                    Debug.WriteLine($"[IconPage] 刷新：文件夹为空或扫描为空。PageId={_pageMeta.Id}");
+                    AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：文件夹为空");
                     return;
                 }
 
@@ -1453,7 +1455,7 @@ namespace NiceDockCad.UI
                         {
                             IconCacheManager.IconData[_pageMeta.Id] = deserialized;
                             await Dispatcher.InvokeAsync(() => RenderIcons(deserialized), DispatcherPriority.Render);
-                            Debug.WriteLine($"[IconPage] 刷新：文件夹不可用，从缓存文件恢复了 {deserialized.Count} 个图标。PageId={_pageMeta.Id}");
+                            AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：从缓存恢复 {deserialized.Count} 个图标");
                             return;
                         }
                     }
@@ -1492,6 +1494,7 @@ namespace NiceDockCad.UI
                         UseShellExecute = true
                     });
                     Debug.WriteLine($"[IconPage] 打开文件夹：{folderPath}");
+                    AppLog.Action(LogCategory.Icon, $"打开页面文件夹(ID={_pageMeta.Id})｜{folderPath}");
                 }
                 else
                 {
@@ -1552,7 +1555,7 @@ namespace NiceDockCad.UI
                 // 5. 重新渲染
                 RenderIcons(deduped);
 
-                Debug.WriteLine($"[IconPage] 整理完成：去除 {removedCount} 个重复，保留 {deduped.Count} 个图标。PageId={_pageMeta.Id}");
+                AppLog.Action(LogCategory.Icon, $"整理页面(ID={_pageMeta.Id})：去除 {removedCount} 个重复，保留 {deduped.Count} 个图标");
             }
             catch (Exception ex)
             {
@@ -1694,6 +1697,7 @@ namespace NiceDockCad.UI
                     string path = icon.FilePath ?? icon.ExePath;
                     if (!string.IsNullOrEmpty(path))
                     {
+                        AppLog.Action(LogCategory.Icon, $"打开图标「{icon.Name}」｜页面(ID={_pageMeta.Id})");
                         ShellItemService.Instance.OpenItem(path);
                     }
                 }
@@ -1797,6 +1801,7 @@ namespace NiceDockCad.UI
                 string path = _selectedIcon.FilePath ?? _selectedIcon.ExePath;
                 if (!string.IsNullOrEmpty(path))
                 {
+                    AppLog.Action(LogCategory.Icon, $"打开图标「{_selectedIcon.Name}」｜页面(ID={_pageMeta.Id})");
                     ShellItemService.Instance.OpenItem(path);
                 }
                 IsOpen = false;
@@ -2090,6 +2095,7 @@ namespace NiceDockCad.UI
                     _ = SaveIconCacheAsync(currentIcons);
 
                 Debug.WriteLine($"[IconPage] 重命名成功：{oldFileName} → {newName}");
+                AppLog.Action(LogCategory.Icon, $"重命名图标「{oldFileName}」→「{newName}」｜页面(ID={_pageMeta.Id})");
             }
             catch (Exception ex)
             {
@@ -2175,6 +2181,7 @@ namespace NiceDockCad.UI
 
                 Clipboard.SetDataObject(dataObject, true);
                 Debug.WriteLine($"[IconPage] 剪切：{_selectedIcon.Name}");
+                AppLog.Action(LogCategory.Icon, $"剪切图标「{_selectedIcon.Name}」｜页面(ID={_pageMeta.Id})");
 
                 // ★ 模仿资源管理器：剪切后图标虚化显示
                 _cutIcon = _selectedIcon;
@@ -2205,6 +2212,7 @@ namespace NiceDockCad.UI
 
                 Clipboard.SetDataObject(dataObject, true);
                 Debug.WriteLine($"[IconPage] 复制：{_selectedIcon.Name}");
+                AppLog.Action(LogCategory.Icon, $"复制图标「{_selectedIcon.Name}」｜页面(ID={_pageMeta.Id})");
 
                 // ★ 复制会取消之前的「剪切」虚化（复制不虚化图标）
                 ClearCutVisual();
@@ -2255,6 +2263,7 @@ namespace NiceDockCad.UI
 
                 bool isMove = effect == DragDropEffects.Move;
                 Debug.WriteLine($"[IconPage] 粘贴：{files.Count} 个文件，模式：{(isMove ? "移动" : "复制")}");
+                AppLog.Action(LogCategory.Icon, $"粘贴{(isMove ? "移动" : "复制")} {files.Count} 个文件到页面(ID={_pageMeta.Id})");
 
                 // 调用 HandleFilesDropped 处理（复用现有逻辑）
                 var fileList = new List<string>();
@@ -2350,6 +2359,7 @@ namespace NiceDockCad.UI
                     _ = SaveIconCacheAsync(currentIcons);
 
                     Debug.WriteLine($"[IconPage] 删除成功：{icon.Name}，剩余 {currentIcons.Count} 个图标");
+                    AppLog.Action(LogCategory.Icon, $"删除图标到回收站「{icon.Name}」｜页面(ID={_pageMeta.Id})｜剩余 {currentIcons.Count} 个");
                 }
             }
             catch (Exception ex)
@@ -2453,6 +2463,7 @@ namespace NiceDockCad.UI
                             RenderIcons(currentIcons);
 
                             Debug.WriteLine($"[IconPage] 图标已移除并重新整理：{icon.Name}，剩余 {currentIcons.Count} 个图标。PageId={_pageMeta.Id}");
+                        AppLog.Action(LogCategory.Icon, $"从页面(ID={_pageMeta.Id})移除图标「{icon.Name}」（拖出/跨页）｜剩余 {currentIcons.Count} 个");
                         }
                     }
                     else
@@ -2460,6 +2471,7 @@ namespace NiceDockCad.UI
                         // ★ 页面内拖拽排序：仅保存布局 + 更新画布高度
                         SaveLayout();
                         UpdateCanvasHeight(allIcons);
+                        AppLog.Action(LogCategory.Icon, $"页面内拖拽排序图标「{icon.Name}」｜页面(ID={_pageMeta.Id})");
                     }
                 },
                 onDragCompleteAsync: async () =>
@@ -2564,6 +2576,7 @@ namespace NiceDockCad.UI
                     string path = icon.FilePath ?? icon.ExePath;
                     if (!string.IsNullOrEmpty(path))
                     {
+                        AppLog.Action(LogCategory.Icon, $"打开图标「{icon.Name}」｜页面(ID={_pageMeta.Id})");
                         ShellItemService.Instance.OpenItem(path);
                     }
                 }
@@ -3011,6 +3024,7 @@ namespace NiceDockCad.UI
                 }
 
                 Debug.WriteLine($"[IconPage] 图标 '{icon.Name}' 已移动到页面 '{targetMeta.Title ?? targetPageId}'");
+                AppLog.Action(LogCategory.Icon, $"移动图标「{icon.Name}」｜从(ID={_pageMeta.Id})→(ID={targetMeta.Id})");
             }
             catch (Exception ex)
             {

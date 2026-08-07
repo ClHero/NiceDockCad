@@ -1,5 +1,6 @@
 ﻿using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
+using NiceDockCad.Core.Services;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -239,9 +240,10 @@ namespace NiceDockCad.Config
             {
                 appConfig.PagesOrder.Add(meta.Id);
                 await _configService.SaveAppConfigAsync(appConfig);
+                AppLog.Action(LogCategory.Page,
+                    $"新增页面｜ID={meta.Id}｜标题={meta.Title}｜文件夹={meta.FolderPath}");
             }
 
-            Debug.WriteLine($"[PageManager] 页面创建成功：{meta.Id}");
             return meta.Id;
         }
 
@@ -278,9 +280,12 @@ namespace NiceDockCad.Config
 
         public async Task<bool> DeletePageAsync(string pageId)
         {
+            // ★ 预先读取页面标题，便于审计日志显示"删除了哪个页面"
+            var meta = await _configService.LoadPageMetaAsync(pageId);
+            string title = meta?.Title ?? pageId;
             try
             {
-                Debug.WriteLine($"[PageManager] 开始删除页面：{pageId}");
+                AppLog.Info(LogCategory.Page, $"开始删除页面｜ID={pageId}｜标题={title}");
 
                 // 1. 删除页面元数据 %LOCALAPPDATA%\NiceDockCad\Config\Pages\page_{pageId}.json
                 string pagesDir = Path.Combine(PathHelper.AppDataDir, "Config", "Pages");
@@ -312,12 +317,12 @@ namespace NiceDockCad.Config
                     Debug.WriteLine($"[PageManager] 清理文件缓存：{cacheFilePath}");
                 }
 
-                Debug.WriteLine($"[PageManager] 页面删除成功：{pageId}");
+                AppLog.Action(LogCategory.Page, $"删除页面｜ID={pageId}｜标题={title}");
                 return true;
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[PageManager] 删除失败：{ex.Message}");
+                AppLog.Error(LogCategory.Page, $"删除页面「{title}」失败", ex);
                 return false;
             }
         }

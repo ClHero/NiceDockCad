@@ -76,10 +76,24 @@
                     </GroupBox>
 
                     <!-- 主界面开关 -->
-                    <GroupBox Header="主界面">
+                    <GroupBox Header="主界面" Margin="0,0,0,16">
                         <StackPanel Margin="8">
                             <CheckBox x:Name="ShowAddButtonCheck" Content="显示新增页面 + 按钮" IsChecked="True"/>
-                            <CheckBox x:Name="AutoStartCheck" Content="开机自启"/>
+                            <!-- 显示 Logo：勾选后主界面显示皮肤 Logo（受 AppConfig.ShowLogo 控制，与“显示新增页面 + 按钮”同为“勾选显示”语义） -->
+                            <CheckBox x:Name="ShowLogoCheck" Content="显示 Logo" Margin="0,8,0,0"/>
+                            <CheckBox x:Name="AutoStartCheck" Content="开机自启" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </GroupBox>
+
+                    <!-- 快捷键 -->
+                    <GroupBox Header="快捷键" Margin="0,0,0,16">
+                        <StackPanel Orientation="Horizontal" Margin="8" VerticalAlignment="Center">
+                            <TextBlock Text="显示/隐藏主界面：" VerticalAlignment="Center"/>
+                            <Button x:Name="HotkeyRebindBtn" MinWidth="120" Padding="8,2" Margin="6,0,0,0"
+                                    Click="HotkeyRebindBtn_Click"/>
+                            <TextBlock x:Name="HotkeyHint" Text="（点击按钮后按下组合键）"
+                                       Foreground="{DynamicResource SkinDialogMutedForeground}"
+                                       VerticalAlignment="Center" Margin="8,0,0,0"/>
                         </StackPanel>
                     </GroupBox>
                 </StackPanel>

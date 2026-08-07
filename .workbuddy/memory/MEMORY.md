@@ -9,6 +9,15 @@
 - **未来计划**：独立帮助窗口（基于 FlowDocument，嵌入资源打包进 exe，支持离线查看）将直接反射读取 `HelpContent` 类生成结构化文档，避免维护两份文案。本模块即为该设计的"内容层"前置。
 - **皮肤系统**：`App.xaml` 注册 `SkinDialog*` 等画刷键；`Core/Services/SkinThemeManager.cs` 按 `ActiveSkinId` 派生并整体替换资源，对话框/右键菜单用 `DynamicResource` 引用，可跟随主界面皮肤变化。皮肤底色亮度 ≤0.6 时自动走暗色派生分支（用 `Lighten` 提亮边框/输入框/按钮/强调色），避免 `Darken` 在暗底上导致元素不可见。
 
+## 日志架构约定
+- **五级日志**：`Core/Services/LoggerService.cs` 定义 `Debug(0)<Info(1)<Action(2)<Warn(3)<Error(4)`；`MinLevel` 默认 Info（Debug 仅进 `Debug.WriteLine` 不落盘）；`Action` 级专用于用户操作审计。
+- **日志门面**：`Core/Services/AppLog.cs` 提供 `AppLog.Action/Info/Warn/Error(category, msg)` 静态方法（null-safe），MainWindow 构造时 `AppLog.Initialize(logger)` 绑定进程级 `LoggerService` 单例；未注入日志的静态类（PageManagerService/IconPage/ButtonBuilder）一律经此门面记日志，避免改动大量构造函数。
+- **分类常量**：`LogCategory`（系统/页面/图标/皮肤/设置/窗口/热键/配置），输出形如 `[HH:mm:ss.fff] [Level] [分类] 消息`，按分类可在日志文件内检索（如搜 `[页面]`、`[皮肤]`）。
+- **落盘位置**：`%LOCALAPPDATA%\NiceDockCad\Logs\yyyyMMdd.log`，按日期切文件，保留 30 天（`RetainDays`）；`LogSessionStart` 写会话横幅分隔多次启动。
+- **新增日志规范**：任何用户可感知的操作（增删改、移动、切换主题、设置变更、导入导出）都应补 `AppLog.Action(LogCategory.Xxx, "动作描述｜关键参数")`，关键参数尽量带"是什么 / 从哪到哪"。
+- **页面一律以 ID 标识**：日志里凡涉及"哪个页面"，必须用 `ID={meta.Id}` / `ID={_pageMeta.Id}` / `ID={pageId}`（来自 PageMeta.Id），**不要单独用 Title 定位页面**（Title 可能为空，如新建页面未填名时为 `""`）。标题仅作为辅助信息附加。涉及跨页面移动要同时带源页 ID 与目标页 ID。
+- **热键注册日志守卫**：`MainWindow.RegisterMainHotkey()` 用 `_lastRegisteredHotkey` 字段记忆上次注册的组合键，组合键未变则跳过（避免每次设置保存都重复注销/注册并刷屏"全局热键已注册"）；仅热键真正变更时才重注册并打印。`GlobalHotkeyService.Register` 本身幂等（先注销再注册），但无需为无关设置变更重复调用。
+
 ## 构建注意
 - 生成前需关闭正在运行的 `NiceDockCad.exe`，否则 exe 被锁定导致复制失败。
 - `Resources\**\*` 被设为 `<None>`（仅复制不编译），故 BAML/资源字典不要放在 `Resources\` 下（新 HelpContent 文案走 C# 类，无此问题）。

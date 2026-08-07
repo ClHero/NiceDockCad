@@ -27,6 +27,11 @@ namespace NiceDockCad.Dialogs
         public event Action? SettingsChanged;
 
         /// <summary>
+        /// 是否正处于“捕获快捷键”状态（点击重绑按钮后、按下新组合键前为 true）
+        /// </summary>
+        private bool _isCapturingHotkey;
+
+        /// <summary>
         /// 皮肤列表项 ViewModel，避免匿名类型绑定不稳定。
         /// </summary>
         private sealed class SkinItemViewModel
@@ -55,6 +60,8 @@ namespace NiceDockCad.Dialogs
             {
                 _saveDebounceTimer.Stop();
                 await _configService.SaveAppConfigAsync(_config);
+                _logger.Action(LogCategory.Settings,
+                    $"设置透明度｜主窗口={_config.MainWindowOpacity:P0}，弹窗={_config.PopupOpacity:P0}");
             };
 
             LoadSettings();
@@ -80,6 +87,10 @@ namespace NiceDockCad.Dialogs
             }
 
             ShowAddButtonCheck.IsChecked = _config.ShowAddButton;
+            ShowLogoCheck.IsChecked = _config.ShowLogo;
+
+            // 全局热键：按钮初始显示当前组合
+            HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(_config.HotkeyMainToggle);
 
             // 开机自启（默认未勾选；从配置读取持久化状态）
             AutoStartCheck.IsChecked = _config.AutoStart;
@@ -97,8 +108,12 @@ namespace NiceDockCad.Dialogs
             BtnSizeMedium.Checked += (_, _) => SaveButtonSize(ButtonSize.Medium);
             BtnSizeLarge.Checked += (_, _) => SaveButtonSize(ButtonSize.Large);
 
-            ShowAddButtonCheck.Checked += (_, _) => { _config.ShowAddButton = true; SaveAndNotify(); };
-            ShowAddButtonCheck.Unchecked += (_, _) => { _config.ShowAddButton = false; SaveAndNotify(); };
+            ShowAddButtonCheck.Checked += (_, _) => { _config.ShowAddButton = true; SaveAndNotify(); _logger.Action(LogCategory.Settings, "显示新增页面按钮：开"); };
+            ShowAddButtonCheck.Unchecked += (_, _) => { _config.ShowAddButton = false; SaveAndNotify(); _logger.Action(LogCategory.Settings, "显示新增页面按钮：关"); };
+
+            // 显示 Logo：勾选即显示，与"显示新增页面 + 按钮"同为"勾选显示"语义，即时保存并通知主界面重建
+            ShowLogoCheck.Checked += (_, _) => { _config.ShowLogo = true; SaveAndNotify(); _logger.Action(LogCategory.Settings, "显示Logo：开"); };
+            ShowLogoCheck.Unchecked += (_, _) => { _config.ShowLogo = false; SaveAndNotify(); _logger.Action(LogCategory.Settings, "显示Logo：关"); };
 
             AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
             AutoStartCheck.Unchecked += (_, _) => ApplyAutoStart(false);
@@ -125,6 +140,7 @@ namespace NiceDockCad.Dialogs
 
             _config.AutoStart = enable;
             SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"开机自启：{(enable ? "开" : "关")}");
         }
 
         /// <summary>
@@ -156,6 +172,75 @@ namespace NiceDockCad.Dialogs
             _saveDebounceTimer.Stop();
             _saveDebounceTimer.Start();
         }
+
+        #region 全局热键重绑
+        /// <summary>
+        /// 点击“重绑”按钮：进入捕获模式，提示用户按下新组合键。
+        /// 捕获期间在对话框级别拦截键盘，避免触发其它控件；Esc 可取消。
+        /// </summary>
+        private void HotkeyRebindBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isCapturingHotkey) return;
+            _isCapturingHotkey = true;
+            HotkeyRebindBtn.Content = "请按下快捷键… (Esc 取消)";
+            HotkeyHint.Text = "按下 修饰键+主键，例如 Win + `";
+            // 在对话框级别捕获键盘
+            PreviewKeyDown += SettingsDialog_PreviewKeyDown;
+            // 让按钮失焦，避免空格/回车再次触发点击
+            FocusManager.SetFocusedElement(this, this);
+        }
+
+        private void SettingsDialog_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            // 捕获期间拦截所有按键，避免影响其它控件
+            e.Handled = true;
+
+            // Esc 取消捕获
+            if (e.Key == Key.Escape)
+            {
+                CancelHotkeyCapture();
+                return;
+            }
+
+            // 仅按下修饰键时继续等待主键
+            if (e.Key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
+                or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
+            {
+                return;
+            }
+
+            var mods = Keyboard.Modifiers;
+            // 必须包含至少一个修饰键，杜绝单键全局热键（冲突风险高）
+            if (!mods.HasFlag(ModifierKeys.Windows) && !mods.HasFlag(ModifierKeys.Control)
+                && !mods.HasFlag(ModifierKeys.Alt) && !mods.HasFlag(ModifierKeys.Shift))
+            {
+                HotkeyHint.Text = "无效：必须包含 Win / Ctrl / Alt / Shift 之一";
+                return;
+            }
+
+            var combo = HotkeyHelper.BuildCombo(mods, e.Key);
+            if (combo == null)
+            {
+                CancelHotkeyCapture();
+                return;
+            }
+
+            _config.HotkeyMainToggle = combo;
+            HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(combo);
+            CancelHotkeyCapture();
+            // 保存并通知主界面重新注册热键
+            SaveAndNotify();
+            _logger.Action(LogCategory.Hotkey, $"重绑主界面显隐快捷键：{HotkeyHelper.ToDisplayString(combo)}");
+        }
+
+        private void CancelHotkeyCapture()
+        {
+            _isCapturingHotkey = false;
+            PreviewKeyDown -= SettingsDialog_PreviewKeyDown;
+            HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(_config.HotkeyMainToggle);
+            HotkeyHint.Text = "（点击按钮后按下组合键）";
+        }
+        #endregion
 
         #region 皮肤设置
         private SkinDefinition? _selectedSkin;
@@ -199,9 +284,11 @@ namespace NiceDockCad.Dialogs
             var skin = SkinCatalog.FindById(skinId);
             if (skin.Id == _selectedSkin?.Id) return; // 已选中，不重复操作
 
+            string oldSkinName = _selectedSkin?.Name ?? "(未知)";
             _selectedSkin = skin;
             _config.ActiveSkinId = skin.Id;
             SaveAndNotify();
+            _logger.Action(LogCategory.Skin, $"切换主题：{oldSkinName} → {skin.Name}");
 
             // 刷新选中状态
             LoadSkinList();
@@ -212,12 +299,14 @@ namespace NiceDockCad.Dialogs
         {
             _config.IconScale = scale;
             SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"设置图标缩放={scale}x");
         }
 
         private void SaveButtonSize(ButtonSize size)
         {
             _config.PageButtonSize = size;
             SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"设置页面按钮大小={size}");
         }
 
         private async void SaveAndNotify()
@@ -238,6 +327,7 @@ namespace NiceDockCad.Dialogs
             if (result == MessageBoxResult.OK)
             {
                 _iconCache.ClearAllCache();
+                _logger.Action(LogCategory.Settings, "清空所有图标缓存");
                 MessageBox.Show("缓存已清空", "完成", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
@@ -257,6 +347,7 @@ namespace NiceDockCad.Dialogs
                     if (System.IO.Directory.Exists(configDir))
                     {
                         System.IO.Compression.ZipFile.CreateFromDirectory(configDir, dialog.FileName);
+                        _logger.Action(LogCategory.Config, $"导出配置备份：{dialog.FileName}");
                         MessageBox.Show("配置已导出", "完成", MessageBoxButton.OK, MessageBoxImage.Information);
                     }
                 }
@@ -283,6 +374,7 @@ namespace NiceDockCad.Dialogs
                             System.IO.Directory.Delete(configDir, true);
 
                         System.IO.Compression.ZipFile.ExtractToDirectory(dialog.FileName, configDir);
+                        _logger.Action(LogCategory.Config, $"导入配置备份：{dialog.FileName}");
                         MessageBox.Show("配置已导入，请重启程序生效", "完成", 
                             MessageBoxButton.OK, MessageBoxImage.Information);
                     }
