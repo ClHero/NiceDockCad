@@ -243,10 +243,10 @@ namespace NiceDockCad.Dialogs
                 // 操作失败：回滚勾选状态与配置，避免 UI 与实际行为不一致
                 _config.AutoStart = !enable;
                 AutoStartCheck.IsChecked = !enable;
-                MessageBox.Show(
+                ConfirmDialog.Show("开机自启",
                     enable ? "启用开机自启失败，请检查注册表权限后重试。"
                            : "取消开机自启失败，请检查注册表权限后重试。",
-                    "开机自启", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    showCancel: false);
                 return;
             }
 
@@ -434,13 +434,11 @@ namespace NiceDockCad.Dialogs
 
         private void ClearCacheBtn_Click(object sender, RoutedEventArgs e)
         {
-            var result = MessageBox.Show("确定要清空所有图标缓存吗？\n下次打开页面时会重新扫描。",
-                "确认清空", MessageBoxButton.OKCancel, MessageBoxImage.Question);
-            if (result == MessageBoxResult.OK)
+            if (ConfirmDialog.Show("确认清空", "确定要清空所有图标缓存吗？\n下次打开页面时会重新扫描。"))
             {
                 _iconCache.ClearAllCache();
                 _logger.Action(LogCategory.Settings, "清空所有图标缓存");
-                MessageBox.Show("缓存已清空", "完成", MessageBoxButton.OK, MessageBoxImage.Information);
+                ConfirmDialog.Show("完成", "缓存已清空", showCancel: false);
             }
         }
 
@@ -460,12 +458,12 @@ namespace NiceDockCad.Dialogs
                     {
                         System.IO.Compression.ZipFile.CreateFromDirectory(configDir, dialog.FileName);
                         _logger.Action(LogCategory.Config, $"导出配置备份：{dialog.FileName}");
-                        MessageBox.Show("配置已导出", "完成", MessageBoxButton.OK, MessageBoxImage.Information);
+                        ConfirmDialog.Show("完成", "配置已导出", showCancel: false);
                     }
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"导出失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ConfirmDialog.Show("错误", $"导出失败：{ex.Message}", showCancel: false);
                 }
             }
         }
@@ -475,9 +473,8 @@ namespace NiceDockCad.Dialogs
             var dialog = new OpenFileDialog { Filter = "配置备份 (*.zip)|*.zip" };
             if (dialog.ShowDialog() == true)
             {
-                var result = MessageBox.Show("导入将覆盖当前所有配置，确定继续吗？",
-                    "确认导入", MessageBoxButton.OKCancel, MessageBoxImage.Warning);
-                if (result == MessageBoxResult.OK)
+                var result = ConfirmDialog.Show("确认导入", "导入将覆盖当前所有配置，确定继续吗？");
+                if (result)
                 {
                     try
                     {
@@ -487,12 +484,11 @@ namespace NiceDockCad.Dialogs
 
                         System.IO.Compression.ZipFile.ExtractToDirectory(dialog.FileName, configDir);
                         _logger.Action(LogCategory.Config, $"导入配置备份：{dialog.FileName}");
-                        MessageBox.Show("配置已导入，请重启程序生效", "完成", 
-                            MessageBoxButton.OK, MessageBoxImage.Information);
+                        ConfirmDialog.Show("完成", "配置已导入，请重启程序生效", showCancel: false);
                     }
                     catch (Exception ex)
                     {
-                        MessageBox.Show($"导入失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                        ConfirmDialog.Show("错误", $"导入失败：{ex.Message}", showCancel: false);
                     }
                 }
             }

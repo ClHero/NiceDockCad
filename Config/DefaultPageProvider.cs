@@ -8,7 +8,8 @@ namespace NiceDockCad.Config
     /// </summary>
     public static class DefaultPageProvider
     {
-        private const string DefaultIconPath = "Resources/PageButtons/btn_gray.png";
+        /// <summary>默认图标路径（灰色，来自内置图标目录）</summary>
+        private static string DefaultIconPath => BuiltInIconCatalog.Default.ImagePath;
 
         /// <summary>
         /// 创建默认空白页面（元数据加载失败时调用）

@@ -25,7 +25,8 @@ namespace NiceDockCad.Core.Helpers
     /// </summary>
     public static class ButtonBuilder
     {
-        public const string DefaultIconPath = "Resources/PageButtons/btn_gray.png";
+        /// <summary>默认页按钮图标路径（灰色，来自内置图标目录，避免硬编码）</summary>
+        public static string DefaultIconPath => BuiltInIconCatalog.Default.ImagePath;
 
         // 毛玻璃按钮画刷
         private static readonly SolidColorBrush GlassButtonBackground =

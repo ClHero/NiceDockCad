@@ -178,17 +178,17 @@ namespace NiceDockCad.Config
                 catch (UnauthorizedAccessException ex)
                 {
                     Debug.WriteLine($"[PageManager] 裁剪图标保存失败（无权限）：{ex.Message}");
-                    meta.ButtonIconPath = "Resources/PageButtons/btn_gray.png";
+                    meta.ButtonIconPath = BuiltInIconCatalog.Default.ImagePath;
                 }
                 catch (IOException ex)
                 {
                     Debug.WriteLine($"[PageManager] 裁剪图标保存失败（IO）：{ex.Message}");
-                    meta.ButtonIconPath = "Resources/PageButtons/btn_gray.png";
+                    meta.ButtonIconPath = BuiltInIconCatalog.Default.ImagePath;
                 }
                 catch (Exception ex)
                 {
                     Debug.WriteLine($"[PageManager] 裁剪图标保存失败：{ex.Message}");
-                    meta.ButtonIconPath = "Resources/PageButtons/btn_gray.png";
+                    meta.ButtonIconPath = BuiltInIconCatalog.Default.ImagePath;
                 }
             }
             // 3. 外部图标文件（旧路径，向后兼容）：验证+去重+复制
@@ -223,7 +223,7 @@ namespace NiceDockCad.Config
             else
             {
                 // 异常情况使用默认图标，符合「异常兜底」
-                meta.ButtonIconPath = "Resources/PageButtons/btn_gray.png";
+                meta.ButtonIconPath = BuiltInIconCatalog.Default.ImagePath;
                 Debug.WriteLine($"[PageManager] 图标无效，使用默认图标");
             }
                         

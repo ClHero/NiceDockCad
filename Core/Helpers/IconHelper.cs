@@ -4,6 +4,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using NiceDockCad.Config;
 
 namespace NiceDockCad.Core.Helpers
 {
@@ -12,7 +13,8 @@ namespace NiceDockCad.Core.Helpers
     /// </summary>
     public static class IconHelper
     {
-        private const string DefaultIconPath = "Resources/PageButtons/btn_gray.png";
+        /// <summary>默认图标路径（灰色，来自内置图标目录）</summary>
+        private static string DefaultIconPath => BuiltInIconCatalog.Default.ImagePath;
 
         /// <summary>
         /// 加载图标并返回BitmapSource，失败返回null
@@ -68,7 +70,7 @@ namespace NiceDockCad.Core.Helpers
         /// </summary>
         private static BitmapSource LoadDefaultIcon()
         {
-            string defaultIconPath = PathHelper.GetFullPath("Resources/PageButtons/btn_gray.png");
+            string defaultIconPath = PathHelper.GetFullPath(DefaultIconPath);
             if (File.Exists(defaultIconPath))
             {
                 BitmapImage bitmap = new();

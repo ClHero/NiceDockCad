@@ -35,25 +35,6 @@ namespace NiceDockCad.Core.Helpers
         // ==================== 内置图标加载 ====================
 
         /// <summary>
-        /// 设置内置图标的按钮背景。
-        /// </summary>
-        public static void SetBuiltinButtonBackground(Button button, string iconPath)
-        {
-            try
-            {
-                string fullPath = PathHelper.GetFullPath(iconPath);
-                if (File.Exists(fullPath))
-                {
-                    button.Background = new ImageBrush(new BitmapImage(new Uri(fullPath, UriKind.Absolute)));
-                }
-            }
-            catch (Exception ex)
-            {
-                Debug.WriteLine($"[IconDialogHelper] 设置内置按钮背景失败：{iconPath}，{ex.Message}");
-            }
-        }
-
-        /// <summary>
         /// 加载内置图标到按钮（统一使用 IconHelper）。
         /// </summary>
         public static void LoadBuiltinIcon(Button btn, string relativePath)
@@ -74,47 +55,28 @@ namespace NiceDockCad.Core.Helpers
         }
 
         /// <summary>
-        /// 扫描 Resources/PageButtons 目录，动态加载所有内置图标。
+        /// 扫描 Resources/PageButtons 目录，动态加载全部内置图标到选择区。
+        /// 不再区分「XAML 命名按钮 / 动态按钮」：所有内置图标一律由目录 + <see cref="BuiltInIconCatalog"/>
+        /// 统一生成，目录中每张图片对应一个按钮（ToolTip 优先取目录定义的 Name）。
+        /// 内置图标与外置图标的核心区别是<b>不可删除</b>，因此默认图标取内置序列第一条（
+        /// <see cref="BuiltInIconCatalog.Default"/>）永远不会出现「默认文件被删导致加载失败」。
         /// </summary>
         /// <param name="panel">目标 WrapPanel</param>
-        /// <param name="btnGrey">预定义的灰色按钮</param>
-        /// <param name="btnBlue">预定义的蓝色按钮</param>
-        /// <param name="btnRed">预定义的红色按钮</param>
         /// <param name="clickHandler">按钮点击事件处理器</param>
-        public static void LoadBuiltinIcons(WrapPanel panel, Button btnGrey, Button btnBlue, Button btnRed,
-            RoutedEventHandler clickHandler)
+        public static void LoadBuiltinIcons(WrapPanel panel, RoutedEventHandler clickHandler)
         {
-            // 1. 设置三个默认按钮的背景
-            SetBuiltinButtonBackground(btnGrey, "Resources/PageButtons/btn_gray.png");
-            SetBuiltinButtonBackground(btnBlue, "Resources/PageButtons/btn_blue.png");
-            SetBuiltinButtonBackground(btnRed, "Resources/PageButtons/btn_red.png");
+            // 清空面板上之前的按钮（重复打开时避免累积）
+            panel.Children.Clear();
 
-            // 2. 清空之前动态添加的按钮（保留 XAML 中命名的三个）
-            var childrenToRemove = panel.Children
-                .OfType<Button>()
-                .Where(b => string.IsNullOrEmpty(b.Name))
-                .ToList();
-            foreach (var child in childrenToRemove)
-            {
-                panel.Children.Remove(child);
-            }
-
-            // 3. 扫描目录加载额外内置图标
+            // 扫描目录加载所有内置图标（无跳过：目录即内置图标库的唯一事实来源）
             string iconsDir = PathHelper.GetFullPath("Resources/PageButtons");
             if (!Directory.Exists(iconsDir)) return;
-
-            var skipNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                "btn_gray.png", "btn_blue.png", "btn_red.png"
-            };
 
             foreach (string filePath in Directory.GetFiles(iconsDir, "*.*")
                 .Where(f => BuiltinSupportedExtensions.Contains(Path.GetExtension(f),
                     StringComparer.OrdinalIgnoreCase)))
             {
                 string fileName = Path.GetFileName(filePath);
-                if (skipNames.Contains(fileName)) continue;
-
                 try
                 {
                     string relativePath = PathHelper.GetRelativePath(filePath);
@@ -124,7 +86,10 @@ namespace NiceDockCad.Core.Helpers
                         Height = 40,
                         Margin = new Thickness(4),
                         Tag = relativePath,
-                        ToolTip = fileName,
+                        // ToolTip 优先取 BuiltInIconCatalog 中定义的名字（如「蓝色_1」），未定义则回退文件名
+                        ToolTip = BuiltInIconCatalog.BuiltInIcons
+                            .FirstOrDefault(i => string.Equals(Path.GetFileName(i.ImagePath), fileName,
+                                StringComparison.OrdinalIgnoreCase))?.Name ?? fileName,
                         Background = Brushes.Transparent,
                         BorderBrush = Brushes.Transparent,
                         Cursor = Cursors.Hand
@@ -345,7 +310,7 @@ namespace NiceDockCad.Core.Helpers
         {
             if (state.HighlightedButton == null || !state.IsExternalSelected)
             {
-                MessageBox.Show("无法删除内部图标。", "提示", MessageBoxButton.OK, MessageBoxImage.Information);
+                ConfirmDialog.Show("提示", "无法删除内部图标。", showCancel: false);
                 return;
             }
 
@@ -364,7 +329,7 @@ namespace NiceDockCad.Core.Helpers
             {
                 if (!DeleteExternalIconFile(iconPath, pageManager))
                 {
-                    MessageBox.Show("删除文件失败，请检查文件权限。", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ConfirmDialog.Show("错误", "删除文件失败，请检查文件权限。", showCancel: false);
                     return;
                 }
 
@@ -373,7 +338,7 @@ namespace NiceDockCad.Core.Helpers
                 state.IsExternalSelected = false;
                 panel.Children.Remove(btnToRemove);
 
-                state.SelectedIconPath = "Resources/PageButtons/btn_gray.png";
+                state.SelectedIconPath = BuiltInIconCatalog.Default.ImagePath;
                 state.IsUsingBuiltinIcon = true;
                 state.CachedOriginalImage = null;
                 state.CachedCroppedImage = null;
@@ -385,7 +350,7 @@ namespace NiceDockCad.Core.Helpers
             catch (Exception ex)
             {
                 Debug.WriteLine($"[{logPrefix}] 删除外部图标异常：{ex.Message}");
-                MessageBox.Show($"删除失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ConfirmDialog.Show("错误", $"删除失败：{ex.Message}", showCancel: false);
             }
         }
 
@@ -409,7 +374,7 @@ namespace NiceDockCad.Core.Helpers
 
                 if (!ImageImportHelper.IsValidImage(sourcePath, out string validationError))
                 {
-                    MessageBox.Show(validationError, "图片导入失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    ConfirmDialog.Show("图片导入失败", validationError, showCancel: false);
                     return;
                 }
 
@@ -436,7 +401,7 @@ namespace NiceDockCad.Core.Helpers
             catch (Exception ex)
             {
                 Debug.WriteLine($"[{logPrefix}] 外部图标选择异常：{ex.Message}");
-                MessageBox.Show("图片导入失败，请选择有效的 PNG/JPG 图片。", "导入失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ConfirmDialog.Show("导入失败", "图片导入失败，请选择有效的 PNG/JPG 图片。", showCancel: false);
             }
         }
 
@@ -471,7 +436,7 @@ namespace NiceDockCad.Core.Helpers
             catch (Exception ex)
             {
                 Debug.WriteLine($"[{logPrefix}] 重新裁剪异常：{ex.Message}");
-                MessageBox.Show("重新裁剪失败，请重试。", "错误", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ConfirmDialog.Show("错误", "重新裁剪失败，请重试。", showCancel: false);
             }
         }
     }
@@ -483,7 +448,9 @@ namespace NiceDockCad.Core.Helpers
     /// </summary>
     public class IconSelectionState
     {
-        public string SelectedIconPath = "Resources/PageButtons/btn_gray.png";
+        // 默认图标 = 内置图标序列第一条（BuiltInIcons[0]）。
+        // 内置图标与外置图标的本质区别是「不可删除」，因此默认图标永远存在，不会出现加载错误。
+        public string SelectedIconPath = BuiltInIconCatalog.Default.ImagePath;
         public bool IsUsingBuiltinIcon = true;
         public BitmapSource? CachedOriginalImage;
         public BitmapSource? CachedCroppedImage;

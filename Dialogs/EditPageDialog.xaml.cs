@@ -28,7 +28,7 @@ namespace NiceDockCad.Dialogs
             // 初始化表单值为现有PageMeta的内容
             InputTitle.Text = pageMeta.Title;
             InputFolder.Text = pageMeta.FolderPath;
-            IconDialogHelper.LoadBuiltinIcons(BuiltinIconsPanel, BtnGrey, BtnBlue, BtnRed, BuiltinIcon_Click);
+            IconDialogHelper.LoadBuiltinIcons(BuiltinIconsPanel, BuiltinIcon_Click);
             IconDialogHelper.LoadExternalIcons(BuiltinIconsPanel, ExternalSavedIcon_Click);
             UpdatePreview();
         }
@@ -178,13 +178,13 @@ namespace NiceDockCad.Dialogs
                 }
                 else
                 {
-                    MessageBox.Show("保存失败，请查看日志", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ConfirmDialog.Show("错误", "保存失败，请查看日志", showCancel: false);
                 }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[EditPageDialog] 保存失败：{ex.Message}");
-                MessageBox.Show($"保存失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ConfirmDialog.Show("错误", $"保存失败：{ex.Message}", showCancel: false);
             }
         }
 

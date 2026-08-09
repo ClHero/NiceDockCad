@@ -1,5 +1,6 @@
 ﻿using System.Text;
 using System.Windows;
+using NiceDockCad.Dialogs;
 
 namespace NiceDockCad.Core.ErrorHandling
 {
@@ -24,7 +25,7 @@ namespace NiceDockCad.Core.ErrorHandling
             }
             sb.AppendLine("\n失败的页面已从界面移除，请检查配置文件。");
 
-            MessageBox.Show(sb.ToString(), "加载警告", MessageBoxButton.OK, MessageBoxImage.Warning);
+            ConfirmDialog.Show("加载警告", sb.ToString(), showCancel: false);
             ErrorCollector.Clear(); // 展示后清空，避免重复提示
         }
     }

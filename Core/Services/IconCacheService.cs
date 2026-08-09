@@ -186,7 +186,9 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 清空所有缓存（设置面板一键清空）
+        /// 清空所有图标缓存（设置面板一键清空 / 页面增删后自动调用）。
+        /// 同时清理磁盘 *.bin 与内存两层，并连带清空 IconCacheManager 的内存缓存
+        /// （IconPage 实例 / 图标数据 / 位图缓存），保证重开页面时必然重新扫描。
         /// </summary>
         public void ClearAllCache()
         {
@@ -200,6 +202,8 @@ namespace NiceDockCad.Core.Services
                     try { File.Delete(file); } catch { }
                 }
             }
+            // 内存层：IconPage 打开时优先命中 IconCacheManager.IconData，必须一并清空
+            IconCacheManager.ClearAll();
             Debug.WriteLine("[IconCache] 已清空全部图标缓存");
         }
 

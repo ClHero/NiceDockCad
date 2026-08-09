@@ -9,7 +9,8 @@
        StaysOpen="True"
        PopupAnimation="None"
        Focusable="False">
-    <!-- 固定尺寸边框：6×6视口，内容可滚动，滚动条完全隐藏 -->
+    <!-- 固定尺寸边框：默认 6×6 视口，内容可滚动，滚动条完全隐藏；
+         实际视口在定位时按「按钮↔屏幕边缘」的可用空间自适应（防覆盖/防超屏） -->
     <Border x:Name="RootBorder"
             CornerRadius="8"
             Padding="20"
@@ -71,9 +72,9 @@
             <ScrollViewer Grid.Row="1"
                           x:Name="IconScrollViewer"
                           VerticalScrollBarVisibility="Hidden"
-                          HorizontalScrollBarVisibility="Disabled"
+                          HorizontalScrollBarVisibility="Hidden"
                           CanContentScroll="False"
-                          PanningMode="VerticalOnly">
+                          PanningMode="Both">
                 <Canvas x:Name="IconContainer"
                         ClipToBounds="True"
                         VerticalAlignment="Top"

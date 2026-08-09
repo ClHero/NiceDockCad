@@ -16,7 +16,7 @@
        注意：当前配置（如 obj/Release）的 .g.cs 由 WPF 标记编译目标经 GeneratedCompile 显式加入，
        不受此排除影响，仍能正常参与编译。 -->
   <PropertyGroup>
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;obj_mm\**;obj_mm2\**;obj_mm3\**;obj_vfy\**;obj_fix1\**;obj_fix2\**;obj_fix3\**;obj_fix4\**;obj_fix5\**;obj_fix6\**;obj_fix7\**;obj_fix8\**;obj_fix9\**;obj_fix10\**;obj_fix11\**;obj_fix12\**;bin_temp\**;bin_mm\**;bin_mm2\**;bin_mm3\**;bin_vfy\**;bin_fix1\**;bin_fix2\**;bin_fix3\**;bin_fix4\**;bin_fix5\**;bin_fix6\**;bin_fix7\**;bin_fix8\**;bin_fix9\**;bin_fix10\**;bin_fix11\**;bin_fix12\**;bin\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;obj_mm\**;obj_mm2\**;obj_mm3\**;obj_vfy\**;obj_fix1\**;obj_fix2\**;obj_fix3\**;obj_fix4\**;obj_fix5\**;obj_fix6\**;obj_fix7\**;obj_fix8\**;obj_fix9\**;obj_fix10\**;obj_fix11\**;obj_fix12\**;obj_fix13\**;obj_fix14\**;obj_fix15\**;obj_fix16\**;obj_fix17\**;obj_fix18\**;obj_fix19\**;bin_temp\**;bin_mm\**;bin_mm2\**;bin_mm3\**;bin_vfy\**;bin_fix1\**;bin_fix2\**;bin_fix3\**;bin_fix4\**;bin_fix5\**;bin_fix6\**;bin_fix7\**;bin_fix8\**;bin_fix9\**;bin_fix10\**;bin_fix11\**;bin_fix12\**;bin_fix13\**;bin_fix14\**;bin_fix15\**;bin_fix16\**;bin_fix17\**;bin_fix18\**;bin_fix19\**;bin\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <!-- 移除WinForms和Drawing的全局隐式using，避免与WPF同名类型冲突 -->
@@ -43,20 +43,13 @@
     <None Remove="Config\PageManagerService.cs" />
     <None Remove="Resources\Main\logo.ico" />
     <None Remove="Resources\Main\logo.png" />
-    <None Remove="Resources\PageButtons\btn_blue.png" />
-    <None Remove="Resources\PageButtons\btn_gray.png" />
-    <None Remove="Resources\PageButtons\btn_red.png" />
+    <None Remove="Resources\PageButtons\*.png" />
 
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="Resources\PageButtons\btn_blue.png">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="Resources\PageButtons\btn_gray.png">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-    <Content Include="Resources\PageButtons\btn_red.png">
+    <!-- 内置页按钮图标：通配包含，新增图标放入 Resources\PageButtons\ 即自动打包 -->
+    <Content Include="Resources\PageButtons\*.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
 

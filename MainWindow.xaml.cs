@@ -819,7 +819,7 @@ namespace NiceDockCad
             catch (Exception ex)
             {
                 _loggerService.Error("新增页面失败", ex);
-                MessageBox.Show($"新增页面失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ConfirmDialog.Show("错误", $"新增页面失败：{ex.Message}", showCancel: false);
             }
         }
 

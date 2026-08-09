@@ -23,7 +23,7 @@ namespace NiceDockCad.Dialogs
             InitializeComponent();
             _pageManager = new PageManagerService(new JsonConfigService());
 
-            IconDialogHelper.LoadBuiltinIcons(BuiltinIconsPanel, BtnGrey, BtnBlue, BtnRed, BuiltinIcon_Click);
+            IconDialogHelper.LoadBuiltinIcons(BuiltinIconsPanel, BuiltinIcon_Click);
             IconDialogHelper.LoadExternalIcons(BuiltinIconsPanel, ExternalSavedIcon_Click);
             UpdatePreview();
             Loaded += Dialog_Loaded;
@@ -253,7 +253,7 @@ namespace NiceDockCad.Dialogs
             catch (Exception ex)
             {
                 Debug.WriteLine($"[AddPageDialog] 保存失败：{ex.Message}");
-                MessageBox.Show($"保存失败：{ex.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ConfirmDialog.Show("错误", $"保存失败：{ex.Message}", showCancel: false);
             }
         }
 

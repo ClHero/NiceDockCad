@@ -269,7 +269,7 @@ namespace NiceDockCad.Dialogs
                 // 边界保护
                 if (iw < 1 || ih < 1)
                 {
-                    MessageBox.Show("裁剪区域无效，请重新选择。", "裁剪失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    ConfirmDialog.Show("裁剪失败", "裁剪区域无效，请重新选择。", showCancel: false);
                     return;
                 }
                 if (ix < 0) { iw += ix; ix = 0; }
@@ -278,7 +278,7 @@ namespace NiceDockCad.Dialogs
                 if (iy + ih > _sourceImage.PixelHeight) ih = _sourceImage.PixelHeight - iy;
                 if (iw < 1 || ih < 1)
                 {
-                    MessageBox.Show("裁剪区域无效，请重新选择。", "裁剪失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    ConfirmDialog.Show("裁剪失败", "裁剪区域无效，请重新选择。", showCancel: false);
                     return;
                 }
 
@@ -300,7 +300,7 @@ namespace NiceDockCad.Dialogs
             catch (Exception ex)
             {
                 Debug.WriteLine($"[CropImageDialog] 裁剪失败：{ex.Message}");
-                MessageBox.Show("裁剪失败，请重试。", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+                ConfirmDialog.Show("错误", "裁剪失败，请重试。", showCancel: false);
             }
         }
 
@@ -326,7 +326,7 @@ namespace NiceDockCad.Dialogs
 
                 if (!ImageImportHelper.IsValidImage(sourcePath, out string error))
                 {
-                    MessageBox.Show(error, "图片无效", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    ConfirmDialog.Show("图片无效", error, showCancel: false);
                     return;
                 }
 
@@ -343,7 +343,7 @@ namespace NiceDockCad.Dialogs
             catch (Exception ex)
             {
                 Debug.WriteLine($"[CropImageDialog] 重新选择图片失败：{ex.Message}");
-                MessageBox.Show("图片加载失败，请选择有效的 PNG/JPG 图片。", "加载失败", MessageBoxButton.OK, MessageBoxImage.Warning);
+                ConfirmDialog.Show("加载失败", "图片加载失败，请选择有效的 PNG/JPG 图片。", showCancel: false);
             }
         }
 

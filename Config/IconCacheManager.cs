@@ -98,5 +98,30 @@ namespace NiceDockCad.Config
                 }
             }
         }
+
+        /// <summary>
+        /// 清空全部内存图标缓存（IconPage 实例 / 图标数据 / 位图缓存）。
+        /// 供「清空图标缓存」类强制重置场景调用，需与磁盘缓存清理（IconCacheService.ClearAllCache）配合：
+        /// IconPage 打开时优先命中本类的 IconData 内存缓存，若只清磁盘而漏清这里，
+        /// 已打开过的页面重开后仍会读到内存旧数据，导致「清了个寂寞」。
+        /// </summary>
+        public static void ClearAll()
+        {
+            foreach (var page in PageInstances.Values.ToList())
+            {
+                try
+                {
+                    page.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[IconCacheManager] 释放图标页失败：{ex.Message}");
+                }
+            }
+            PageInstances.Clear();
+            IconData.Clear();
+            _iconBitmapCache.Clear();
+            Debug.WriteLine("[IconCacheManager] 已清空全部内存图标缓存");
+        }
     }
 }

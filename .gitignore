@@ -1,6 +1,8 @@
 # .NET build output
 bin/
+bin_*/
 obj/
+obj_*/
 *.exe
 *.dll
 *.pdb

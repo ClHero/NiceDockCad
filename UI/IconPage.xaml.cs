@@ -703,13 +703,15 @@ namespace NiceDockCad.UI
                 switch (placement)
                 {
                     case Config.PlacementMode.Top:
-                        // 向上弹出：如果主界面中心到顶部边缘的距离 < 弹窗高度，改向下弹出
-                        if (winCenterY - workArea.Top < popupH)
+                        // 横排主界面向上弹出：主界面中心在屏幕（工作区）中心线以上 → 改向下弹出；
+                        // 中心线以下（含）→ 保持向上弹出（上方空间不足时由 ApplySizeConstraints 缩小高度兜底）
+                        if (winCenterY < (workArea.Top + workArea.Bottom) / 2)
                             placement = Config.PlacementMode.Bottom;
                         break;
                     case Config.PlacementMode.Bottom:
-                        // 向下弹出：如果主界面中心到底部边缘的距离 < 弹窗高度，改向上弹出
-                        if (workArea.Bottom - winCenterY < popupH)
+                        // 横排主界面向下弹出：主界面中心在屏幕（工作区）中心线以下 → 改向上弹出；
+                        // 中心线以上（含）→ 保持向下弹出
+                        if (winCenterY > (workArea.Top + workArea.Bottom) / 2)
                             placement = Config.PlacementMode.Top;
                         break;
                     case Config.PlacementMode.Left:
@@ -730,6 +732,13 @@ namespace NiceDockCad.UI
                         $"(主中心Y={winCenterY:F0}, 弹窗高={popupH:F0}, 工作区高={workArea.Height:F0})");
                 }
             }
+
+            // ===== 按可用空间约束弹窗尺寸（防覆盖按钮/主界面、防超屏）=====
+            // 用「按钮到屏幕边缘的实际可用空间」重算视口行/列数：高度取「图标高度的整数倍」，
+            // 装不下的图标走滚动查看（滚动条隐藏，与 >36 图标时一致）；宽度同理，防低分辨率下弹窗超屏。
+            var dpi = VisualTreeHelper.GetDpi(_targetButton);
+            ApplySizeConstraints(ref popupW, ref popupH, placement,
+                btnLeft, btnTop, btnRight, btnBottom, workArea, dpi);
 
             double popupLeft, popupTop;
 
@@ -756,7 +765,7 @@ namespace NiceDockCad.UI
 
             // 边界校正：popupLeft/popupTop 源自 PointToScreen，是「物理像素」；
             // 而 workArea 是 DIP。这里先把工作区换算到物理像素再比较，避免高 DPI 下钳制错位。
-            var dpi = VisualTreeHelper.GetDpi(_targetButton);
+            // （dpi 已在「按可用空间约束弹窗尺寸」阶段取得）
             double waLeftPx = workArea.Left * dpi.DpiScaleX;
             double waTopPx = workArea.Top * dpi.DpiScaleY;
             double waRightPx = workArea.Right * dpi.DpiScaleX;
@@ -774,6 +783,81 @@ namespace NiceDockCad.UI
 
             HorizontalOffset = popupLeft / dpi.DpiScaleX;
             VerticalOffset = popupTop / dpi.DpiScaleY;
+        }
+
+        /// <summary>
+        /// 按「按钮到屏幕边缘的实际可用空间」约束弹窗视口尺寸（宽高均取图标尺寸的整数倍），
+        /// 解决两类溢出：
+        ///  1. 主界面贴近屏幕边缘时，向上/向下弹出的弹窗高度超过可用空间 → 覆盖按钮/主界面；
+        ///     此时把视口高度缩到「可用空间内能放下的最大整数行 × 图标高度」，装不下的图标靠纵向滚动查看。
+        ///  2. 低分辨率 / 窄工作区下弹窗宽度超过屏幕 → 图标显示不全；
+        ///     此时把视口宽度缩到「整数列 × 图标宽度」，装不下的列靠横向滚动查看。
+        /// 滚动条均为 Hidden（隐藏但可滚动），与「多于 36 个图标时滚动」的效果一致。
+        /// 调用时机：智能翻转确定最终弹出方向之后、定位计算之前；每次弹窗打开都按当前空间重算，
+        /// 因此主界面移动/换屏后会自动恢复完整 6×6 视口，无需手动恢复。
+        /// </summary>
+        /// <param name="popupW">弹窗期望宽度（DIP），约束后回写实际宽度</param>
+        /// <param name="popupH">弹窗期望高度（DIP），约束后回写实际高度</param>
+        /// <param name="placement">最终弹出方向（已含智能翻转）</param>
+        /// <param name="btnLeft/btnTop/btnRight/btnBottom">按钮屏幕坐标（物理像素，PointToScreen）</param>
+        /// <param name="workArea">弹窗所在屏幕工作区（DIP）</param>
+        /// <param name="dpi">按钮所在 DPI 缩放（DIP↔物理换算）</param>
+        private void ApplySizeConstraints(ref double popupW, ref double popupH,
+            Config.PlacementMode placement,
+            double btnLeft, double btnTop, double btnRight, double btnBottom,
+            Rect workArea, DpiScale dpi)
+        {
+            double sx = dpi.DpiScaleX, sy = dpi.DpiScaleY;
+            double waLeftPx = workArea.Left * sx;
+            double waTopPx = workArea.Top * sy;
+            double waRightPx = workArea.Right * sx;
+            double waBottomPx = workArea.Bottom * sy;
+
+            // 各方向的实际可用空间（物理像素）：弹窗不能越过「按钮 ↔ 屏幕边缘」之外的区域
+            double availWpx, availHpx;
+            switch (placement)
+            {
+                case Config.PlacementMode.Top:    // 向上弹出：垂直受「按钮上边 ↔ 工作区顶」限制
+                    availHpx = btnTop - waTopPx - (PopupGap + ScreenMargin) * sy;
+                    availWpx = waRightPx - waLeftPx - 2 * ScreenMargin * sx;
+                    break;
+                case Config.PlacementMode.Bottom: // 向下弹出：垂直受「按钮下边 ↔ 工作区底」限制
+                    availHpx = waBottomPx - btnBottom - (PopupGap + ScreenMargin) * sy;
+                    availWpx = waRightPx - waLeftPx - 2 * ScreenMargin * sx;
+                    break;
+                case Config.PlacementMode.Left:   // 向左弹出：水平受「按钮左边 ↔ 工作区左」限制
+                    availWpx = btnLeft - waLeftPx - (PopupGap + ScreenMargin) * sx;
+                    availHpx = waBottomPx - waTopPx - 2 * ScreenMargin * sy;
+                    break;
+                case Config.PlacementMode.Right:  // 向右弹出：水平受「按钮右边 ↔ 工作区右」限制
+                default:
+                    availWpx = waRightPx - btnRight - (PopupGap + ScreenMargin) * sx;
+                    availHpx = waBottomPx - waTopPx - 2 * ScreenMargin * sy;
+                    break;
+            }
+
+            // 可用空间（物理）→ DIP，再换算成「图标尺寸整数倍」的行/列数（至少 1 行 1 列）
+            double scrollBarWidth = SystemParameters.VerticalScrollBarWidth; // DIP（Hidden 模式仍占位）
+            double availW = Math.Max(0, availWpx) / sx;
+            double availH = Math.Max(0, availHpx) / sy;
+
+            int rows = Math.Clamp(
+                (int)Math.Floor((availH - RootPadding * 2 - HeaderAreaHeight) / _itemSize), 1, GridRows);
+            int cols = Math.Clamp(
+                (int)Math.Floor((availW - RootPadding * 2 - scrollBarWidth) / _itemSize), 1, GridColumns);
+
+            double viewportH = rows * _itemSize;
+            double viewportW = cols * _itemSize;
+
+            // 无条件应用（空间足够时 rows/cols 回到满格，自动恢复完整 6×6 视口）
+            popupH = RootPadding * 2 + HeaderAreaHeight + viewportH;
+            popupW = RootPadding * 2 + viewportW + scrollBarWidth;
+            IconScrollViewer.Height = viewportH;
+            RootBorder.Height = popupH;
+            RootBorder.Width = popupW;
+
+            Debug.WriteLine($"[IconPage] 尺寸约束: 视口={cols}列×{rows}行 ({viewportW:F0}×{viewportH:F0}), " +
+                            $"弹窗={popupW:F0}×{popupH:F0}, 方向={placement}, 可用={availW:F0}×{availH:F0}");
         }
         #endregion
 
