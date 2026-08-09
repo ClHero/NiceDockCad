@@ -137,6 +137,23 @@ namespace NiceDockCad.Help
         }
 
         /// <summary>
+        /// 设置对话框（SettingsDialog）。
+        /// </summary>
+        public static class Settings
+        {
+            /// <summary>「允许主界面在主副屏间移动」勾选框</summary>
+            public const string MultiMonitor =
+                "开启后，主界面可在主副屏之间自由拖动，并在各屏的外侧边缘吸附；" +
+                "主副屏相接的交界处不吸附。关闭后，主界面固定在下方所选的屏幕上。";
+            /// <summary>单屏环境下多显示器选项被禁用时的提示</summary>
+            public const string MultiMonitorSingleScreen =
+                "当前仅检测到一块显示器，多显示器相关选项不可用。";
+            /// <summary>「显示屏幕」下拉框</summary>
+            public const string PreferredScreen =
+                "选择主界面固定显示的屏幕（仅在「允许主界面在主副屏间移动」关闭时可选）。";
+        }
+
+        /// <summary>
         /// 图片裁剪对话框（CropImageDialog）。
         /// </summary>
         public static class CropDialog

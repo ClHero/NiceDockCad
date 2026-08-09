@@ -21,20 +21,27 @@ namespace NiceDockCad.Core.Services
         private const double ExitThresholdPixels = 80.0;
 
         /// <summary>
-        /// 根据窗口当前位置计算布局决策
+        /// 根据窗口当前位置计算布局决策（多屏感知）
         /// </summary>
         /// <param name="window">主窗口实例</param>
         /// <param name="currentMode">当前停靠模式（用于滞回判断）</param>
+        /// <param name="screen">窗口当前所在的屏幕（由 MonitorService 判定；关闭多屏时建议传入被锁定的所选屏幕）</param>
+        /// <param name="monitor">屏幕拓扑服务，用于判断哪条边是几何上的外侧边（不与其他屏共享）</param>
+        /// <param name="multiMonitorEnabled">多显示器支持是否开启。开启时按几何判定忽略 seam（主副屏相接边）吸附，让窗口可自由跨屏；
+        /// 关闭时窗口已被限制在所选单屏，该屏四条边（含与邻屏相接的 seam）都是硬边界，均应可吸附。</param>
         /// <returns>
         /// Mode: 停靠模式（Left/Right/Top/Bottom/Center）
-        /// IconOrientation: 主界面图标排列方向（边缘时垂直，底部/中间时水平）
+        /// IconOrientation: 主界面图标排列方向（左/右边缘时垂直，上/下边缘时水平；中间区域保持当前排列方向，不强制切换）
         /// IconPlacement: IconPage 弹出方向（与停靠边相反，确保弹出在屏幕内）
         /// </returns>
         public (LayoutMode Mode, Orientation IconOrientation, PlacementMode IconPlacement) DecideLayout(
             Window window,
-            LayoutMode currentMode = LayoutMode.Center)
+            LayoutMode currentMode,
+            ScreenInfo screen,
+            MonitorService monitor,
+            bool multiMonitorEnabled)
         {
-            var workArea = SystemParameters.WorkArea;
+            var workArea = screen.WorkingArea;
             double winLeft = window.Left;
             double winRight = window.Left + window.ActualWidth;
             double winTop = window.Top;
@@ -51,42 +58,77 @@ namespace NiceDockCad.Core.Services
             bool wasTop = currentMode == LayoutMode.Top;
             bool wasBottom = currentMode == LayoutMode.Bottom;
 
+            // 是否忽略 seam（主副屏相接边）的吸附：
+            //  - 开启多屏：按几何判定，seam 边不作为吸附边界，让窗口可自由跨屏；
+            //  - 关闭多屏：窗口已被限制在所选单屏，该屏四条边（含与邻屏相接的 seam）都是硬边界，均应可吸附。
+            bool seamIgnored = multiMonitorEnabled;
+            bool outerLeft = !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Left);
+            bool outerRight = !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Right);
+            bool outerTop = !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Top);
+            bool outerBottom = !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Bottom);
+
             // ===== 左边缘：窗口靠左 → 垂直排列，IconPage向右弹出 =====
-            bool enterLeft = winLeft < workArea.Left + enterX;
-            bool stayLeft = wasLeft && winLeft < workArea.Left + exitX;
-            if (enterLeft || stayLeft)
-                return (LayoutMode.Left, Orientation.Vertical, PlacementMode.Right);
+            if (outerLeft)
+            {
+                bool enterLeft = winLeft < workArea.Left + enterX;
+                bool stayLeft = wasLeft && winLeft < workArea.Left + exitX;
+                if (enterLeft || stayLeft)
+                    return (LayoutMode.Left, Orientation.Vertical, PlacementMode.Right);
+            }
 
             // ===== 右边缘：窗口靠右 → 垂直排列，IconPage向左弹出 =====
-            bool enterRight = winRight > workArea.Right - enterX;
-            bool stayRight = wasRight && winRight > workArea.Right - exitX;
-            if (enterRight || stayRight)
-                return (LayoutMode.Right, Orientation.Vertical, PlacementMode.Left);
+            if (outerRight)
+            {
+                bool enterRight = winRight > workArea.Right - enterX;
+                bool stayRight = wasRight && winRight > workArea.Right - exitX;
+                if (enterRight || stayRight)
+                    return (LayoutMode.Right, Orientation.Vertical, PlacementMode.Left);
+            }
 
             // ===== 上边缘：窗口靠上 → 水平排列，IconPage向下弹出 =====
-            bool enterTop = winTop < workArea.Top + enterY;
-            bool stayTop = wasTop && winTop < workArea.Top + exitY;
-            if (enterTop || stayTop)
-                return (LayoutMode.Top, Orientation.Horizontal, PlacementMode.Bottom);
+            if (outerTop)
+            {
+                bool enterTop = winTop < workArea.Top + enterY;
+                bool stayTop = wasTop && winTop < workArea.Top + exitY;
+                if (enterTop || stayTop)
+                    return (LayoutMode.Top, Orientation.Horizontal, PlacementMode.Bottom);
+            }
 
             // ===== 下边缘：窗口靠下 → 水平排列，IconPage向上弹出 =====
-            bool enterBottom = winBottom > workArea.Bottom - enterY;
-            bool stayBottom = wasBottom && winBottom > workArea.Bottom - exitY;
-            if (enterBottom || stayBottom)
-                return (LayoutMode.Bottom, Orientation.Horizontal, PlacementMode.Top);
+            if (outerBottom)
+            {
+                bool enterBottom = winBottom > workArea.Bottom - enterY;
+                bool stayBottom = wasBottom && winBottom > workArea.Bottom - exitY;
+                if (enterBottom || stayBottom)
+                    return (LayoutMode.Bottom, Orientation.Horizontal, PlacementMode.Top);
+            }
 
-            // ===== 中间区域：水平排列，IconPage默认向上弹出 =====
-            return (LayoutMode.Center, Orientation.Horizontal, PlacementMode.Top);
+            // ===== 中间区域：不吸附。排列方向/弹出方向按当前停靠模式推断（左/右→竖排，上/下/中→横排），
+            // 仅“真正命中其它边缘吸附”才允许方向切换——避免竖排停靠在屏幕右侧但未达吸附阈值
+            // （或该边为 seam 被多屏模式忽略）时，被这里无条件切回横排而“跳”到另一布局方向。
+            Orientation stayOrientation =
+                (currentMode == LayoutMode.Left || currentMode == LayoutMode.Right)
+                    ? Orientation.Vertical : Orientation.Horizontal;
+            PlacementMode stayPlacement = currentMode switch
+            {
+                LayoutMode.Left   => PlacementMode.Right,
+                LayoutMode.Right  => PlacementMode.Left,
+                LayoutMode.Top    => PlacementMode.Bottom,
+                LayoutMode.Bottom => PlacementMode.Top,
+                _                 => PlacementMode.Top,
+            };
+            return (LayoutMode.Center, stayOrientation, stayPlacement);
         }
 
         /// <summary>
-        /// 获取默认停靠位置（屏幕底部居中，任务栏上方20px）
+        /// 获取默认停靠位置（指定屏幕工作区底部居中，任务栏上方20px）
         /// </summary>
+        /// <param name="windowWidth">窗口宽度</param>
+        /// <param name="windowHeight">窗口高度</param>
+        /// <param name="workArea">目标屏幕工作区（DIP）</param>
         /// <returns>(Left, Top) 窗口左上角坐标</returns>
-        public (double left, double top) GetDefaultPosition(double windowWidth, double windowHeight)
+        public (double left, double top) GetDefaultPosition(double windowWidth, double windowHeight, Rect workArea)
         {
-            var workArea = SystemParameters.WorkArea;
-
             // 水平居中
             double left = workArea.Left + (workArea.Width - windowWidth) / 2;
 

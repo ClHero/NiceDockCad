@@ -116,6 +116,19 @@ namespace NiceDockCad.Config
         public double MainWindowOpacity { get; set; } = 1.0;
 
         /// <summary>
+        /// 是否启用多显示器支持（默认关闭，保留单屏行为）。
+        /// 开启：主界面可在主副屏间自由拖动并响应所在屏边缘吸附（主副屏相接的 seam 忽略吸附）。
+        /// 关闭且系统存在多块屏幕：主界面被限制在用户选定（PreferredScreenDeviceName）的屏幕上。
+        /// </summary>
+        public bool MultiMonitorEnabled { get; set; } = false;
+
+        /// <summary>
+        /// 多显示器支持关闭时，主界面应显示的屏幕设备名（来自 MonitorService 的 ScreenInfo.DeviceName）。
+        /// 为空或对应屏幕已断开时回退到主显示器。开启多屏或单屏环境下不使用。
+        /// </summary>
+        public string? PreferredScreenDeviceName { get; set; }
+
+        /// <summary>
         /// 弹出页面（IconPage）背景不透明度（0.0~1.0，默认0.20）
         /// </summary>
         public double PopupOpacity { get; set; } = 0.20;

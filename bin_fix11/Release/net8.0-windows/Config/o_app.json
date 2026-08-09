@@ -1,0 +1,9 @@
+{
+  "ConfigVersion": "1.0",
+  "IconColumns": 4,
+  "IsMainMovable": true,
+  "ShowAddButton": true,
+  "PagesOrder": [
+    "test001"
+  ]
+}

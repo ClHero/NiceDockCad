@@ -2,6 +2,7 @@
 using Microsoft.Win32;
 using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
+using NiceDockCad.Core.Services;
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -28,7 +29,10 @@ namespace NiceDockCad.Dialogs
             Loaded += Dialog_Loaded;
             this.Loaded += (s, e) =>
             {
-                var workArea = SystemParameters.WorkArea;
+                // 多显示器：按宿主窗口（主界面）所在屏幕的工作区约束尺寸与边界，
+                // 用 SystemParameters.WorkArea 会在主界面位于副屏时错误地按主屏计算。
+                var workArea = MonitorService.Default.GetWorkAreaForWindow(
+                    this.Owner ?? Application.Current?.MainWindow);
                 this.MaxHeight = workArea.Height * 0.85;
                 this.MaxWidth = workArea.Width * 0.9;
                 if (this.Left + this.Width > workArea.Right)

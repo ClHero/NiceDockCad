@@ -1,5 +1,6 @@
 using Microsoft.Win32;
 using NiceDockCad.Config;
+using NiceDockCad.Core.Services;
 using NiceDockCad.Dialogs;
 using NiceDockCad.Help;
 using System;
@@ -285,12 +286,17 @@ namespace NiceDockCad.Core.Helpers
 
         /// <summary>
         /// 将窗口居中显示在工作区中央。
+        /// <para>
+        /// 多显示器：以宿主窗口（Owner，通常为主界面）所在屏幕的工作区居中，
+        /// 而非固定的主屏工作区；无宿主时回退主界面、再无则主屏，单屏行为与此前一致。
+        /// </para>
         /// </summary>
         public static void CenterWindow(Window window)
         {
             window.Dispatcher.InvokeAsync(() =>
             {
-                var workArea = SystemParameters.WorkArea;
+                var anchor = window.Owner ?? Application.Current?.MainWindow;
+                var workArea = MonitorService.Default.GetWorkAreaForWindow(anchor);
                 window.Left = (workArea.Width - window.ActualWidth) / 2 + workArea.Left;
                 window.Top = (workArea.Height - window.ActualHeight) / 2 + workArea.Top;
             }, DispatcherPriority.Render);
@@ -411,6 +417,8 @@ namespace NiceDockCad.Core.Helpers
                 if (originalImage.CanFreeze) originalImage.Freeze();
 
                 var cropDialog = new CropImageDialog(originalImage);
+                // 跟随宿主窗口所在屏幕弹出（多显示器），解析失败则退化为主屏居中
+                DialogOwnerHelper.ApplyOwner(cropDialog);
                 if (cropDialog.ShowDialog() == true && cropDialog.Result != null)
                 {
                     state.CachedOriginalImage = cropDialog.SourceBitmap;
@@ -447,6 +455,8 @@ namespace NiceDockCad.Core.Helpers
             try
             {
                 var cropDialog = new CropImageDialog(state.CachedOriginalImage);
+                // 跟随宿主窗口所在屏幕弹出（多显示器），解析失败则退化为主屏居中
+                DialogOwnerHelper.ApplyOwner(cropDialog);
                 if (cropDialog.ShowDialog() == true && cropDialog.Result != null)
                 {
                     // ★ 关键修复：重新裁剪时若用户在裁剪框中点了“重新选择”换了原图，

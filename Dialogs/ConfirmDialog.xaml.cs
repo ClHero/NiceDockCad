@@ -28,6 +28,9 @@ namespace NiceDockCad.Dialogs
         public static bool Show(string title, string message, bool showCancel = true)
         {
             var dialog = new ConfirmDialog(title, message, showCancel);
+            // 指定 Owner 后配合 CenterOwner，多显示器下会跟随主界面所在屏幕弹出，
+            // 而不是固定居中到主屏；解析失败时不设置，行为与此前一致。
+            Core.Helpers.DialogOwnerHelper.ApplyOwner(dialog);
             dialog.ShowDialog();
             return dialog.IsConfirmed;
         }

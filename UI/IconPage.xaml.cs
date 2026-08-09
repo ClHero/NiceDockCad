@@ -672,7 +672,10 @@ namespace NiceDockCad.UI
                 btnH = 60;
             }
 
-            var workArea = SystemParameters.WorkArea;
+            // 多显示器：边界一律以「主界面当前所在屏幕」的工作区为准，
+            // 不能再用 SystemParameters.WorkArea（恒为主屏），否则主界面移到副屏后弹窗会被拽回主屏。
+            var workArea = MonitorService.Default.GetWorkAreaForWindow(
+                System.Windows.Application.Current?.MainWindow);
 
             WinPoint btnScreen;
             try
@@ -691,7 +694,7 @@ namespace NiceDockCad.UI
 
             // ===== 智能翻转：判断是否需要切换到另一侧弹出 =====
             var placement = IconPlacement;
-            var mainWindow = System.Windows.Application.Current.MainWindow;
+            var mainWindow = System.Windows.Application.Current?.MainWindow;
             if (mainWindow != null)
             {
                 double winCenterX = mainWindow.Left + mainWindow.ActualWidth / 2;
@@ -751,18 +754,24 @@ namespace NiceDockCad.UI
                     break;
             }
 
-            // 边界校正：确保弹窗在屏幕工作区内
-            if (popupLeft < workArea.Left + ScreenMargin)
-                popupLeft = workArea.Left + ScreenMargin;
-            else if (popupLeft + popupW > workArea.Right - ScreenMargin)
-                popupLeft = workArea.Right - ScreenMargin - popupW;
-
-            if (popupTop < workArea.Top + ScreenMargin)
-                popupTop = workArea.Top + ScreenMargin;
-            else if (popupTop + popupH > workArea.Bottom - ScreenMargin)
-                popupTop = workArea.Bottom - ScreenMargin - popupH;
-
+            // 边界校正：popupLeft/popupTop 源自 PointToScreen，是「物理像素」；
+            // 而 workArea 是 DIP。这里先把工作区换算到物理像素再比较，避免高 DPI 下钳制错位。
             var dpi = VisualTreeHelper.GetDpi(_targetButton);
+            double waLeftPx = workArea.Left * dpi.DpiScaleX;
+            double waTopPx = workArea.Top * dpi.DpiScaleY;
+            double waRightPx = workArea.Right * dpi.DpiScaleX;
+            double waBottomPx = workArea.Bottom * dpi.DpiScaleY;
+
+            if (popupLeft < waLeftPx + ScreenMargin)
+                popupLeft = waLeftPx + ScreenMargin;
+            else if (popupLeft + popupW > waRightPx - ScreenMargin)
+                popupLeft = waRightPx - ScreenMargin - popupW;
+
+            if (popupTop < waTopPx + ScreenMargin)
+                popupTop = waTopPx + ScreenMargin;
+            else if (popupTop + popupH > waBottomPx - ScreenMargin)
+                popupTop = waBottomPx - ScreenMargin - popupH;
+
             HorizontalOffset = popupLeft / dpi.DpiScaleX;
             VerticalOffset = popupTop / dpi.DpiScaleY;
         }

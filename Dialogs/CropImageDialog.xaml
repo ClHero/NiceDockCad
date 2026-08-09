@@ -6,7 +6,7 @@
         Title="裁剪图片"
         Width="480"
         Height="540"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Topmost="True"
         Background="{DynamicResource SkinDialogBackground}">

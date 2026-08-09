@@ -1,25 +1,33 @@
 # 项目长期记忆（NiceDockCad）
 
-## 帮助 / ToolTip 架构约定
-- **单一信息源**：所有 ToolTip / 帮助文案集中在 `Help/HelpContent.cs`（`static` 类，按模块嵌套分组：Dock / PageButton / IconPage / PageDialog / CropDialog / Confirm），纯数据、不引用任何 UI/业务对象。
-- **附加方式**：
-  - XAML 元素用 `xmlns:help="clr-namespace:NiceDockCad.Help"` + `ToolTip="{x:Static help:HelpContent+IconPage.OpenFolder}"`（嵌套类用 `+`）。
-  - 代码创建元素用 `ToolTipHelper.Set(element, HelpContent.IconPage.OpenFolder)`（`Help/ToolTipHelper.cs`）。
-- **图标按钮 ToolTip**：`IconPage.CreateIconItem` 与重命名更新处显示「名称/路径」并追加 `HelpContent.IconPage.IconHint` 功能性提示。
-- **未来计划**：独立帮助窗口（基于 FlowDocument，嵌入资源打包进 exe，支持离线查看）将直接反射读取 `HelpContent` 类生成结构化文档，避免维护两份文案。本模块即为该设计的"内容层"前置。
-- **皮肤系统**：`App.xaml` 注册 `SkinDialog*` 等画刷键；`Core/Services/SkinThemeManager.cs` 按 `ActiveSkinId` 派生并整体替换资源，对话框/右键菜单用 `DynamicResource` 引用，可跟随主界面皮肤变化。皮肤底色亮度 ≤0.6 时自动走暗色派生分支（用 `Lighten` 提亮边框/输入框/按钮/强调色），避免 `Darken` 在暗底上导致元素不可见。
+## 帮助 / ToolTip 架构
+- ToolTip 文案单一信息源：`Help/HelpContent.cs`（static 嵌套类按模块分组，纯数据，不引用 UI/业务）。XAML 用 `ToolTip="{x:Static help:HelpContent+模块.键}"`（嵌套类用 `+`）；代码用 `ToolTipHelper.Set(el, HelpContent.模块.键)`。
+- 图标按钮 ToolTip = 名称/路径 + `HelpContent.IconPage.IconHint` 功能提示。
+- 皮肤：`App.xaml` 注册 `SkinDialog*` 画刷键；`SkinThemeManager` 按 `ActiveSkinId` 派生并整体替换资源，对话框/菜单用 `DynamicResource` 跟随。底色亮度 ≤0.6 走暗色分支（`Lighten` 提亮），避免 `Darken` 在暗底不可见。
 
-## 日志架构约定
-- **五级日志**：`Core/Services/LoggerService.cs` 定义 `Debug(0)<Info(1)<Action(2)<Warn(3)<Error(4)`；`MinLevel` 默认 Info（Debug 仅进 `Debug.WriteLine` 不落盘）；`Action` 级专用于用户操作审计。
-- **日志门面**：`Core/Services/AppLog.cs` 提供 `AppLog.Action/Info/Warn/Error(category, msg)` 静态方法（null-safe），MainWindow 构造时 `AppLog.Initialize(logger)` 绑定进程级 `LoggerService` 单例；未注入日志的静态类（PageManagerService/IconPage/ButtonBuilder）一律经此门面记日志，避免改动大量构造函数。
-- **分类常量**：`LogCategory`（系统/页面/图标/皮肤/设置/窗口/热键/配置），输出形如 `[HH:mm:ss.fff] [Level] [分类] 消息`，按分类可在日志文件内检索（如搜 `[页面]`、`[皮肤]`）。
-- **落盘位置**：`%LOCALAPPDATA%\NiceDockCad\Logs\yyyyMMdd.log`，按日期切文件，保留 30 天（`RetainDays`）；`LogSessionStart` 写会话横幅分隔多次启动。
-- **新增日志规范**：任何用户可感知的操作（增删改、移动、切换主题、设置变更、导入导出）都应补 `AppLog.Action(LogCategory.Xxx, "动作描述｜关键参数")`，关键参数尽量带"是什么 / 从哪到哪"。
-- **页面一律以 ID 标识**：日志里凡涉及"哪个页面"，必须用 `ID={meta.Id}` / `ID={_pageMeta.Id}` / `ID={pageId}`（来自 PageMeta.Id），**不要单独用 Title 定位页面**（Title 可能为空，如新建页面未填名时为 `""`）。标题仅作为辅助信息附加。涉及跨页面移动要同时带源页 ID 与目标页 ID。
-- **热键注册日志守卫**：`MainWindow.RegisterMainHotkey()` 用 `_lastRegisteredHotkey` 字段记忆上次注册的组合键，组合键未变则跳过（避免每次设置保存都重复注销/注册并刷屏"全局热键已注册"）；仅热键真正变更时才重注册并打印。`GlobalHotkeyService.Register` 本身幂等（先注销再注册），但无需为无关设置变更重复调用。
+## 日志架构
+- 五级：`Debug(0)<Info(1)<Action(2)<Warn(3)<Error(4)`；`MinLevel=Info`（Debug 仅 `Debug.WriteLine`）。`Action` 级专用于用户操作审计。
+- 门面 `AppLog.Action/Info/Warn/Error(category,msg)`（null-safe），MainWindow 构造时 `AppLog.Initialize(logger)` 绑定进程级单例；静态类（PageManagerService/IconPage/ButtonBuilder）经门面记日志。
+- 分类常量 `LogCategory`（系统/页面/图标/皮肤/设置/窗口/热键/配置）；输出 `[HH:mm:ss.fff] [Level] [分类] msg`。落盘 `%LOCALAPPDATA%\NiceDockCad\Logs\yyyyMMdd.log`，保留 30 天。
+- 页面一律用 ID（`PageMeta.Id`）标识，**不单独用 Title**；跨页移动日志带源/目标页 ID。
+- 热键注册用 `_lastRegisteredHotkey` 守卫：组合键未变跳过重注册（避免设置保存时刷屏）。
 
 ## 构建注意
-- 生成前需关闭正在运行的 `NiceDockCad.exe`，否则 exe 被锁定导致复制失败。
-- `Resources\**\*` 被设为 `<None>`（仅复制不编译），故 BAML/资源字典不要放在 `Resources\` 下（新 HelpContent 文案走 C# 类，无此问题）。
-- **沙箱构建硬限制（重要）**：本 WorkBuddy 沙箱的 safe-delete 钩子会拦截一切删除操作（含 `dotnet build` 内部 `File.Delete`/Python `shutil.rmtree`/`os.rename`），回收站不可用时 fail-closed 直接拒绝删除。WPF 的 `MarkupCompilePass1.CleanupCacheFiles` 必须删除旧 `obj\**\*.g.cs` 与 `*.cache`，因此常规/增量 `dotnet build -c Release` 在此环境**必然失败**（MC1000 Access Denied）。`dangerouslyDisableSandbox` 也无法绕过（钩子独立于沙箱、回收站仍不可用）。构建进程身份对 `obj` 目录只能创建、不能删除/改名（与 `wins\win.s` 不符，加 ACE 无效）。**验证编译请在本地（回收站可用）执行 `dotnet build -c Release`**。遗留的多份 obj 树（Debug/Release/VerifyBuild/obj_temp）会导致重复定义错误，本地构建前应先清理 `obj`、`bin`。
-- **重复定义报错（CS0102/CS0111/CS1002）根因与修复**：SDK 默认的 `**/obj/**`、`**/bin/**` 排除规则**未能排除根级** `obj\Debug`、`obj\Release`、`obj\VerifyBuild` 等子目录，且原 `<None Include="Config\**\*">` 会把 `.cs` 源文件也复制到 `bin\*\Config\*.cs`，二者都被 `**/*.cs` 通配重复编译，导致每个 XAML 生成多份 `.g.cs`、每个类出现重复成员与重复程序集特性。已在 `NiceDockCad.csproj` 修复：① `<DefaultItemExcludes>` 显式追加 `obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;bin_temp\**;bin\**`（当前配置 `obj/Release` 的 `.g.cs` 由 WPF 标记编译目标经 `GeneratedCompile` 显式加入，不受此排除影响，仍正常编译）；② `<None Include="Config\**\*" Exclude="Config\**\*.cs">` 仅复制非源码数据文件。
+- 生成前关闭运行中的 `NiceDockCad.exe`。
+- **沙箱构建**：safe-delete 钩子拦截一切删除/改名（含 `dotnet build` 内部 `CleanupCacheFiles`）→ 增量/二次构建报 MC1000。只要每次输出到**从未存在过的新目录**即可编译通过：
+  `dotnet build -c Release -p:BaseIntermediateOutputPath=obj_xxx/ -p:BaseOutputPath=bin_xxx/`
+- **新临时构建目录必须同步加入 csproj `<DefaultItemExcludes>`**（防残留 `.g.cs` 被 `**/*.cs` 通配重复编译，报 CS0102/CS0111/CS8646）。另 `<None Include="Config\**\*" Exclude="Config\**\*.cs">` 只复制数据文件。
+- 本地构建：先删干净 `obj`/`bin`/`obj_*`/`bin_*` 再 `dotnet build -c Release`。
+
+## 多显示器 / 窗口定位（核心）
+- 分层：`MonitorService`（唯一碰 Win32）→ `WindowPositionService`（定位/贴边）→ `LayoutDecisionService`（吸附决策）→ `WindowDragService`（拖拽，仅 MainWindow 挂载）；`MainWindow` 组装注入。
+- **坐标铁律**：WPF `window.Left/Top/ActualWidth` 是 **DIP**；WinForms `Screen.AllScreens` 与 `MonitorFromPoint/Rect/GetMonitorInfo`/`WM_WINDOWPOSCHANGING.wp` 是**物理像素**。两族各自内部自洽，**绝不交叉比较**。
+  - DIP 族：`GetScreens()`（物理矩形经 `ToDipRect` 按各屏自身有效 DPI 换算）、`DecideLayout`、`SnapToEdgeIfNeeded`、`ClampToBounds`、`GetTotalWorkArea`。
+  - 物理族：`IsOuterEdge`（`FindPhysicalRectByDevice` + `MonitorFromRect` 屏外 1px 探针）、`GetPhysicalWorkArea(AtPoint)`、拖拽钳制。
+- **拖拽结束决策屏必须与拖拽夹取层同源（2026-08-09 修复跨屏误判）**：拖拽钳制用物理 Win32（`GetPhysicalWorkAreaAtPoint`），而布局决策原用 DIP `GetScreenAt`（`GetScreens`+`ToDipRect`），混合 DPI / 边界舍入下两套可能选出不同屏 → 拖到副屏却被重定位/吸附到主屏。修复：新增 `GetScreenAtPhysical(物理点)` 与 `GetScreenForWindow(window)`（窗口中心 DIP × 窗口 DPI 缩放 → 物理点 → `MonitorFromPoint`），`GetDecisionScreen`/`GetWorkAreaForWindow`/`PositionWindowOnLoad` 一律经它，与拖拽夹取层完全同源。
+- **中间区域方向保持（2026-08-09）**：`DecideLayout` 未命中任何边缘时，排列/弹出方向按当前停靠模式推断（左/右→竖排，上/下/中→横排），不再无条件返回 `(Center,Horizontal)`——竖排停靠在屏幕右侧但未达吸附阈值（或该边为 seam 被忽略）时不再被强行切回横排。
+- seam 忽略吸附仅"开启多屏"时生效：`!multiMonitorEnabled || monitor.IsOuterEdge(screen, edge)`。
+- 多屏开：`SnapToEdgeIfNeeded` 夹 `GetTotalWorkArea()`（虚拟桌面工作区并集，可跨屏/跨 seam）；拖拽钳制按"拟移动矩形中心所在屏"分别夹（防副屏拖进任务栏）。多屏关且多屏：`GetDecisionScreen`=被锁定屏（`ResolvePreferred`），该屏四条边皆可吸附，`ClampToAllowedScreen` 锁定不跨屏。
+- 重排后定位一律"就近边缘锚定"：`RefreshMainContainerSeamlessAsync` 开头 `CaptureEdgeAnchor`、末尾 `ReanchorAfterResize`（哪侧离屏边近锚哪侧、保留间距，再 clamp）。禁止左上角锚定。
+- 弹窗跟随主界面所在屏：`CenterOwner` + `DialogOwnerHelper.ApplyOwner`；工作区查询用 `MonitorService.GetWorkAreaAt/GetWorkAreaForWindow`（勿用 `SystemParameters.WorkArea`，恒为主屏）。
+- 跨屏移动埋点：`AppLog.Action(LogCategory.Window, "主界面跨屏移动｜从 … 到 …")`。

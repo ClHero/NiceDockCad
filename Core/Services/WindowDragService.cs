@@ -21,8 +21,16 @@ namespace NiceDockCad.Core.Services
     /// 禁用功能：
     ///   - 双击标题栏最大化（WM_NCLBUTTONDBLCLK 拦截）
     ///   - 系统菜单最大化（WM_SYSCOMMAND SC_MAXIMIZE 拦截）
-    ///   - Aero Snap 自动分屏/最大化（WM_WINDOWPOSCHANGING 拦截尺寸变化）
+    ///   - Aero Snap 自动分屏/最大化（WM_WINDOWPOSCHANGING 拦截尺寸变化 + 位置突变）
     ///   - 标题栏右键系统菜单（WM_CONTEXTMENU 拦截，转为 WPF ContextMenu）
+    /// 
+    /// 关于 Aero Snap 的两种形态（本窗口 ResizeMode=CanMinimize，两种都要防）：
+    ///   1) 可缩放窗口：Snap 会改尺寸 → 由 SWP_FRAMECHANGED + 尺寸变化识别并整体拒绝；
+    ///   2) 不可缩放窗口（本窗口）：Snap <b>不改尺寸，只把窗口整体平移</b>到目标区域边缘，
+    ///      甚至直接甩到相邻显示器的左/右边缘（表现为“拖到屏幕边缘时窗口突然跳屏”）。
+    ///      这种形态没有尺寸变化可依赖，故改用“窗口必须严格跟随光标”来识别：
+    ///      拖拽开始时记下光标与窗口左上角的抓取偏移，之后每次位置变更都用
+    ///      期望位置(光标-抓取偏移)校验，偏差超过容差即判定为系统 Snap 并覆盖回期望位置。
     /// </summary>
     public class WindowDragService
     {
@@ -44,6 +52,7 @@ namespace NiceDockCad.Core.Services
         private const int SC_MAXIMIZE = 0xF030;
         private const int SC_MOUSEMENU = 0xF090;
         private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_FRAMECHANGED = 0x0020;
 
         // 虚拟键码
@@ -61,21 +70,61 @@ namespace NiceDockCad.Core.Services
         [DllImport("user32.dll")]
         private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
 
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT
         {
             public int x;
             public int y;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int left;
+            public int top;
+            public int right;
+            public int bottom;
+            public int Width => right - left;
+            public int Height => bottom - top;
+        }
         #endregion
+
+        /// <summary>
+        /// 判定“系统 Snap 位移”的容差（物理像素）。
+        /// 正常拖拽时系统给出的位置与“光标-抓取偏移”几乎完全一致（0~1px），
+        /// 而 Snap 跳屏/贴边至少是几十上百像素，取 16 可避开跨 DPI 屏的正常微调。
+        /// </summary>
+        private const int SnapJumpTolerance = 16;
 
         private Window? _window;
         private IntPtr _hwnd;
         private HwndSource? _hwndSource;
         private bool _isDragging = false;
 
+        // 拖拽起点：光标屏幕坐标 - 窗口左上角（物理像素），用于校验窗口是否严格跟随光标
+        private POINT _grabOffset;
+        private bool _hasGrabOffset;
+
         /// <summary>是否启用拖拽（false时锁定位置，不可拖动）</summary>
         public bool IsEnabled { get; set; } = true;
+
+        /// <summary>
+        /// 拖拽边界提供器（入参为<b>物理像素</b>的拟移动窗口矩形；返回<b>物理像素</b>钳制矩形，返回 null 表示不限制）。
+        /// 由上层按策略注入：多屏支持关闭且系统多屏时返回被锁定屏幕的工作区；
+        /// 开启多屏时返回“窗口中心当前所在屏幕”的工作区（而非所有屏幕的并集外接矩形），
+        /// 使窗口无论在主机还是副屏都被钳在各自工作区（排除任务栏）内，
+        /// 拖拽过程中就无法离开该屏/越过任务栏（而不是松手后才被夹回，避免视觉上的“跳屏”）。
+        /// 拖拽层不感知 AppConfig / MonitorService，保持分层。
+        /// </summary>
+        public Func<Rect, Rect?>? DragBoundsProvider { get; set; }
 
         /// <summary>拖拽开始事件</summary>
         public event EventHandler? DragStarted;
@@ -173,6 +222,7 @@ namespace NiceDockCad.Core.Services
                     if (!_isDragging)
                     {
                         _isDragging = true;
+                        CaptureGrabOffset();
                         DragStarted?.Invoke(this, EventArgs.Empty);
                     }
                     break;
@@ -182,6 +232,7 @@ namespace NiceDockCad.Core.Services
                     if (_isDragging)
                     {
                         _isDragging = false;
+                        _hasGrabOffset = false;
                         if (_window != null)
                         {
                             var finalRect = new Rect(_window.Left, _window.Top, _window.ActualWidth, _window.ActualHeight);
@@ -298,26 +349,75 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 处理 WM_WINDOWPOSCHANGING：拦截 Aero Snap 导致的窗口尺寸变化
+        /// 处理 WM_WINDOWPOSCHANGING：
+        ///   1) 拦截 Aero Snap 导致的窗口<b>尺寸</b>变化（可缩放窗口形态）；
+        ///   2) 拦截 Aero Snap 导致的窗口<b>位置突变</b>（不可缩放窗口形态：只平移、甚至甩到相邻屏）；
+        ///   3) 拖拽期间把窗口夹在允许边界内（多屏支持关闭时即被锁定的那块屏）。
+        /// 真正的边缘吸附一律交给拖拽结束时的 DecideLayout / SnapToEdgeIfNeeded 处理，
+        /// 系统自带的 Snap 在此被完全排除，避免与自研吸附逻辑打架。
         /// </summary>
         private IntPtr HandleWindowPosChanging(IntPtr lParam, ref bool handled)
         {
             if (_window == null) return IntPtr.Zero;
 
             var wp = Marshal.PtrToStructure<WINDOWPOS>(lParam);
+            bool modified = false;
 
-            // Aero Snap 会设置 SWP_FRAMECHANGED 并改变窗口尺寸
-            bool isSnapResize = (wp.flags & SWP_FRAMECHANGED) != 0
-                                && (wp.cx != (int)_window.ActualWidth || wp.cy != (int)_window.ActualHeight);
+            // ===== 1) Snap 改尺寸：整体拒绝本次变更 =====
+            // Aero Snap 会设置 SWP_FRAMECHANGED 并改变窗口尺寸。
+            // 注意：WINDOWPOS 全是物理像素，ActualWidth/Left 是 DIP，
+            // 必须换算到同一坐标系再比较，否则缩放屏上会把正常的内容重排误判成 Snap。
+            bool hasCurrentRect = GetWindowRect(_hwnd, out RECT currentRect);
+            bool isSnapResize = false;
+            if ((wp.flags & SWP_FRAMECHANGED) != 0 && (wp.flags & SWP_NOSIZE) == 0 && hasCurrentRect)
+            {
+                isSnapResize = Math.Abs(wp.cx - currentRect.Width) > 2
+                            || Math.Abs(wp.cy - currentRect.Height) > 2;
+            }
 
             if (isSnapResize)
             {
-                // 强制保持原有尺寸，阻止分屏/最大化改变窗口大小
-                wp.cx = (int)_window.ActualWidth;
-                wp.cy = (int)_window.ActualHeight;
-                wp.flags |= SWP_NOSIZE;
-                Marshal.StructureToPtr(wp, lParam, true);
+                // 恢复原始尺寸，并把位置钉回当前位置，让窗口继续跟随光标；
+                // 否则 OS 会把窗口瞬移到相邻屏的吸附位（表现为“跳屏/回弹”）。
+                wp.cx = currentRect.Width;
+                wp.cy = currentRect.Height;
+                wp.x = currentRect.left;
+                wp.y = currentRect.top;
+                wp.flags |= SWP_NOSIZE | SWP_NOMOVE;
+                wp.flags &= ~SWP_FRAMECHANGED;
+                modified = true;
             }
+            else if (_isDragging && (wp.flags & SWP_NOMOVE) == 0)
+            {
+                // ===== 2) Snap 只平移（本窗口 CanMinimize 时的实际形态）=====
+                // 窗口在拖拽中必须严格跟随光标；偏离期望位置说明是系统 Snap 插手，直接改回来。
+                if (_hasGrabOffset && GetCursorPos(out POINT cursor))
+                {
+                    int expectedX = cursor.x - _grabOffset.x;
+                    int expectedY = cursor.y - _grabOffset.y;
+                    if (Math.Abs(wp.x - expectedX) > SnapJumpTolerance ||
+                        Math.Abs(wp.y - expectedY) > SnapJumpTolerance)
+                    {
+                        wp.x = expectedX;
+                        wp.y = expectedY;
+                        modified = true;
+                    }
+                }
+
+                // ===== 3) 夹回允许边界（多屏支持关闭时锁定在所选屏幕；开启多屏时按中心所在屏分别钳制）=====
+                // 拟移动矩形：SWP_NOSIZE 时 cx/cy 不可信，改取实时窗口尺寸，保证中心点选屏准确
+                int proposedW = wp.cx, proposedH = wp.cy;
+                if ((wp.flags & SWP_NOSIZE) != 0 || proposedW <= 0 || proposedH <= 0)
+                {
+                    if (hasCurrentRect) { proposedW = currentRect.Width; proposedH = currentRect.Height; }
+                }
+                var bounds = DragBoundsProvider?.Invoke(new Rect(wp.x, wp.y, proposedW, proposedH));
+                if (bounds.HasValue && ClampToPhysicalBounds(ref wp, bounds.Value))
+                    modified = true;
+            }
+
+            if (modified)
+                Marshal.StructureToPtr(wp, lParam, true);
 
             // 拖拽过程中通知位置变化
             if (_isDragging)
@@ -326,6 +426,52 @@ namespace NiceDockCad.Core.Services
             }
 
             return IntPtr.Zero;
+        }
+
+        /// <summary>
+        /// 把 WINDOWPOS 夹进给定的物理像素边界；发生修正返回 true。
+        /// 边界比窗口还小时以左上角优先（保证左上角可见）。
+        /// </summary>
+        private bool ClampToPhysicalBounds(ref WINDOWPOS wp, Rect bounds)
+        {
+            // SWP_NOSIZE 时 cx/cy 无意义，需实时取窗口尺寸
+            int w = wp.cx, h = wp.cy;
+            if ((wp.flags & SWP_NOSIZE) != 0 || w <= 0 || h <= 0)
+            {
+                if (!GetWindowRect(_hwnd, out RECT rc)) return false;
+                w = rc.Width;
+                h = rc.Height;
+            }
+
+            int minX = (int)Math.Round(bounds.Left);
+            int minY = (int)Math.Round(bounds.Top);
+            int maxX = (int)Math.Round(bounds.Right) - w;
+            int maxY = (int)Math.Round(bounds.Bottom) - h;
+
+            int newX = wp.x, newY = wp.y;
+            if (newX > maxX) newX = maxX;
+            if (newX < minX) newX = minX;
+            if (newY > maxY) newY = maxY;
+            if (newY < minY) newY = minY;
+
+            if (newX == wp.x && newY == wp.y) return false;
+            wp.x = newX;
+            wp.y = newY;
+            return true;
+        }
+
+        /// <summary>
+        /// 记录拖拽起点的“光标 - 窗口左上角”偏移（物理像素），
+        /// 作为后续判断窗口是否被系统 Snap 挪走的基准。
+        /// </summary>
+        private void CaptureGrabOffset()
+        {
+            _hasGrabOffset = false;
+            if (_hwnd == IntPtr.Zero) return;
+            if (!GetCursorPos(out POINT cursor)) return;
+            if (!GetWindowRect(_hwnd, out RECT rc)) return;
+            _grabOffset = new POINT { x = cursor.x - rc.left, y = cursor.y - rc.top };
+            _hasGrabOffset = true;
         }
 
         #region Win32 结构

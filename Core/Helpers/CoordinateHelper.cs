@@ -1,10 +1,15 @@
 using System.Windows;
+using NiceDockCad.Core.Services;
 
 namespace NiceDockCad.Core.Helpers
 {
     /// <summary>
     /// 坐标计算工具 - 弹窗边界自适应
-    /// 渲染前计算坐标，超出屏幕自动偏移
+    /// 渲染前计算坐标，超出屏幕自动偏移。
+    /// <para>
+    /// 多显示器：边界一律以「锚点所在那块屏幕」的工作区为准（经 MonitorService 查询），
+    /// 而非固定的主屏工作区，确保主界面被拖到副屏后弹窗仍在同一块屏幕内。
+    /// </para>
     /// </summary>
     public static class CoordinateHelper
     {
@@ -20,7 +25,8 @@ namespace NiceDockCad.Core.Helpers
             Size popupSize,
             Config.PlacementMode preferredPlacement)
         {
-            var workArea = SystemParameters.WorkArea;
+            // 以锚点所在屏幕的工作区为边界（单屏时等价于 SystemParameters.WorkArea）
+            var workArea = MonitorService.Default.GetWorkAreaAt(anchorPoint);
             double left = 0, top = 0;
             var actual = preferredPlacement;
 

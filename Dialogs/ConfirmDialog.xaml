@@ -6,7 +6,7 @@
         Title="确认"
         Width="360"
         SizeToContent="Height"
-        WindowStartupLocation="CenterScreen"
+        WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{DynamicResource SkinDialogBackground}"
         WindowStyle="None"

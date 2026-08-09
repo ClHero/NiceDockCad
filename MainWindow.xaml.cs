@@ -39,6 +39,7 @@ namespace NiceDockCad
         // 新增的拆分服务
         private readonly SkinService _skinService;
         private readonly WindowPositionService _positionService;
+        private readonly MonitorService _monitorService = new();
         private readonly DockContextMenuService _menuService;
         private readonly MainUiBuilderService _uiBuilder;
         private readonly GlobalHotkeyService _hotkeyService = new();
@@ -85,6 +86,9 @@ namespace NiceDockCad
             _dragService.Attach(this);
             _dragService.DragStarted += DragService_DragStarted;
             _dragService.DragEnded += DragService_DragEnded;
+            // 拖拽期间的硬边界：多屏支持关闭且系统多屏时，把主界面锁死在所选屏幕内，
+            // 使其在拖拽过程中就无法越过屏幕交界（而不是松手后才夹回，避免视觉上的“跳屏”）
+            _dragService.DragBoundsProvider = GetDragBoundsPhysical;
 
             // 窗口关闭时释放资源
             Closed += MainWindow_Closed;
@@ -265,7 +269,7 @@ namespace NiceDockCad
                 // UI渲染完成后执行定位和菜单绑定
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    _positionService.PositionWindowOnLoad(this, _appConfig, _layoutDecision);
+                    _positionService.PositionWindowOnLoad(this, _appConfig, _layoutDecision, _monitorService);
                     GlassBorder.ContextMenu = _menuService.CreateMainContextMenu(_appConfig.IsLocked);
                 }, DispatcherPriority.Render);
 
@@ -309,15 +313,66 @@ namespace NiceDockCad
         /// </summary>
         private void UpdateInitialLayout()
         {
-            var (mode, orientation, placement) = _layoutDecision.DecideLayout(this, _appConfig.CurrentLayoutMode);
+            ScreenInfo screen = _monitorService.GetDecisionScreen(_appConfig, this);
+            var (mode, orientation, placement) = _layoutDecision.DecideLayout(this, _appConfig.CurrentLayoutMode, screen, _monitorService, _appConfig.MultiMonitorEnabled);
             _appConfig.CurrentLayoutMode = mode;
             _appConfig.IconOrientation = orientation;
             _appConfig.IconPagePlacement = placement;
-            Debug.WriteLine($"[MainWindow] 初始布局：Mode={mode}, Orientation={orientation}, Placement={placement}");
+            Debug.WriteLine($"[MainWindow] 初始布局：Mode={mode}, Orientation={orientation}, Placement={placement}, Screen={screen.DeviceName}");
+        }
+
+        /// <summary>
+        /// 当“多显示器支持”关闭且系统存在多块屏幕时，将主界面约束到用户选定（或主）屏幕，
+        /// 禁止其停留在其它屏幕上。开启多屏或单屏环境不约束（由 ClampToAllowedScreen 内部判定）。
+        /// </summary>
+        private void EnsureWindowOnAllowedScreen()
+        {
+            var (allowed, changed) = _positionService.ClampToAllowedScreen(this, _appConfig, _monitorService);
+            if (changed && allowed != null)
+                _loggerService.Action(LogCategory.Window, $"主界面锁定在所选屏幕（{allowed.DeviceName}）");
         }
         #endregion
 
         #region 拖拽事件处理
+        /// <summary>
+        /// 提供拖拽期间的允许边界（物理像素，供 Win32 消息层直接夹取）：
+        ///  - 单屏 → null，无需限制（系统已约束在主屏内）；
+        ///  - 多屏支持关闭 且 系统多屏 → 被锁定屏幕的工作区，窗口拖不出该屏；
+        ///  - 开启多屏 → 按“窗口中心当前所在屏幕”的物理工作区分别钳制：
+        ///    不再使用所有屏幕工作区的并集外接矩形。原因：当两块屏分辨率/高度不同时，
+        ///    并集外接矩形的底边取最高那块屏的底部，会把矮屏上“拖到任务栏以下”误判为合法区域，
+        ///    表现为副屏能把主界面拖到任务栏之下。改为按中心所在屏钳制后，
+        ///    无论在主机还是副屏，窗口都永远被钳在“自身屏幕工作区（排除任务栏）”内。
+        /// <param name="proposed">拟移动到的窗口矩形（物理像素），用于判定中心落在哪块屏。</param>
+        /// </summary>
+        private Rect? GetDragBoundsPhysical(Rect proposed)
+        {
+            try
+            {
+                if (!_monitorService.IsMultiMonitor)
+                    return null;
+                if (!_appConfig.MultiMonitorEnabled)
+                {
+                    // 多屏支持关闭：锁定到所选/主屏幕，拖拽过程中即限制在锁屏内
+                    var allowed = _monitorService.ResolvePreferred(_appConfig.PreferredScreenDeviceName);
+                    return _monitorService.GetPhysicalWorkArea(allowed.DeviceName);
+                }
+                // 开启多屏：按拟移动矩形中心所在屏幕的物理工作区分别钳制。
+                // 用 Win32 MonitorFromPoint+GetMonitorInfo 直接取“中心所在屏”的物理工作区，
+                // 与 WM_WINDOWPOSCHANGING 的 wp 同处物理像素坐标系，避免 Screen 坐标空间/DPI 换算
+                // 不一致导致的选屏错误；不同分辨率/高度的屏各自独立夹回其工作区，
+                // 主界面在副屏向下拖时会被副屏任务栏挡住，不再能拖到任务栏之下。
+                int cx = (int)(proposed.X + proposed.Width / 2);
+                int cy = (int)(proposed.Y + proposed.Height / 2);
+                return _monitorService.GetPhysicalWorkAreaAtPoint(new System.Drawing.Point(cx, cy));
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[Drag] 获取拖拽边界失败：{ex.Message}");
+                return null; // 失败时不限制，保证拖拽可用
+            }
+        }
+
         /// <summary>
         /// 拖拽开始：关闭所有已打开的IconPage，防止拖拽过程中遮挡
         /// </summary>
@@ -333,8 +388,12 @@ namespace NiceDockCad
         {
             try
             {
-                // 根据新位置计算布局决策
-                var (newMode, newOrientation, newPlacement) = _layoutDecision.DecideLayout(this, _appConfig.CurrentLayoutMode);
+                // 吸附决策基于的屏幕：
+                //  - 关闭多屏且系统多屏：窗口已被限制在所选（或主）屏幕，决策应基于该“被锁定屏幕”，
+                //    其四条边（含与主屏相接的 seam）均可吸附，避免拖到邻屏时决策错位；
+                //  - 其余（开启多屏 / 单屏）：基于窗口实时所在屏。
+                ScreenInfo screen = _monitorService.GetDecisionScreen(_appConfig, this);
+                var (newMode, newOrientation, newPlacement) = _layoutDecision.DecideLayout(this, _appConfig.CurrentLayoutMode, screen, _monitorService, _appConfig.MultiMonitorEnabled);
                 bool orientationChanged = newOrientation != _appConfig.IconOrientation;
 
                 // 更新配置
@@ -343,7 +402,26 @@ namespace NiceDockCad
                 _appConfig.IconPagePlacement = newPlacement;
 
                 // 手动拖拽结束时执行边缘吸附（仅拖拽时触发，增删按钮等操作不吸附）
-                _positionService.SnapToEdgeIfNeeded(this, newMode);
+                _positionService.SnapToEdgeIfNeeded(this, newMode, screen, _monitorService, _appConfig.MultiMonitorEnabled);
+
+                // 多屏支持关闭且系统有多块屏：将窗口夹回所选/主屏，禁止跨屏停留；
+                // 此时保留用户在设置中选定的 PreferredScreenDeviceName（不清空）。
+                // 否则（开启多屏或单屏）记住主界面当前所在屏幕，便于关闭时回退。
+                if (!_appConfig.MultiMonitorEnabled && _monitorService.IsMultiMonitor)
+                {
+                    var (allowed, changed) = _positionService.ClampToAllowedScreen(this, _appConfig, _monitorService);
+                    if (changed && allowed != null)
+                        _loggerService.Action(LogCategory.Window, $"多屏支持关闭，主界面夹回所选屏幕（{allowed.DeviceName}）");
+                }
+                else if (_appConfig.PreferredScreenDeviceName != screen.DeviceName)
+                {
+                    // 开启多屏（或单屏）：记住主界面当前所在屏幕，供后续关闭多屏时回退
+                    var fromScreen = _appConfig.PreferredScreenDeviceName;
+                    _appConfig.PreferredScreenDeviceName = screen.DeviceName;
+                    if (_monitorService.IsMultiMonitor)
+                        _loggerService.Action(LogCategory.Window,
+                            $"主界面跨屏移动｜从 {(string.IsNullOrEmpty(fromScreen) ? "(未记录)" : fromScreen)} 到 {screen.DeviceName}");
+                }
 
                 // 更新配置中的位置（吸附后）
                 _appConfig.WindowLeft = Left;
@@ -356,12 +434,20 @@ namespace NiceDockCad
                     $"移动主界面到 ({Left:F0},{Top:F0})｜布局={newMode}｜排列={newOrientation}" +
                     $"｜弹出方向={newPlacement}{(orientationChanged ? "｜排列方向已变化，触发重排" : string.Empty)}");
 
-                // 如果排列方向变化（水平↔垂直），需要刷新界面
+                // 如果排列方向变化（水平↔垂直），需要刷新界面。
+                // 刷新内部会先记锚点、后按锚点还原，因此宽高互换不会把窗口甩离原来的屏幕边。
                 if (orientationChanged && !_isLayoutUpdating)
                 {
                     _isLayoutUpdating = true;
                     await RefreshMainContainerSeamlessAsync();
                     _isLayoutUpdating = false;
+
+                    // 重排后位置由锚点还原，与上面那条日志的坐标不同，单独记录便于排查漂移问题
+                    _appConfig.WindowLeft = Left;
+                    _appConfig.WindowTop = Top;
+                    await _configService.SaveAppConfigAsync(_appConfig);
+                    _loggerService.Action(LogCategory.Window,
+                        $"排列方向切换重排完成｜位置=({Left:F0},{Top:F0})｜尺寸={ActualWidth:F0}x{ActualHeight:F0}｜布局={newMode}");
                 }
 
                 // 更新按钮偏移缓存
@@ -492,6 +578,12 @@ namespace NiceDockCad
             if (_isRefreshing) return;
             _isRefreshing = true;
 
+            // 尺寸变化前捕获“就近边缘锚点”：重排（横竖排切换/增删按钮/缩放变更）会让宽高互换或增减，
+            // 若仍以左上角为锚点，贴右/贴底的窗口会向内漂移一整个窗口长度，
+            // 并因此在横排↔竖排阈值之间反复横跳。锚点必须在尺寸变化前取。
+            var anchorScreen = _monitorService.GetDecisionScreen(_appConfig, this);
+            var edgeAnchor = _positionService.CaptureEdgeAnchor(this, anchorScreen);
+
             try
             {
                 DisposeAllIconPages();
@@ -519,10 +611,10 @@ namespace NiceDockCad
                     UpdateLayout();
                 }, DispatcherPriority.Render);
 
-                // 刷新后重新定位窗口
+                // 刷新后按锚点重新定位窗口（保留与屏幕边缘的距离，避免漂移）
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    _positionService.RecenterWindow(this, _appConfig);
+                    _positionService.ReanchorAfterResize(this, edgeAnchor, _appConfig, _monitorService);
                     // 即发即忘保存配置，失败仅记录日志不影响UI
                     _ = SafeSaveConfigAsync();
                 }, DispatcherPriority.Render);
@@ -770,6 +862,8 @@ namespace NiceDockCad
                     await _layoutCache.InvalidateAllSizesAsync();
                     await RefreshMainContainerSeamlessAsync();
                     _ = UpdateButtonOffsetsFromUIAsync();
+                    // ★ 多屏支持关闭时，将主界面约束到选定/主屏幕（开启或单屏则自由）
+                    EnsureWindowOnAllowedScreen();
                 };
                 dialog.ShowDialog();
             }

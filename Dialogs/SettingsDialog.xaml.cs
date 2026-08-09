@@ -9,6 +9,7 @@ using Microsoft.Win32;
 using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
 using NiceDockCad.Core.Services;
+using NiceDockCad.Help;
 
 namespace NiceDockCad.Dialogs
 {
@@ -18,6 +19,12 @@ namespace NiceDockCad.Dialogs
         private readonly IConfigService _configService;
         private readonly IconCacheService _iconCache;
         private readonly LoggerService _logger;
+
+        /// <summary>
+        /// 屏幕拓扑服务：仅在设置对话框内用于枚举屏幕、构建下拉框，不持有状态。
+        /// 主界面的实际定位/约束由 MainWindow 配合 MonitorService 完成。
+        /// </summary>
+        private readonly MonitorService _monitor = new();
 
         /// <summary>
         /// 防抖保存定时器（滑块等高频操作时延迟写入文件，避免IO冲突）
@@ -32,6 +39,11 @@ namespace NiceDockCad.Dialogs
         private bool _isCapturingHotkey;
 
         /// <summary>
+        /// 初始化填充屏幕下拉框时抑制 SelectionChanged，避免打开设置即误写“选择屏幕”日志/配置
+        /// </summary>
+        private bool _suppressScreenChange;
+
+        /// <summary>
         /// 皮肤列表项 ViewModel，避免匿名类型绑定不稳定。
         /// </summary>
         private sealed class SkinItemViewModel
@@ -40,6 +52,15 @@ namespace NiceDockCad.Dialogs
             public string Name { get; init; } = string.Empty;
             public bool IsSelected { get; init; }
             public ImageSource Preview { get; init; } = null!;
+        }
+
+        /// <summary>
+        /// 屏幕下拉框项：DisplayName 用于展示，DeviceName 用于持久化（稳定标识）
+        /// </summary>
+        private sealed class ScreenComboItem
+        {
+            public string DeviceName { get; init; } = string.Empty;
+            public string DisplayName { get; init; } = string.Empty;
         }
 
         public SettingsDialog(AppConfig config, IConfigService configService, 
@@ -117,6 +138,97 @@ namespace NiceDockCad.Dialogs
 
             AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
             AutoStartCheck.Unchecked += (_, _) => ApplyAutoStart(false);
+
+            // ===== 多显示器支持 =====
+            MultiMonitorCheck.IsChecked = _config.MultiMonitorEnabled;
+            _suppressScreenChange = true;
+            LoadScreenOptions();
+            _suppressScreenChange = false;
+
+            // 单屏环境下整组多屏选项无意义：禁用并替换提示，避免用户误以为设置无效
+            bool multiScreen = _monitor.IsMultiMonitor;
+            MultiMonitorCheck.IsEnabled = multiScreen;
+            ScreenSelectPanel.IsEnabled = multiScreen;
+            if (!multiScreen)
+            {
+                MultiMonitorCheck.ToolTip = HelpContent.Settings.MultiMonitorSingleScreen;
+                ScreenSelectPanel.ToolTip = HelpContent.Settings.MultiMonitorSingleScreen;
+            }
+
+            // 下拉框仅在“多屏支持关闭”时可用：开启时为自由跨屏，无需选屏
+            ScreenCombo.IsEnabled = multiScreen && !_config.MultiMonitorEnabled;
+
+            MultiMonitorCheck.Checked += (_, _) =>
+            {
+                _config.MultiMonitorEnabled = true;
+                ScreenCombo.IsEnabled = false;
+                SaveAndNotify();
+                _logger.Action(LogCategory.Settings, "多显示器支持：开（主界面可在主副屏间移动）");
+            };
+            MultiMonitorCheck.Unchecked += (_, _) =>
+            {
+                _config.MultiMonitorEnabled = false;
+                ScreenCombo.IsEnabled = true;
+                // 若尚未选定屏幕，默认落到主显示器
+                if (string.IsNullOrEmpty(_config.PreferredScreenDeviceName))
+                {
+                    var primary = _monitor.Primary;
+                    _config.PreferredScreenDeviceName = primary.DeviceName;
+                    SyncScreenComboSelection(primary.DeviceName);
+                }
+                SaveAndNotify();
+                _logger.Action(LogCategory.Settings, "多显示器支持：关（主界面锁定在所选屏幕）");
+            };
+        }
+
+        /// <summary>
+        /// 枚举当前屏幕，填充“显示屏幕”下拉框，并选中当前偏好（无偏好则主屏）。
+        /// </summary>
+        private void LoadScreenOptions()
+        {
+            var screens = _monitor.GetScreens();
+            var items = screens.Select((s, i) => new ScreenComboItem
+            {
+                DeviceName = s.DeviceName,
+                // 主屏显示“主显示器”，其余按序号“显示器 N”
+                DisplayName = s.IsPrimary ? "主显示器" : $"显示器 {i + 1}"
+            }).ToList();
+
+            ScreenCombo.ItemsSource = items;
+            ScreenCombo.DisplayMemberPath = nameof(ScreenComboItem.DisplayName);
+
+            var preferred = _monitor.ResolvePreferred(_config.PreferredScreenDeviceName);
+            SyncScreenComboSelection(preferred.DeviceName);
+        }
+
+        /// <summary>
+        /// 将下拉框选中项对齐到指定 DeviceName
+        /// </summary>
+        private void SyncScreenComboSelection(string deviceName)
+        {
+            foreach (ScreenComboItem item in ScreenCombo.Items)
+            {
+                if (item.DeviceName == deviceName)
+                {
+                    ScreenCombo.SelectedItem = item;
+                    return;
+                }
+            }
+            if (ScreenCombo.Items.Count > 0)
+                ScreenCombo.SelectedIndex = 0;
+        }
+
+        /// <summary>
+        /// 下拉框选择屏幕：持久化偏好并即时通知主界面移动窗口到该屏幕
+        /// </summary>
+        private void ScreenCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressScreenChange) return;
+            if (ScreenCombo.SelectedItem is not ScreenComboItem item) return;
+            if (_config.PreferredScreenDeviceName == item.DeviceName) return;
+            _config.PreferredScreenDeviceName = item.DeviceName;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"选择显示屏幕：{item.DisplayName}（{item.DeviceName}）");
         }
 
         /// <summary>
