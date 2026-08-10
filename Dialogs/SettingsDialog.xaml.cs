@@ -72,6 +72,12 @@ namespace NiceDockCad.Dialogs
             _iconCache = iconCache;
             _logger = logger;
 
+            // 显示真实程序版本（与反馈问卷 q5 参数同一来源；XAML 默认 "1.0.0" 仅为占位）
+            VersionText.Text = GetAppVersion();
+
+            // 打赏选项卡：加载默认二维码（微信 6.6 元）
+            UpdatePayQr();
+
             // 初始化防抖定时器：350ms后保存，避免滑块高频触发导致文件锁冲突
             _saveDebounceTimer = new DispatcherTimer
             {
@@ -439,6 +445,107 @@ namespace NiceDockCad.Dialogs
                 _iconCache.ClearAllCache();
                 _logger.Action(LogCategory.Settings, "清空所有图标缓存");
                 ConfirmDialog.Show("完成", "缓存已清空", showCancel: false);
+            }
+        }
+
+        /// <summary>
+        /// 提交反馈：用系统默认浏览器打开腾讯问卷，并利用问卷 URL 参数预填
+        /// q5=程序版本、q6=系统版本（版本不写死，动态读取程序集版本）。
+        /// 问卷内的「返回官网」/提交后跳转等链接由浏览器自身以新标签/新窗口处理，应用内不干预。
+        /// </summary>
+        private void FeedbackBtn_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string version = GetAppVersion();
+                string osVer = Environment.OSVersion.VersionString;
+                // q5 是“程序版本”，q6 是“系统版本”
+                string url = $"https://wj.qq.com/s2/27551193/685u/?q5={Uri.EscapeDataString(version)}&q6={Uri.EscapeDataString(osVer)}";
+                // UseShellExecute=true：.NET Core 下打开 URL 必须显式指定，否则会抛异常
+                System.Diagnostics.Process.Start(
+                    new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true });
+                _logger.Action(LogCategory.Settings, $"打开反馈问卷｜程序版本={version}，系统版本={osVer}");
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[SettingsDialog] 打开反馈问卷失败：{ex.Message}");
+                ConfirmDialog.Show("错误", $"打开反馈问卷失败：{ex.Message}", showCancel: false);
+            }
+        }
+
+        /// <summary>
+        /// 读取程序集版本号（与 MainWindow 启动日志同一来源，不写死）。
+        /// 注：app.json（AppConfig）中并无“程序版本”字段，仅有配置格式版本 ConfigVersion。
+        /// </summary>
+        private static string GetAppVersion()
+        {
+            try
+            {
+                var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
+                return ver?.ToString() ?? "未知";
+            }
+            catch { return "未知"; }
+        }
+
+        // ==================== 打赏 ====================
+
+        /// <summary>当前打赏渠道：wx=微信赞赏，zp=支付宝赏饭</summary>
+        private string _payChannel = "wx";
+        /// <summary>当前打赏金额（如 6.6 / 8.8 / 66）</summary>
+        private string _payAmount = "6.6";
+
+        /// <summary>
+        /// 根据当前渠道与金额加载对应二维码图片。
+        /// 图片命名规则：Resources/PayImg/{渠道}_{金额}_c.png（wx=微信，zp=支付宝）。
+        /// </summary>
+        private void UpdatePayQr()
+        {
+            try
+            {
+                string path = $"Resources/PayImg/{_payChannel}_{_payAmount}_c.png";
+                var source = IconHelper.LoadBitmapSource(path);
+                if (source != null)
+                {
+                    if (source.CanFreeze && !source.IsFrozen)
+                        source.Freeze();
+                    PayQrImage.Source = source;
+                    PayQrImage.ToolTip = $"{(_payChannel == "wx" ? "微信赞赏" : "支付宝赏饭")} {_payAmount} 元";
+                }
+                else
+                {
+                    PayQrImage.Source = null;
+                    ConfirmDialog.Show("提示", $"未找到打赏二维码图片：{path}", showCancel: false);
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[SettingsDialog] 打赏二维码加载失败：{ex.Message}");
+                PayQrImage.Source = null;
+            }
+        }
+
+        /// <summary>切换打赏渠道（微信 / 支付宝），刷新对应二维码</summary>
+        private void PayChannel_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is RadioButton rb && rb.Tag is string channel &&
+                (channel == "wx" || channel == "zp"))
+            {
+                _payChannel = channel;
+                UpdatePayQr();
+                _logger.Action(LogCategory.Settings,
+                    $"切换打赏渠道｜{(_payChannel == "wx" ? "微信赞赏" : "支付宝赏饭")}，金额={_payAmount}元");
+            }
+        }
+
+        /// <summary>切换打赏金额，刷新对应二维码</summary>
+        private void PayAmount_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is RadioButton rb && rb.Tag is string amount)
+            {
+                _payAmount = amount;
+                UpdatePayQr();
+                _logger.Action(LogCategory.Settings,
+                    $"切换打赏金额｜{(_payChannel == "wx" ? "微信赞赏" : "支付宝赏饭")}，金额={_payAmount}元");
             }
         }
 

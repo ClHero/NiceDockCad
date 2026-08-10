@@ -266,6 +266,11 @@
                             HorizontalAlignment="Left" Padding="16,6"
                             Click="ImportConfigBtn_Click"/>
 
+                    <Button x:Name="FeedbackBtn" Content="提交反馈（问卷）" 
+                            HorizontalAlignment="Left" Padding="16,6" Margin="0,8,0,0"
+                            Click="FeedbackBtn_Click"
+                            ToolTip="打开腾讯问卷提交问题反馈，自动附带程序版本与系统版本"/>
+
                     <Separator Margin="0,8,0,0"/>
                     
                     <StackPanel Orientation="Horizontal">
@@ -273,6 +278,45 @@
                         <TextBlock x:Name="VersionText" Text="1.0.0" Foreground="{DynamicResource SkinDialogMutedForeground}"/>
                     </StackPanel>
                 </StackPanel>
+            </TabItem>
+
+            <!-- 打赏 -->
+            <TabItem Header="打赏">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="12">
+                    <StackPanel>
+                        <TextBlock Text="🙏 打赏作者" FontSize="18" FontWeight="Bold"
+                                   HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                        <TextBlock Text="如果这个工具帮到了您，可以请作者喝杯柠檬水吗？"
+                                   Foreground="{DynamicResource SkinDialogMutedForeground}"
+                                   FontSize="12" TextWrapping="Wrap"
+                                   HorizontalAlignment="Center" Margin="0,6,0,14"/>
+
+                        <!-- 打赏渠道切换 -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
+                            <RadioButton x:Name="WxPayBtn" Content="微信赞赏" GroupName="PayChannel" Tag="wx"
+                                         IsChecked="True" Click="PayChannel_Click"/>
+                            <RadioButton x:Name="ZfbPayBtn" Content="支付宝赏饭" GroupName="PayChannel" Tag="zp"
+                                         Margin="16,0,0,0" Click="PayChannel_Click"/>
+                        </StackPanel>
+
+                        <!-- 二维码（白色底便于扫码） -->
+                        <Border BorderBrush="{DynamicResource SkinDialogBorder}" BorderThickness="1"
+                                CornerRadius="8" Padding="6" Background="White"
+                                HorizontalAlignment="Center">
+                            <Image x:Name="PayQrImage" Width="220" Height="220" Stretch="Uniform"/>
+                        </Border>
+
+                        <!-- 金额选择 -->
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,4">
+                            <RadioButton x:Name="Amount6" Content="6.6 元" GroupName="PayAmount" Tag="6.6"
+                                         IsChecked="True" Click="PayAmount_Click"/>
+                            <RadioButton x:Name="Amount8" Content="8.8 元" GroupName="PayAmount" Tag="8.8"
+                                         Margin="16,0,0,0" Click="PayAmount_Click"/>
+                            <RadioButton x:Name="Amount66" Content="66 元" GroupName="PayAmount" Tag="66"
+                                         Margin="16,0,0,0" Click="PayAmount_Click"/>
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
         </TabControl>
 
