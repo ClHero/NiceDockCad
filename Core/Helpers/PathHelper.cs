@@ -1,9 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.IO;
+﻿using System.IO;
 
 namespace NiceDockCad.Core.Helpers
 {
@@ -83,7 +78,7 @@ namespace NiceDockCad.Core.Helpers
         /// 获取系统定义的无效文件名字符（备用，未来可能用到）
         /// </summary>
         public static char[] GetInvalidFileNameChars() => Path.GetInvalidFileNameChars();
-        
+
 
     }
 }

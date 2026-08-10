@@ -1,7 +1,6 @@
-using System;
+using NiceDockCad.Core.Helpers;
 using System.Windows;
 using System.Windows.Interop;
-using NiceDockCad.Core.Helpers;
 
 namespace NiceDockCad.Core.Services
 {

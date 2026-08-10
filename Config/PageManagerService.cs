@@ -1,13 +1,9 @@
-﻿using NiceDockCad.Config;
-using NiceDockCad.Core.Helpers;
+﻿using NiceDockCad.Core.Helpers;
 using NiceDockCad.Core.Services;
-using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
 
 namespace NiceDockCad.Config
@@ -52,7 +48,7 @@ namespace NiceDockCad.Config
                 }
                 else
                 {
-                    _iconHashMap =[];
+                    _iconHashMap = [];
                     Debug.WriteLine($"[PageManager] 哈希映射表文件不存在，创建新表");
                 }
             }
@@ -226,7 +222,7 @@ namespace NiceDockCad.Config
                 meta.ButtonIconPath = BuiltInIconCatalog.Default.ImagePath;
                 Debug.WriteLine($"[PageManager] 图标无效，使用默认图标");
             }
-                        
+
             // 2. 清理路径格式
             meta.ButtonIconPath = PathHelper.GetRelativePath(meta.ButtonIconPath);
             meta.FolderPath = meta.FolderPath?.TrimEnd('\\', '/') ?? string.Empty;

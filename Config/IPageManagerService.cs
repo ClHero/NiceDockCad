@@ -1,6 +1,4 @@
-﻿using System.Threading.Tasks;
-using System.Windows.Media.Imaging;
-using NiceDockCad.Config;
+﻿using System.Windows.Media.Imaging;
 
 namespace NiceDockCad.Config
 {

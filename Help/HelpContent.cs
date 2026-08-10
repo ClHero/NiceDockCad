@@ -1,5 +1,3 @@
-using System;
-
 namespace NiceDockCad.Help
 {
     /// <summary>

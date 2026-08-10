@@ -1,9 +1,9 @@
+using NiceDockCad.Config;
+using NiceDockCad.Core.Services;
 using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using NiceDockCad.Config;
-using NiceDockCad.Core.Services;
 
 namespace NiceDockCad.Dialogs
 {

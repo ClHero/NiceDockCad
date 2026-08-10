@@ -1,5 +1,5 @@
-using System.Windows;
 using NiceDockCad.Config;
+using System.Windows;
 
 namespace NiceDockCad.Core.Services
 {
@@ -111,11 +111,11 @@ namespace NiceDockCad.Core.Services
                     ? Orientation.Vertical : Orientation.Horizontal;
             PlacementMode stayPlacement = currentMode switch
             {
-                LayoutMode.Left   => PlacementMode.Right,
-                LayoutMode.Right  => PlacementMode.Left,
-                LayoutMode.Top    => PlacementMode.Bottom,
+                LayoutMode.Left => PlacementMode.Right,
+                LayoutMode.Right => PlacementMode.Left,
+                LayoutMode.Top => PlacementMode.Bottom,
                 LayoutMode.Bottom => PlacementMode.Top,
-                _                 => PlacementMode.Top,
+                _ => PlacementMode.Top,
             };
             return (LayoutMode.Center, stayOrientation, stayPlacement);
         }

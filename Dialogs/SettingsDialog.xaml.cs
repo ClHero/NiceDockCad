@@ -1,15 +1,14 @@
-using System;
+using Microsoft.Win32;
+using NiceDockCad.Config;
+using NiceDockCad.Core.Helpers;
+using NiceDockCad.Core.Services;
+using NiceDockCad.Help;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Microsoft.Win32;
-using NiceDockCad.Config;
-using NiceDockCad.Core.Helpers;
-using NiceDockCad.Core.Services;
-using NiceDockCad.Help;
 
 namespace NiceDockCad.Dialogs
 {
@@ -63,7 +62,7 @@ namespace NiceDockCad.Dialogs
             public string DisplayName { get; init; } = string.Empty;
         }
 
-        public SettingsDialog(AppConfig config, IConfigService configService, 
+        public SettingsDialog(AppConfig config, IConfigService configService,
             IconCacheService iconCache, LoggerService logger)
         {
             InitializeComponent();

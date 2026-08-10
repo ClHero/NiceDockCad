@@ -1,9 +1,8 @@
+using NiceDockCad.Core.Helpers;
+using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
-using System.Threading.Tasks;
-using System.Diagnostics;
-using NiceDockCad.Core.Helpers;
 
 namespace NiceDockCad.Config
 {
@@ -225,7 +224,7 @@ namespace NiceDockCad.Config
                     // 文件被占用，等待后重试
                     Debug.WriteLine($"[Config] 保存app.json遇到文件锁，第{attempt + 1}次重试...");
                     await Task.Delay(100 * (attempt + 1));
-                    
+
                     // 清理可能残留的临时文件
                     try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
                 }

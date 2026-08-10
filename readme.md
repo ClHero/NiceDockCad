@@ -1,10 +1,12 @@
-# NiceDockCad 项目结构说明
-
+# NiceDockCad 说明
+> 前往 [Releases 页面](https://github.com/ClHero/NiceDockCad/releases/latest) 下载最新版本。
+> 本程序为个人开源项目，未做商业代码签名，Windows 可能提示安全警告，点击'仍要运行'即可，源码完全公开透明。
 > 一款基于 .NET 8 的 Windows 桌面停靠栏（Dock）应用：可在屏幕四边停靠，按页面（Page）组织图标，
 > 支持图标拖拽重排、文件夹扫描成页、多屏吸附、皮肤切换、全局热键与系统托盘。
-> 本文档基于源码（`bin/`、`obj/` 及 `bin_fix*`/`obj_fix*` 等临时构建目录已排除）整理。
+> 本文档基于源码（`bin/`、`obj/` 及 `bin_fix*`/`obj_fix*` 等临时构建目录已排除）由AI整理。
 
 ---
+
 
 ## 一、技术栈
 
@@ -108,11 +110,11 @@ NiceDockCad/
 ## 三、核心模块功能说明
 
 ### 1. 应用骨架
-| 文件 | 功能 |
-|---|---|
-| `App.xaml(.cs)` | 应用入口；合并资源字典、初始化皮肤（`SkinThemeManager.Apply`）、构建主窗口 |
+| 文件                   | 功能                                                                                                                                            |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `App.xaml(.cs)`        | 应用入口；合并资源字典、初始化皮肤（`SkinThemeManager.Apply`）、构建主窗口                                                                      |
 | `MainWindow.xaml(.cs)` | 停靠栏主窗口；组装 Monitor/WindowPosition/WindowDrag/LayoutDecision 等分层服务，路由托盘、菜单、热键、页面按钮事件；多屏「决策屏/钳制」的装配点 |
-| `AssemblyInfo.cs` | 程序集元信息（标题、版本、GUID 等） |
+| `AssemblyInfo.cs`      | 程序集元信息（标题、版本、GUID 等）                                                                                                             |
 
 ### 2. 配置与数据（`Config/`）
 - **`AppConfig.cs`**：唯一的应用配置模型——`ActiveSkinId`、`IconScale`、`PageButtonSize`、`MultiMonitorEnabled`、`IconPagePlacement`、`IconPageMaxHeightRatio`、热键、自启开关等，全部由 `JsonConfigService` 读写到 `o_app.json`。
@@ -183,3 +185,4 @@ NiceDockCad/
 - `NiceDockCad.csproj` 的 `<DefaultItemExcludes>` 已排除历史遗留的 `bin_fix*`/`obj_fix*`/`bin_*`/`obj_*` 临时构建目录（避免其 `.g.cs` 被 `**/*.cs` 重复编译报 CS0102/CS0111）。
 - 调试期可开启 `Debug.WriteLine`（`[MainWindow]`/`[Drag]`/`[WindowPosition]`/`[Monitor]` 等标签）观察多屏决策屏/命中边/钳制边界。
 - 本地部署前请先关闭正在运行的 `NiceDockCad.exe` 再复制产物。
+

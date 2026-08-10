@@ -1,10 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
-namespace NiceDockCad.Config
+﻿namespace NiceDockCad.Config
 {
     /// <summary>
     /// 单页面元数据模型，对应/config/pages/page_{id}.json

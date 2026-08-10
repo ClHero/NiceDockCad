@@ -1,11 +1,8 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
+using NiceDockCad.Config;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Forms;
 using System.Windows.Media;
-using NiceDockCad.Config;
 
 namespace NiceDockCad.Core.Services
 {
@@ -541,11 +538,11 @@ namespace NiceDockCad.Core.Services
             int x = a.left, y = a.top, r = a.right, b = a.bottom;
             switch (edge)
             {
-                case ScreenEdge.Left:   return new RECT { left = x - 1, top = y, right = x,     bottom = b };
-                case ScreenEdge.Right:  return new RECT { left = r,     top = y, right = r + 1, bottom = b };
-                case ScreenEdge.Top:    return new RECT { left = x, top = y - 1, right = r,     bottom = y };
-                case ScreenEdge.Bottom: return new RECT { left = x, top = b,     right = r,     bottom = b + 1 };
-                default:                return new RECT { left = x, top = y,     right = r,     bottom = b };
+                case ScreenEdge.Left: return new RECT { left = x - 1, top = y, right = x, bottom = b };
+                case ScreenEdge.Right: return new RECT { left = r, top = y, right = r + 1, bottom = b };
+                case ScreenEdge.Top: return new RECT { left = x, top = y - 1, right = r, bottom = y };
+                case ScreenEdge.Bottom: return new RECT { left = x, top = b, right = r, bottom = b + 1 };
+                default: return new RECT { left = x, top = y, right = r, bottom = b };
             }
         }
         #endregion

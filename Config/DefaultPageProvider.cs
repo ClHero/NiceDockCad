@@ -1,7 +1,4 @@
-﻿using System;
-using NiceDockCad.Config;
-
-namespace NiceDockCad.Config
+﻿namespace NiceDockCad.Config
 {
     /// <summary>
     /// 默认页面提供者（仅生成兜底页面，无多余逻辑）

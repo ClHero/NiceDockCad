@@ -1,0 +1,16 @@
+# 自动处理所有文本的换行符
+* text=auto
+
+# C# / XAML / 项目文件强制用 Windows 换行符（符合你的开发环境）
+*.cs text eol=crlf
+*.xaml text eol=crlf
+*.csproj text eol=crlf
+*.sln text eol=crlf
+*.md text eol=crlf
+
+# 二进制文件（图片、exe、dll）不转换换行符
+*.png binary
+*.jpg binary
+*.exe binary
+*.dll binary
+*.zip binary

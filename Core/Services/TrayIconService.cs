@@ -1,7 +1,7 @@
 using NiceDockCad.Core.Helpers;
 using System.Windows;
-using WinForms = System.Windows.Forms;
 using Drawing = System.Drawing;
+using WinForms = System.Windows.Forms;
 
 namespace NiceDockCad.Core.Services
 {

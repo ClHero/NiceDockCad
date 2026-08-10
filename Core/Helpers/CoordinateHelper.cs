@@ -1,5 +1,5 @@
-using System.Windows;
 using NiceDockCad.Core.Services;
+using System.Windows;
 
 namespace NiceDockCad.Core.Helpers
 {

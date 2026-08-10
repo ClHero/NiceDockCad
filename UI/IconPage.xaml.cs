@@ -3,11 +3,8 @@ using NiceDockCad.Core.Helpers;
 using NiceDockCad.Core.Services;
 using NiceDockCad.Dialogs;
 using NiceDockCad.Help;
-using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -17,8 +14,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
-using Drawing = System.Drawing;
-using DrawingImaging = System.Drawing.Imaging;
 using WinBrush = System.Windows.Media.Brushes;
 using WinImage = System.Windows.Controls.Image;
 using WinPoint = System.Windows.Point;
@@ -489,7 +484,8 @@ namespace NiceDockCad.UI
             // 事件绑定（不再使用 Popup 级 MouseEnter/Leave，改用 RootBorder 级以解决 AllowsTransparency 不可靠问题）
             OpenFolderBtn.Click += (s, e) => OpenFolder();
             OrganizeBtn.Click += (s, e) => OrganizeIcons();
-            RefreshBtn.Click += async (s, e) => {
+            RefreshBtn.Click += async (s, e) =>
+            {
                 EmptyTip.Visibility = Visibility.Collapsed;
                 LoadingTip.Visibility = Visibility.Visible;
                 _iconsLoaded = false;
@@ -2557,7 +2553,7 @@ namespace NiceDockCad.UI
                             RenderIcons(currentIcons);
 
                             Debug.WriteLine($"[IconPage] 图标已移除并重新整理：{icon.Name}，剩余 {currentIcons.Count} 个图标。PageId={_pageMeta.Id}");
-                        AppLog.Action(LogCategory.Icon, $"从页面(ID={_pageMeta.Id})移除图标「{icon.Name}」（拖出/跨页）｜剩余 {currentIcons.Count} 个");
+                            AppLog.Action(LogCategory.Icon, $"从页面(ID={_pageMeta.Id})移除图标「{icon.Name}」（拖出/跨页）｜剩余 {currentIcons.Count} 个");
                         }
                     }
                     else

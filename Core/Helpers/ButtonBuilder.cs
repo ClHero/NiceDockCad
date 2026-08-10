@@ -4,16 +4,13 @@ using NiceDockCad.Core.Services;
 using NiceDockCad.Dialogs;
 using NiceDockCad.Help;
 using NiceDockCad.UI;
-using System;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using ConfigPlacementMode = NiceDockCad.Config.PlacementMode;
 using WpfPlacementMode = System.Windows.Controls.Primitives.PlacementMode;
 

@@ -1,10 +1,6 @@
 using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
-using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Linq;
-using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using ConfigOrientation = NiceDockCad.Config.Orientation;

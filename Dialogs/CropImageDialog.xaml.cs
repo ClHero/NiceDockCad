@@ -1,8 +1,6 @@
 using Microsoft.Win32;
 using NiceDockCad.Core.Helpers;
-using System;
 using System.Diagnostics;
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -132,21 +130,21 @@ namespace NiceDockCad.Dialogs
             double ch = _containerSize;
 
             // 四块遮罩
-            Canvas.SetLeft(_maskTop, 0);          Canvas.SetTop(_maskTop, 0);
-            _maskTop.Width = cw;                   _maskTop.Height = Math.Max(0, _selY);
+            Canvas.SetLeft(_maskTop, 0); Canvas.SetTop(_maskTop, 0);
+            _maskTop.Width = cw; _maskTop.Height = Math.Max(0, _selY);
 
-            Canvas.SetLeft(_maskBottom, 0);        Canvas.SetTop(_maskBottom, _selY + _selSize);
-            _maskBottom.Width = cw;                _maskBottom.Height = Math.Max(0, ch - _selY - _selSize);
+            Canvas.SetLeft(_maskBottom, 0); Canvas.SetTop(_maskBottom, _selY + _selSize);
+            _maskBottom.Width = cw; _maskBottom.Height = Math.Max(0, ch - _selY - _selSize);
 
-            Canvas.SetLeft(_maskLeft, 0);          Canvas.SetTop(_maskLeft, _selY);
-            _maskLeft.Width = Math.Max(0, _selX);  _maskLeft.Height = _selSize;
+            Canvas.SetLeft(_maskLeft, 0); Canvas.SetTop(_maskLeft, _selY);
+            _maskLeft.Width = Math.Max(0, _selX); _maskLeft.Height = _selSize;
 
             Canvas.SetLeft(_maskRight, _selX + _selSize); Canvas.SetTop(_maskRight, _selY);
             _maskRight.Width = Math.Max(0, cw - _selX - _selSize); _maskRight.Height = _selSize;
 
             // 选择框
-            Canvas.SetLeft(_selBorder, _selX);     Canvas.SetTop(_selBorder, _selY);
-            _selBorder.Width = _selSize;            _selBorder.Height = _selSize;
+            Canvas.SetLeft(_selBorder, _selX); Canvas.SetTop(_selBorder, _selY);
+            _selBorder.Width = _selSize; _selBorder.Height = _selSize;
 
             // 缩放手柄（右下角）
             Canvas.SetLeft(_resizeHandle, _selX + _selSize - 6);

@@ -4,7 +4,6 @@ using NiceDockCad.Core.Helpers;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media.Imaging;
 
 namespace NiceDockCad.Dialogs
 {
@@ -73,7 +72,7 @@ namespace NiceDockCad.Dialogs
 
         private void BtnBrowseFolder_Click(object sender, RoutedEventArgs e)
         {
-            OpenFolderDialog dialog = new () { Title = "选择图标文件夹" };
+            OpenFolderDialog dialog = new() { Title = "选择图标文件夹" };
             if (dialog.ShowDialog() == true)
                 InputFolder.Text = dialog.FolderName;
         }

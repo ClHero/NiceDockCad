@@ -1,6 +1,5 @@
-﻿using System.Text;
-using System.Windows;
-using NiceDockCad.Dialogs;
+﻿using NiceDockCad.Dialogs;
+using System.Text;
 
 namespace NiceDockCad.Core.ErrorHandling
 {

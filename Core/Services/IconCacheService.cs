@@ -1,6 +1,6 @@
+using NiceDockCad.Config;
 using System.Diagnostics;
 using System.IO;
-using NiceDockCad.Config;
 
 namespace NiceDockCad.Core.Services
 {

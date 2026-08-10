@@ -1,10 +1,7 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
-using System.Text.Json;
-using System.Threading.Tasks;
 using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
+using System.IO;
+using System.Text.Json;
 
 namespace NiceDockCad.Core.Services
 {

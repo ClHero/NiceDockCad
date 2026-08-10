@@ -3,12 +3,10 @@ using Microsoft.Win32;
 using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
 using NiceDockCad.Core.Services;
-using System;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media.Imaging;
 
 namespace NiceDockCad.Dialogs
 {
