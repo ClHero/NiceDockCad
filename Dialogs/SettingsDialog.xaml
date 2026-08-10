@@ -35,7 +35,33 @@
             <Setter Property="BorderBrush" Value="{DynamicResource SkinDialogBorder}"/>
         </Style>
         <Style TargetType="TabItem">
+            <!-- 选项卡文字跟随皮肤前景色；选中态用强调色背景 + 自动适配的文字色，
+                 避免暗色/浅色皮肤下出现"白底白字/深底深字"看不清 -->
             <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Bd"
+                                Background="{DynamicResource SkinDialogBackground}"
+                                BorderBrush="{DynamicResource SkinDialogBorder}"
+                                BorderThickness="1,1,1,0"
+                                CornerRadius="6,6,0,0"
+                                Padding="12,5"
+                                Margin="2,0,0,0">
+                            <ContentPresenter ContentSource="Header"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource SkinAccent}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource SkinAccentBorder}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource SkinAccentForeground}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
         <Style TargetType="Separator">
             <Setter Property="Background" Value="{DynamicResource SkinDialogBorder}"/>
@@ -117,76 +143,37 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="12">
                     <StackPanel>
                         <ItemsControl x:Name="SkinList">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <!-- 皮肤一排显示 -->
+                                    <StackPanel Orientation="Horizontal"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <!-- 皮肤选择卡片：边框/预览底均改为皮肤画刷，保证在亮/暗皮肤下都可见 -->
-                                    <Border Margin="0,0,0,10" Padding="10"
-                                            Background="Transparent"
-                                            BorderBrush="{DynamicResource SkinDialogBorder}"
-                                            BorderThickness="1"
-                                            CornerRadius="8"
-                                            Cursor="Hand"
-                                            MouseLeftButtonDown="SkinItem_Click">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-
-                                            <!-- 皮肤预览图 -->
-                                            <Border Grid.Column="0" Width="52" Height="52"
-                                                    CornerRadius="6" ClipToBounds="True"
-                                                    Background="{DynamicResource SkinInputBackground}"
-                                                    IsHitTestVisible="False">
-                                                <Image Source="{Binding Preview}"
-                                                       Stretch="UniformToFill"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center"/>
-                                            </Border>
-
-                                            <!-- 皮肤名称 -->
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0">
-                                                <TextBlock x:Name="SkinNameText" 
-                                                           Text="{Binding Name}"
-                                                           Foreground="{DynamicResource SkinDialogForeground}" FontSize="14" FontWeight="SemiBold"/>
-                                                <TextBlock x:Name="SkinDescText"
-                                                           Text="{Binding Id}"
-                                                           Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="11" Margin="0,2,0,0"/>
-                                            </StackPanel>
-
-                                            <!-- 选中指示 -->
-                                            <Border Grid.Column="2"
-                                                    Width="22" Height="22"
-                                                    CornerRadius="11"
-                                                    BorderBrush="{DynamicResource SkinDialogBorder}"
-                                                    BorderThickness="2"
-                                                    VerticalAlignment="Center">
-                                                <Border.Style>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="Background" Value="Transparent"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                                <Setter Property="Background">
-                                                                    <Setter.Value>
-                                                                        <SolidColorBrush Color="#FF6BCB77"/>
-                                                                    </Setter.Value>
-                                                                </Setter>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Border.Style>
-                                                <Path Data="M4,11 L9,16 L18,5"
-                                                      Stroke="White"
-                                                      StrokeThickness="2.5"
-                                                      StrokeStartLineCap="Round"
-                                                      StrokeEndLineCap="Round"
-                                                      HorizontalAlignment="Center"
-                                                      VerticalAlignment="Center"
-                                                      Visibility="{Binding IsSelected, Converter={StaticResource BoolToVis}}"/>
-                                            </Border>
-                                        </Grid>
-                                    </Border>
+                                    <!-- 皮肤方形按钮：正方形预览图，点击即应用；选中用强调色边框高亮（无勾选框） -->
+                                    <StackPanel Margin="0,0,14,0" HorizontalAlignment="Left">
+                                        <Border Width="72" Height="72" CornerRadius="10" ClipToBounds="True"
+                                                Cursor="Hand" MouseLeftButtonDown="SkinItem_Click">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="{DynamicResource SkinInputBackground}"/>
+                                                    <Setter Property="BorderBrush" Value="{DynamicResource SkinDialogBorder}"/>
+                                                    <Setter Property="BorderThickness" Value="2"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource SkinAccent}"/>
+                                                            <Setter Property="BorderThickness" Value="3"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Image Source="{Binding Preview}" Stretch="UniformToFill"/>
+                                        </Border>
+                                        <TextBlock Text="{Binding Name}" FontSize="11"
+                                                   HorizontalAlignment="Center" Margin="0,4,0,0"
+                                                   Foreground="{DynamicResource SkinDialogMutedForeground}"/>
+                                    </StackPanel>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
@@ -241,6 +228,31 @@
                                                Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="11"
                                                VerticalAlignment="Center"/>
                                 </Grid>
+                            </StackPanel>
+                        </GroupBox>
+
+                        <!-- 全局颜色设置 -->
+                        <GroupBox Header="全局颜色设置" Margin="0,16,0,0">
+                            <StackPanel Margin="8">
+                                <TextBlock Text="自定义主题背景色：取色确认后全局应用，对话框 / 菜单 / 输入控件 / 按钮将按同一色系自动派生。"
+                                           Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="12"
+                                           TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                    <Border x:Name="GlobalColorPreview" Width="36" Height="36"
+                                            CornerRadius="6" BorderBrush="{DynamicResource SkinDialogBorder}"
+                                            BorderThickness="1" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="GlobalColorHex" Text="未自定义（使用皮肤默认色）"
+                                               Foreground="{DynamicResource SkinDialogMutedForeground}" FontSize="12"
+                                               VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="PickColorBtn" Content="选择颜色…" Padding="14,4"
+                                            Click="PickGlobalColor_Click"
+                                            ToolTip="打开取色器，取色确认后全局应用"/>
+                                    <Button x:Name="ResetColorBtn" Content="恢复皮肤默认色" Padding="14,4"
+                                            Margin="8,0,0,0" Click="ResetGlobalColor_Click"
+                                            ToolTip="清除全局自定义颜色，恢复使用当前皮肤的默认配色"/>
+                                </StackPanel>
                             </StackPanel>
                         </GroupBox>
                     </StackPanel>

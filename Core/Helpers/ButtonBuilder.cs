@@ -67,12 +67,13 @@ namespace NiceDockCad.Core.Helpers
                     Background = GlassButtonBackground,
                     BorderBrush = GlassButtonBorder,
                     BorderThickness = new Thickness(1),
-                    Foreground = Brushes.White,
                     FontSize = 20,
                     Cursor = Cursors.Hand,
                     Tag = "AddButton",
                     Padding = new Thickness(0)
                 };
+                // 文字颜色动态引用皮肤前景色（随背景深浅自动取深/浅），不再硬编码白色
+                addButton.SetResourceReference(Control.ForegroundProperty, "SkinDialogForeground");
 
                 // 圆形毛玻璃模板
                 var addTemplate = new ControlTemplate(typeof(Button));

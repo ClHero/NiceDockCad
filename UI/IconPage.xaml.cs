@@ -1665,6 +1665,27 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
+        /// 创建图标名称标签：Foreground 动态引用皮肤前景色（SkinDialogForeground），
+        /// 随背景深浅自动取深/浅色文字，不再硬编码白色（避免浅色皮肤下看不清）。
+        /// </summary>
+        private TextBlock CreateIconNameLabel(string text)
+        {
+            var label = new TextBlock
+            {
+                Text = text,
+                FontSize = 12 * _scale,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = _itemSize - 20
+            };
+            // 资源引用（DynamicResource 语义）：皮肤/全局颜色变化时文字颜色自动跟随
+            label.SetResourceReference(TextBlock.ForegroundProperty, "SkinDialogForeground");
+            return label;
+        }
+
+        /// <summary>
         /// 创建系统原生风格的图标按钮。
         /// - 光标：Arrow（非手型，与桌面图标一致）
         /// - 悬停：半透明白色高亮
@@ -1733,17 +1754,7 @@ namespace NiceDockCad.UI
                         Stretch = Stretch.Uniform,
                         HorizontalAlignment = HorizontalAlignment.Center
                     },
-                    new TextBlock
-                    {
-                        Text = icon.Name,
-                        Foreground = WinBrush.White,
-                        FontSize = 12 * _scale,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        TextAlignment = TextAlignment.Center,
-                        Margin = new Thickness(0, 2, 0, 0),
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        MaxWidth = _itemSize - 20
-                    }
+                    CreateIconNameLabel(icon.Name)
                 }
             };
 
@@ -2224,17 +2235,7 @@ namespace NiceDockCad.UI
                     int idx = panel.Children.IndexOf(box);
                     if (idx >= 0)
                     {
-                        var newLabel = new TextBlock
-                        {
-                            Text = displayText,
-                            Foreground = WinBrush.White,
-                            FontSize = 12 * _scale,
-                            HorizontalAlignment = HorizontalAlignment.Center,
-                            TextAlignment = TextAlignment.Center,
-                            Margin = new Thickness(0, 2, 0, 0),
-                            TextTrimming = TextTrimming.CharacterEllipsis,
-                            MaxWidth = _itemSize - 20,
-                        };
+                        var newLabel = CreateIconNameLabel(displayText);
                         // ★ 不能用 panel.Children[idx] = 索引器替换（同 BeginRenameIcon）
                         panel.Children.RemoveAt(idx);
                         panel.Children.Insert(idx, newLabel);

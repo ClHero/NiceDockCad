@@ -31,7 +31,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0"
                            Text=" "
-                           Foreground="#AAFFFFFF"
+                           Foreground="{DynamicResource SkinDialogMutedForeground}"
                            FontSize="12"
                            VerticalAlignment="Center"/>
                 <Button x:Name="OpenFolderBtn"
@@ -86,7 +86,7 @@
             <TextBlock x:Name="LoadingTip"
                        Grid.Row="1"
                        Text="加载中..."
-                       Foreground="#66FFFFFF"
+                       Foreground="{DynamicResource SkinDialogMutedForeground}"
                        FontSize="14"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
@@ -96,7 +96,7 @@
             <TextBlock x:Name="EmptyTip"
                        Grid.Row="1"
                        Text="文件夹为空，点击刷新或添加程序"
-                       Foreground="#AAFFFFFF"
+                       Foreground="{DynamicResource SkinDialogMutedForeground}"
                        FontSize="12"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"

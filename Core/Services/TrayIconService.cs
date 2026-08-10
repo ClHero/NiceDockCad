@@ -34,7 +34,11 @@ namespace NiceDockCad.Core.Services
 
             // 构建右键菜单（与主界面菜单功能一致、名称一致、排列一致）
             // 托盘独有：显示/隐藏 Dock；主界面独有：锁定/解锁位置
-            var menu = new WinForms.ContextMenuStrip();
+            var menu = new WinForms.ContextMenuStrip
+            {
+                // 隐藏左侧图标列（默认灰色竖条 + 空图标槽位），菜单项顶格显示
+                ShowImageMargin = false
+            };
 
             var toggleItem = new WinForms.ToolStripMenuItem("显示/隐藏 Dock");
             toggleItem.Click += (_, _) => ToggleDock();
@@ -50,7 +54,8 @@ namespace NiceDockCad.Core.Services
 
             menu.Items.Add("退出", null, (_, _) => ExitRequested?.Invoke());
 
-            // 菜单打开前动态更新显示/隐藏文字（参照主界面锁定/解锁的 Header 切换模式）
+            // 菜单打开前动态更新显示/隐藏文字 + 应用当前皮肤/全局颜色配色
+            // （托盘是 WinForms 菜单，无法用 WPF DynamicResource，故每次打开时读取当前画刷转 WinForms 颜色，实时跟随）
             menu.Opening += (_, _) =>
             {
                 if (_mainWindow != null)
@@ -59,6 +64,7 @@ namespace NiceDockCad.Core.Services
                         ? "🔲 隐藏 Dock"
                         : "🔳 显示 Dock";
                 }
+                ApplySkinToTrayMenu(menu);
             };
 
             _notifyIcon.ContextMenuStrip = menu;
@@ -91,6 +97,39 @@ namespace NiceDockCad.Core.Services
                 HideDockRequested?.Invoke();
             else
                 ShowDockRequested?.Invoke();
+        }
+
+        /// <summary>
+        /// 将当前皮肤 / 全局自定义颜色的画刷应用到托盘右键菜单（每次打开时调用，实时跟随）。
+        /// 背景与文字色取自 <see cref="SkinThemeManager"/> 写入 Application 资源的画刷
+        /// （已含全局自定义颜色的派生结果），并转换为 WinForms 颜色。
+        /// </summary>
+        private static void ApplySkinToTrayMenu(WinForms.ContextMenuStrip menu)
+        {
+            try
+            {
+                var app = System.Windows.Application.Current;
+                if (app == null || menu == null) return;
+
+                var bg = app.TryFindResource("SkinDialogBackground") as System.Windows.Media.SolidColorBrush;
+                var fg = app.TryFindResource("SkinDialogForeground") as System.Windows.Media.SolidColorBrush;
+                if (bg == null || fg == null) return;
+
+                Drawing.Color bgColor = Drawing.Color.FromArgb(bg.Color.A, bg.Color.R, bg.Color.G, bg.Color.B);
+                Drawing.Color fgColor = Drawing.Color.FromArgb(fg.Color.A, fg.Color.R, fg.Color.G, fg.Color.B);
+
+                menu.BackColor = bgColor;
+                menu.ForeColor = fgColor;
+                foreach (WinForms.ToolStripItem item in menu.Items)
+                {
+                    item.BackColor = bgColor;
+                    item.ForeColor = fgColor;
+                }
+            }
+            catch
+            {
+                // 皮肤应用失败不阻塞托盘菜单
+            }
         }
 
         private static Drawing.Icon BuildDefaultIcon()

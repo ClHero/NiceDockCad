@@ -111,6 +111,13 @@ namespace NiceDockCad.Config
         public string ActiveSkinId { get; set; } = "default";
 
         /// <summary>
+        /// 全局自定义主题背景色（格式 "#RRGGBB" 或 "#AARRGGBB"）。
+        /// 设置后优先于皮肤内置背景色，作为整组画刷（对话框/菜单/输入控件/按钮/强调色）的派生基准，
+        /// 即"取色确认后全局应用"；为 null / 空字符串时回退使用皮肤内置色。
+        /// </summary>
+        public string? CustomBackgroundColor { get; set; }
+
+        /// <summary>
         /// 主界面背景不透明度（0.0~1.0，默认1.0完全不透明）
         /// </summary>
         public double MainWindowOpacity { get; set; } = 1.0;

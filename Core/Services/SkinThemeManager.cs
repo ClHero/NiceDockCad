@@ -27,7 +27,8 @@ namespace NiceDockCad.Core.Services
             if (config == null) return;
 
             var skin = SkinCatalog.FindById(config.ActiveSkinId);
-            var baseColor = skin.BackgroundColor;
+            // 全局自定义主题色优先：取色器设置的颜色覆盖皮肤内置背景色，整组画刷仍按同一套派生逻辑生成
+            var baseColor = TryParseCustomColor(config.CustomBackgroundColor) ?? skin.BackgroundColor;
 
             // 根据背景亮度自动区分亮/暗两套配色策略：
             // 暗色皮肤下若继续使用 Darken，派生色会比底色更深，导致边框、按钮、强调色几乎不可见。
@@ -102,25 +103,24 @@ namespace NiceDockCad.Core.Services
 
         /// <summary>
         /// 将皮肤画刷应用到右键菜单：面板背景/边框与对话框一致，文字颜色随皮肤深浅自动取深/浅。
-        /// 供 IconPage 与停靠栏右键菜单共用。
+        /// 采用<b>资源引用</b>（DynamicResource 语义，SetResourceReference）而非画刷快照赋值：
+        /// <see cref="Apply"/> 会整体替换 Application.Resources 中的画刷对象，若此处把快照赋给菜单，
+        /// 已创建的菜单会持有旧画刷实例而不跟随皮肤/全局颜色变化；改为引用资源键后，
+        /// 资源被替换时菜单自动重新解析，主界面 / IconPage / 按钮右键菜单无需重建即可实时跟随。
         /// </summary>
         public static void ApplyToContextMenu(ContextMenu menu)
         {
             if (menu == null) return;
 
-            var bg = GetBrush("SkinDialogBackground");
-            var border = GetBrush("SkinDialogBorder");
-            var fg = GetBrush("SkinDialogForeground");
+            menu.SetResourceReference(Control.BackgroundProperty, "SkinDialogBackground");
+            menu.SetResourceReference(Control.BorderBrushProperty, "SkinDialogBorder");
+            menu.SetResourceReference(Control.ForegroundProperty, "SkinDialogForeground");
 
-            if (bg != null) menu.Background = bg;
-            if (border != null) menu.BorderBrush = border;
-            if (fg != null) menu.Foreground = fg;
-
-            // ★ 显式设置每个菜单项的文字颜色，确保覆盖系统默认菜单文字画刷
+            // ★ 显式给每个菜单项设置文字颜色资源引用，覆盖系统默认菜单文字画刷
             foreach (var item in menu.Items)
             {
-                if (item is MenuItem mi && fg != null)
-                    mi.Foreground = fg;
+                if (item is MenuItem mi)
+                    mi.SetResourceReference(Control.ForegroundProperty, "SkinDialogForeground");
             }
         }
 
@@ -146,6 +146,32 @@ namespace NiceDockCad.Core.Services
                 (byte)(c.R * f),
                 (byte)(c.G * f),
                 (byte)(c.B * f));
+        }
+
+        /// <summary>
+        /// 解析全局自定义主题色（支持 "#RRGGBB" / "#AARRGGBB"，可带 # 或不带）。
+        /// 解析失败（null / 空 / 非法格式）返回 null，调用方回退皮肤内置色。
+        /// </summary>
+        public static Color? TryParseCustomColor(string? hex)
+        {
+            if (string.IsNullOrWhiteSpace(hex)) return null;
+            try
+            {
+                string h = hex.Trim().TrimStart('#');
+                if (h.Length == 6)
+                    return Color.FromRgb(
+                        (byte)Convert.ToByte(h.Substring(0, 2), 16),
+                        (byte)Convert.ToByte(h.Substring(2, 2), 16),
+                        (byte)Convert.ToByte(h.Substring(4, 2), 16));
+                if (h.Length == 8)
+                    return Color.FromArgb(
+                        (byte)Convert.ToByte(h.Substring(0, 2), 16),
+                        (byte)Convert.ToByte(h.Substring(2, 2), 16),
+                        (byte)Convert.ToByte(h.Substring(4, 2), 16),
+                        (byte)Convert.ToByte(h.Substring(6, 2), 16));
+            }
+            catch { /* 非法格式回退 null */ }
+            return null;
         }
 
         /// <summary>

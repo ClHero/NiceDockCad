@@ -377,6 +377,79 @@ namespace NiceDockCad.Dialogs
             }).ToList();
 
             SkinList.ItemsSource = items;
+
+            // 全局自定义颜色预览同步
+            UpdateGlobalColorPreview();
+        }
+
+        /// <summary>
+        /// 刷新「全局颜色设置」预览：显示当前生效的自定义主题色（未自定义时显示占位提示）。
+        /// </summary>
+        private void UpdateGlobalColorPreview()
+        {
+            var color = SkinThemeManager.TryParseCustomColor(_config.CustomBackgroundColor);
+            if (color.HasValue)
+            {
+                GlobalColorPreview.Background = new SolidColorBrush(color.Value);
+                GlobalColorHex.Text = $"#{color.Value.R:X2}{color.Value.G:X2}{color.Value.B:X2}";
+            }
+            else
+            {
+                GlobalColorPreview.Background = Brushes.Transparent;
+                GlobalColorHex.Text = "未自定义（使用皮肤默认色）";
+            }
+        }
+
+        /// <summary>
+        /// 打开取色器选择全局主题色：确认后写入配置并全局应用
+        /// （经 SaveAndNotify → SettingsChanged → MainWindow 调用 SkinThemeManager.Apply 整体替换画刷）。
+        /// </summary>
+        private void PickGlobalColor_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var current = SkinThemeManager.TryParseCustomColor(_config.CustomBackgroundColor);
+                // 初始色：已有自定义色则用它，否则用当前皮肤内置背景色（转 WinForms Color）
+                var startColor = current.HasValue
+                    ? System.Drawing.Color.FromArgb(current.Value.A, current.Value.R, current.Value.G, current.Value.B)
+                    : System.Drawing.Color.FromArgb(
+                        SkinCatalog.FindById(_config.ActiveSkinId).BackgroundColor.A,
+                        SkinCatalog.FindById(_config.ActiveSkinId).BackgroundColor.R,
+                        SkinCatalog.FindById(_config.ActiveSkinId).BackgroundColor.G,
+                        SkinCatalog.FindById(_config.ActiveSkinId).BackgroundColor.B);
+
+                using var dialog = new System.Windows.Forms.ColorDialog
+                {
+                    FullOpen = true,
+                    AnyColor = true,
+                    Color = startColor
+                };
+
+                if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                {
+                    var c = dialog.Color;
+                    _config.CustomBackgroundColor = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+                    SaveAndNotify();
+                    _logger.Action(LogCategory.Skin, $"设置全局自定义主题色：{_config.CustomBackgroundColor}");
+                    UpdateGlobalColorPreview();
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"[SettingsDialog] 取色失败：{ex.Message}");
+                ConfirmDialog.Show("错误", $"打开取色器失败：{ex.Message}", showCancel: false);
+            }
+        }
+
+        /// <summary>
+        /// 清除全局自定义主题色，恢复当前皮肤内置配色。
+        /// </summary>
+        private void ResetGlobalColor_Click(object sender, RoutedEventArgs e)
+        {
+            _config.CustomBackgroundColor = null;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Skin, "恢复皮肤默认色（清除全局自定义主题色）");
+            UpdateGlobalColorPreview();
         }
 
         private static BitmapSource LoadSkinPreview(string relativePath)
@@ -400,13 +473,25 @@ namespace NiceDockCad.Dialogs
             if (string.IsNullOrEmpty(skinId)) return;
 
             var skin = SkinCatalog.FindById(skinId);
-            if (skin.Id == _selectedSkin?.Id) return; // 已选中，不重复操作
+            bool hasCustomColor = !string.IsNullOrEmpty(_config.CustomBackgroundColor);
+            // 点当前已选皮肤且没有自定义全局颜色 → 无操作；
+            // 有自定义全局颜色时允许“重选当前皮肤”以弹出确认并清除自定义色（恢复该皮肤默认配色）
+            if (skin.Id == _selectedSkin?.Id && !hasCustomColor) return;
+
+            // 选择内置皮肤前弹确认窗口；若当前存在全局自定义颜色，一并提示会被覆盖清除
+            string msg = string.IsNullOrEmpty(_config.CustomBackgroundColor)
+                ? $"确定切换为「{skin.Name}」皮肤吗？"
+                : $"确定切换为「{skin.Name}」皮肤吗？\n\n当前自定义的全局颜色（{_config.CustomBackgroundColor}）将被清除，恢复该皮肤的默认配色。";
+            if (!ConfirmDialog.Show("确认切换皮肤", msg)) return;
 
             string oldSkinName = _selectedSkin?.Name ?? "(未知)";
             _selectedSkin = skin;
             _config.ActiveSkinId = skin.Id;
+            // 选择内置皮肤 → 覆盖（清除）自定义全局颜色，使用皮肤自身主题色
+            _config.CustomBackgroundColor = null;
             SaveAndNotify();
-            _logger.Action(LogCategory.Skin, $"切换主题：{oldSkinName} → {skin.Name}");
+            _logger.Action(LogCategory.Skin,
+                $"切换主题：{oldSkinName} → {skin.Name}（已清除自定义全局颜色）");
 
             // 刷新选中状态
             LoadSkinList();

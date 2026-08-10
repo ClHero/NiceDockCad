@@ -27,11 +27,9 @@ namespace NiceDockCad.Config
     {
         public static readonly BuiltInIconDefinition[] BuiltInIcons =
         {
-            new() { Id = "gray", Name = "灰色", ImagePath = "Resources/PageButtons/btn_gray.png" },
-            new() { Id = "blue", Name = "蓝色", ImagePath = "Resources/PageButtons/btn_blue.png" },
-            new() { Id = "red",  Name = "红色", ImagePath = "Resources/PageButtons/btn_red.png" },
-            new() { Id = "blue_1",  Name = "蓝色_1", ImagePath = "Resources/PageButtons/blue_1.png" },
-            new() { Id = "red_1",  Name = "红色_1", ImagePath = "Resources/PageButtons/red_1.png" },
+            new() { Id = "file", Name = "文件", ImagePath = "Resources/PageButtons/btn_0.png" },
+            new() { Id = "game", Name = "游戏", ImagePath = "Resources/PageButtons/btn_1.png" },
+            new() { Id = "tool",  Name = "工具", ImagePath = "Resources/PageButtons/btn_2.png" }
 
         };
 

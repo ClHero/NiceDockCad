@@ -58,31 +58,10 @@ namespace NiceDockCad.Config
             },
             new()
             {
-                Id = "logo_blue",
-                Name = "珊瑚海洋",
-                LogoRelativePath = "Resources/Main/logo_blue.png",
-                BackgroundColor = Color.FromRgb(0xE5, 0xDC, 0xD7)
-            },
-            new()
-            {
                 Id = "logo_lavender",
                 Name = "薰衣草日出",
                 LogoRelativePath = "Resources/Main/logo_lavender.png",
                 BackgroundColor = Color.FromRgb(0xE2, 0xC8, 0xE2)
-            },
-            new()
-            {
-                Id = "logo_strawberry",
-                Name = "抹茶草莓",
-                LogoRelativePath = "Resources/Main/logo_strawberry.png",
-                BackgroundColor = Color.FromRgb(0xE2, 0xDE, 0xCC)
-            },
-            new()
-            {
-                Id = "logo_midnight",
-                Name = "深夜模式",
-                LogoRelativePath = "Resources/Main/logo_midnight.png",
-                BackgroundColor = Color.FromRgb(0x1E, 0x22, 0x2A)
             },
         };
 
