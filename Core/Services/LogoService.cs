@@ -92,7 +92,9 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 根据当前皮肤加载对应 Logo 图片
+        /// 根据当前皮肤加载对应 Logo 图片。
+        /// 经 IconHelper 统一加载：优先程序集内嵌资源（单文件发布后复制 exe 到任意目录均可显示），
+        /// 失败回退默认皮肤 Logo，再失败则保持无图（不抛异常）。
         /// </summary>
         private void LoadLogoImage(Border logoContainer, AppConfig config)
         {
@@ -103,21 +105,18 @@ namespace NiceDockCad.Core.Services
             {
                 string skinId = config?.ActiveSkinId ?? "default";
                 var skin = SkinCatalog.FindById(skinId);
-                string logoPath = PathHelper.GetFullPath(skin.LogoRelativePath);
+                var source = IconHelper.LoadBitmapSource(skin.LogoRelativePath);
 
-                if (File.Exists(logoPath))
+                if (source == null)
                 {
-                    logo.Source = BitmapFrame.Create(new Uri(logoPath, UriKind.Absolute));
-                    Debug.WriteLine($"[LogoService] 加载Logo成功（皮肤={skin.Name}，路径={skin.LogoRelativePath}）");
+                    Debug.WriteLine($"[LogoService] 皮肤Logo加载失败（内嵌+文件均无）: {skin.LogoRelativePath}，尝试默认");
+                    source = IconHelper.LoadBitmapSource(SkinCatalog.BuiltInSkins[0].LogoRelativePath);
                 }
-                else
+
+                if (source != null)
                 {
-                    Debug.WriteLine($"[LogoService] 皮肤Logo不存在: {logoPath}，尝试默认");
-                    // 回退到默认皮肤
-                    var defaultSkin = SkinCatalog.BuiltInSkins[0];
-                    string defaultPath = PathHelper.GetFullPath(defaultSkin.LogoRelativePath);
-                    if (File.Exists(defaultPath))
-                        logo.Source = BitmapFrame.Create(new Uri(defaultPath, UriKind.Absolute));
+                    logo.Source = source;
+                    Debug.WriteLine($"[LogoService] 加载Logo成功（皮肤={skin.Name}）");
                 }
             }
             catch (Exception ex)

@@ -4,6 +4,7 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
 	  <PublishSingleFile>true</PublishSingleFile>
+	  <SelfContained>true</SelfContained>
 	  <RuntimeIdentifier>win-x64</RuntimeIdentifier>
 	  <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
 	  <PublishTrimmed>false</PublishTrimmed>
@@ -20,7 +21,7 @@
        注意：当前配置（如 obj/Release）的 .g.cs 由 WPF 标记编译目标经 GeneratedCompile 显式加入，
        不受此排除影响，仍能正常参与编译。 -->
   <PropertyGroup>
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;obj_mm\**;obj_mm2\**;obj_mm3\**;obj_vfy\**;obj_fix1\**;obj_fix2\**;obj_fix3\**;obj_fix4\**;obj_fix5\**;obj_fix6\**;obj_fix7\**;obj_fix8\**;obj_fix9\**;obj_fix10\**;obj_fix11\**;obj_fix12\**;obj_fix13\**;obj_fix14\**;obj_fix15\**;obj_fix16\**;obj_fix17\**;obj_fix18\**;obj_fix19\**;obj_fix20\**;obj_fix21\**;obj_fix22\**;obj_fix23\**;obj_fix24\**;obj_fix25\**;bin_temp\**;bin_mm\**;bin_mm2\**;bin_mm3\**;bin_vfy\**;bin_fix1\**;bin_fix2\**;bin_fix3\**;bin_fix4\**;bin_fix5\**;bin_fix6\**;bin_fix7\**;bin_fix8\**;bin_fix9\**;bin_fix10\**;bin_fix11\**;bin_fix12\**;bin_fix13\**;bin_fix14\**;bin_fix15\**;bin_fix16\**;bin_fix17\**;bin_fix18\**;bin_fix19\**;bin_fix20\**;bin_fix21\**;bin_fix22\**;bin_fix23\**;bin_fix24\**;bin_fix25\**;bin\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;obj_mm\**;obj_mm2\**;obj_mm3\**;obj_vfy\**;obj_fix*\**;obj_pub*\**;bin_temp\**;bin_mm\**;bin_mm2\**;bin_mm3\**;bin_vfy\**;bin_fix*\**;bin_pub*\**;publish*\**;bin\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <!-- 移除WinForms和Drawing的全局隐式using，避免与WPF同名类型冲突 -->
@@ -32,41 +33,26 @@
   <ItemGroup>
     <Folder Include="Config\Pages\" />
     <Folder Include="Config\Runtime\" />
-	  <!-- 仅复制 Config 下的非源码数据文件；排除 .cs 源文件，避免源码被拷到输出目录后被 **/*.cs 重复编译 -->
+	  <!-- 仅复制 Config 下的非源码数据文件；排除 .cs 源文件，避免源码被拷到输出目录后被 **/*.cs 重复编译。
+	       运行时配置/页面数据实际存 %LOCALAPPDATA%\NiceDockCad（PathHelper.AppDataDir），
+	       此处复制仅为开发期种子数据，单文件发布后不产生外部文件依赖。 -->
 	  <None Include="Config\**\*" Exclude="Config\**\*.cs">
 		  <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
 	  </None>
-	  <None Include="Resources\**\*">
-		  <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-	  </None>
   </ItemGroup>
 
   <ItemGroup>
-    <None Remove="Config\DefaultPageProvider.cs" />
-    <None Remove="Config\IPageManagerService.cs" />
-    <None Remove="Config\PageManagerService.cs" />
-    <None Remove="Resources\Main\logo.ico" />
-    <None Remove="Resources\Main\logo.png" />
-    <None Remove="Resources\PageButtons\*.png" />
-
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- 内置页按钮图标：通配包含，新增图标放入 Resources\PageButtons\ 即自动打包 -->
-    <Content Include="Resources\PageButtons\*.png">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-    </Content>
-
+    <!-- 内置图片资源嵌入程序集（单文件发布兼容）：
+         无论 exe 复制到哪里，Resources 下的 logo / 页按钮图标 / 打赏二维码都在程序集内部，
+         经 Assembly.GetManifestResourceStream("NiceDockCad.Resources....") 读取，不再依赖外部文件。
+         用 EmbeddedResource（SDK 标准嵌入，必生效）；WPF 的 <Resource Include> 对 png 实测不编译。
+         必须先 <None Remove> 移除 SDK 默认 None 项，避免同文件同时为 None/EmbeddedResource。 -->
+    <None Remove="Resources\**\*.png" />
+    <EmbeddedResource Include="Resources\**\*.png" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="System.Drawing.Common" Version="10.0.10" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <Content Include="Resources\Main\logo.png">
-      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-    </Content>
   </ItemGroup>
 
 </Project>

@@ -134,25 +134,44 @@ namespace NiceDockCad.Core.Services
 
         private static Drawing.Icon BuildDefaultIcon()
         {
-            // 从 logo.png 加载图标，替换 logo.png 即可更新托盘图标
+            // 优先从程序集内嵌资源加载 logo（单文件发布后 exe 复制到任意目录，托盘图标仍正常）
+            try
+            {
+                var assembly = System.Reflection.Assembly.GetExecutingAssembly();
+                string resourceName = $"{assembly.GetName().Name}.Resources.Main.logo.png";
+                using var stream = assembly.GetManifestResourceStream(resourceName);
+                if (stream != null)
+                {
+                    using var bitmap = new Drawing.Bitmap(stream);
+                    // 缩放为适合系统托盘的尺寸
+                    using var resized = new Drawing.Bitmap(bitmap, new Drawing.Size(64, 64));
+                    var iconHandle = resized.GetHicon();
+                    return Drawing.Icon.FromHandle(iconHandle);
+                }
+            }
+            catch
+            {
+                // 加载失败时回退到文件系统 / 蓝色方块
+            }
+
+            // 回退：从 exe 旁文件加载（开发环境 / 遗留目录）
             string logoPath = PathHelper.GetFullPath("Resources/Main/logo.png");
             if (System.IO.File.Exists(logoPath))
             {
                 try
                 {
                     using var bitmap = new Drawing.Bitmap(logoPath);
-                    // 缩放为适合系统托盘的尺寸
                     using var resized = new Drawing.Bitmap(bitmap, new Drawing.Size(64, 64));
                     var iconHandle = resized.GetHicon();
                     return Drawing.Icon.FromHandle(iconHandle);
                 }
                 catch
                 {
-                    // 加载失败时回退到蓝色方块
+                    // 继续回退到蓝色方块
                 }
             }
 
-            // 回退图标：蓝色方块
+            // 最终回退图标：蓝色方块
             var fallback = new Drawing.Bitmap(16, 16);
             using (var g = Drawing.Graphics.FromImage(fallback))
             {

@@ -52,9 +52,9 @@ namespace NiceDockCad.Core.Helpers
         }
 
         /// <summary>
-        /// 扫描 Resources/PageButtons 目录，动态加载全部内置图标到选择区。
-        /// 不再区分「XAML 命名按钮 / 动态按钮」：所有内置图标一律由目录 + <see cref="BuiltInIconCatalog"/>
-        /// 统一生成，目录中每张图片对应一个按钮（ToolTip 优先取目录定义的 Name）。
+        /// 从程序集内嵌资源枚举 Resources/PageButtons 下的全部内置图标到选择区。
+        /// 不再区分「XAML 命名按钮 / 动态按钮」：所有内置图标一律由内嵌资源 + <see cref="BuiltInIconCatalog"/>
+        /// 统一生成（单文件发布后 Resources 为外部文件，必须枚举程序集内嵌资源，新增图标重新编译即自动出现）。
         /// 内置图标与外置图标的核心区别是<b>不可删除</b>，因此默认图标取内置序列第一条（
         /// <see cref="BuiltInIconCatalog.Default"/>）永远不会出现「默认文件被删导致加载失败」。
         /// </summary>
@@ -65,18 +65,28 @@ namespace NiceDockCad.Core.Helpers
             // 清空面板上之前的按钮（重复打开时避免累积）
             panel.Children.Clear();
 
-            // 扫描目录加载所有内置图标（无跳过：目录即内置图标库的唯一事实来源）
-            string iconsDir = PathHelper.GetFullPath("Resources/PageButtons");
-            if (!Directory.Exists(iconsDir)) return;
+            // 枚举程序集内嵌资源：NiceDockCad.Resources.PageButtons.*（单文件发布后目录不存在）
+            var assembly = typeof(BuiltInIconCatalog).Assembly;
+            string prefix = $"{assembly.GetName().Name}.Resources.PageButtons.";
 
-            foreach (string filePath in Directory.GetFiles(iconsDir, "*.*")
-                .Where(f => BuiltinSupportedExtensions.Contains(Path.GetExtension(f),
-                    StringComparer.OrdinalIgnoreCase)))
+            var resourceNames = assembly.GetManifestResourceNames()
+                .Where(n => n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (resourceNames.Count == 0)
             {
-                string fileName = Path.GetFileName(filePath);
+                Debug.WriteLine("[IconDialogHelper] 未找到内嵌的 PageButtons 图标资源");
+                return;
+            }
+
+            foreach (string resourceName in resourceNames)
+            {
+                string fileName = resourceName.Substring(prefix.Length);
+                if (!BuiltinSupportedExtensions.Contains(Path.GetExtension(fileName), StringComparer.OrdinalIgnoreCase))
+                    continue;
+
                 try
                 {
-                    string relativePath = PathHelper.GetRelativePath(filePath);
+                    string relativePath = $"Resources/PageButtons/{fileName}";
                     Button dynamicBtn = new()
                     {
                         Width = 40,
@@ -101,7 +111,7 @@ namespace NiceDockCad.Core.Helpers
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[IconDialogHelper] 动态图标加载失败：{filePath}，{ex.Message}");
+                    Debug.WriteLine($"[IconDialogHelper] 动态图标加载失败：{resourceName}，{ex.Message}");
                 }
             }
         }
