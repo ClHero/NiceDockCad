@@ -66,6 +66,9 @@ namespace NiceDockCad.Core.Services
             public bool HasMoved;
             public bool DragOutTriggered;   // 已触发拖出，防止重复
 
+            /// <summary>可选谓词：返回 true 时抑制本次拖拽（如鼠标作用于重命名编辑框，应改为文本选择）。</summary>
+            public Func<DependencyObject, bool>? SuppressDrag;
+
             public TranslateTransform? Translate;
             public ScaleTransform? Scale;
             public int OldZIndex;
@@ -100,7 +103,8 @@ namespace NiceDockCad.Core.Services
             IList<CachedIcon> allIcons,
             Action onDragCompleteSync,
             Func<bool>? onDragOut = null,
-            Func<Task>? onDragCompleteAsync = null)
+            Func<Task>? onDragCompleteAsync = null,
+            Func<DependencyObject, bool>? suppressDrag = null)
         {
             var state = new DragState
             {
@@ -115,6 +119,7 @@ namespace NiceDockCad.Core.Services
                 OnDragCompleteSync = onDragCompleteSync,
                 OnDragCompleteAsync = onDragCompleteAsync,
                 OnDragOut = onDragOut,
+                SuppressDrag = suppressDrag,
             };
             _dragStates[btn] = state;
 
@@ -211,6 +216,10 @@ namespace NiceDockCad.Core.Services
             var btn = (Button)sender;
             if (!_dragStates.TryGetValue(btn, out var state)) return;
 
+            // ★ 编辑框内交互：抑制拖拽，交由 TextBox 处理文本选择（不记录鼠标按下）
+            if (state.SuppressDrag != null && state.SuppressDrag((DependencyObject)e.OriginalSource))
+                return;
+
             // 记录起点
             state.IsMousePressed = true;    // ★ 标记鼠标已按下
             state.MouseDownPoint = e.GetPosition(null); // 屏幕相对坐标
@@ -232,6 +241,10 @@ namespace NiceDockCad.Core.Services
             var btn = (Button)sender;
             if (!_dragStates.TryGetValue(btn, out var state)) return;
             if (state.DragOutTriggered) return;
+
+            // ★ 编辑框内交互：抑制拖拽（允许 TextBox 文本选择拖动）
+            if (state.SuppressDrag != null && state.SuppressDrag((DependencyObject)e.OriginalSource))
+                return;
 
             if (!state.IsDragging)
             {

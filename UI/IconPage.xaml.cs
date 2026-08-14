@@ -626,12 +626,17 @@ namespace NiceDockCad.UI
             RootBorder.Height = _popupHeight;
 
             IconScrollViewer.Height = _scrollViewerHeight;
+            // ★ 关闭 ScrollViewer 裁剪：选中/编辑时按钮加高向下延展，多行文件名不被裁切；
+            //    整个弹窗边框（RootBorder）尺寸不变，仅内部滚动区域按需向下容纳选中按钮。
+            IconScrollViewer.ClipToBounds = false;
 
             // Canvas 固定宽度，高度根据图标数量动态计算
             IconContainer.Width = _iconGridWidth;
             IconContainer.Height = double.NaN; // 自适应高度
             IconContainer.HorizontalAlignment = HorizontalAlignment.Center;
             IconContainer.VerticalAlignment = VerticalAlignment.Top;
+            // ★ 关闭 Canvas 裁剪：编辑框向下溢出（多行文件名）不被裁切；图标始终在格内，无副作用
+            IconContainer.ClipToBounds = false;
 
             Debug.WriteLine($"[IconPage] 尺寸: Popup={_popupWidth:F0}×{_popupHeight:F0}, 网格={_iconGridWidth:F0}, scale={_scale:F2}, cellSize={_itemSize:F0}");
         }
@@ -1663,8 +1668,10 @@ namespace NiceDockCad.UI
         /// <summary>
         /// 创建图标名称标签：Foreground 动态引用皮肤前景色（SkinDialogForeground），
         /// 随背景深浅自动取深/浅色文字，不再硬编码白色（避免浅色皮肤下看不清）。
+        /// selected=true 时完整显示文件名（不换行不截断）；否则模拟 Windows 桌面图标
+        /// 按图标格尺寸换行（约两行），显示长度随图标大小变化。
         /// </summary>
-        private TextBlock CreateIconNameLabel(string text)
+        private TextBlock CreateIconNameLabel(string text, bool selected)
         {
             var label = new TextBlock
             {
@@ -1673,12 +1680,99 @@ namespace NiceDockCad.UI
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
                 Margin = new Thickness(0, 2, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = _itemSize - 20
             };
+            ConfigureNameLabel(label, selected);
             // 资源引用（DynamicResource 语义）：皮肤/全局颜色变化时文字颜色自动跟随
             label.SetResourceReference(TextBlock.ForegroundProperty, "SkinDialogForeground");
             return label;
+        }
+
+        /// <summary>
+        /// 配置名称标签的换行 / 截断 / 最大宽度：
+        /// 未选中（默认）→ TextWrapping.Wrap，MaxWidth = 图标格尺寸 - 20（随图标大小变化，约两行），
+        ///            模拟 Windows 桌面图标「默认显示两行」的行为。
+        /// 选中 → 不换行不截断，MaxWidth 放宽到弹窗内部可用宽度，完整显示文件名。
+        /// </summary>
+        private void ConfigureNameLabel(TextBlock tb, bool selected)
+        {
+            if (selected)
+            {
+                // 选中态：与未选中同样按图标格宽度换行（不再压成一行），
+                // 且不限制行数 → 完整显示文件名（按钮固定高度会在 SelectIcon 中同步放开）。
+                tb.TextWrapping = TextWrapping.Wrap;
+                tb.TextTrimming = TextTrimming.None;
+                tb.MaxWidth = _itemSize - 20;
+                tb.MaxHeight = double.PositiveInfinity;
+            }
+            else
+            {
+                // 未选中：模拟 Windows 桌面图标，按图标格宽度换行（约两行），长度随图标尺寸变化
+                tb.TextWrapping = TextWrapping.Wrap;
+                tb.TextTrimming = TextTrimming.None;
+                tb.MaxWidth = _itemSize - 20;
+                // 限制最多约两行，避免超长名称撑乱网格（与桌面两行后重叠行为一致）
+                tb.MaxHeight = (12 * _scale) * 2 + 6;
+            }
+        }
+
+        /// <summary>
+        /// 根据选中状态切换图标名称标签的显示模式（未选中两行换行 / 选中完整显示）。
+        /// 标签为 TextBox（重命名中）时跳过。
+        /// </summary>
+        private void UpdateNameLabelMode(Button btn, bool selected)
+        {
+            if (btn?.Content is not StackPanel panel) return;
+            if (panel.Children.Count < 2) return;
+            if (panel.Children[1] is TextBlock tb)
+                ConfigureNameLabel(tb, selected);
+        }
+
+        /// <summary>
+        /// 选中图标框时调用：把按钮设为自适应高度（随文件名行数增高），
+        /// 并用 ZIndex 置顶，使其向下延展时临时遮挡下方图标（不改变图标本身的 Y 坐标）。
+        /// 同时让承载网格的 ScrollViewer 不裁切、并临时调高以容纳增高的按钮。
+        /// </summary>
+        private void GrowSelectedButton(Button btn)
+        {
+            // 记录 ScrollViewer 原高度，供取消选中时还原（不改动整个弹窗边框）
+            if (!_svHeightBeforeGrow.HasValue)
+                _svHeightBeforeGrow = IconScrollViewer.Height;
+
+            // 按钮改为自适应高度：图标顶部锚定不动，标签/编辑框向下延展
+            btn.Height = double.NaN;
+            // 置顶，确保增高的按钮覆盖其下方图标
+            Panel.SetZIndex(btn, 100);
+
+            this.UpdateLayout();
+            FitScrollViewerToSelectedButton(btn);
+        }
+
+        /// <summary>
+        /// 取消选中时调用：还原按钮固定高度、ZIndex，并还原 ScrollViewer 高度。
+        /// </summary>
+        private void RestoreSelectedButton(Button btn)
+        {
+            btn.Height = _itemSize - 10;
+            Panel.SetZIndex(btn, 0);
+            if (_svHeightBeforeGrow.HasValue)
+            {
+                IconScrollViewer.Height = _svHeightBeforeGrow.Value;
+                _svHeightBeforeGrow = null;
+            }
+        }
+
+        /// <summary>
+        /// 让 ScrollViewer 的视口高度足以容纳「增高后的选中按钮」，避免其被裁切。
+        /// 按钮顶部（Canvas.Top）保持不变，仅向下伸展，因此只需按按钮底部坐标扩展视口。
+        /// </summary>
+        private void FitScrollViewerToSelectedButton(Button btn)
+        {
+            double top = Canvas.GetTop(btn);
+            if (double.IsNaN(top)) top = 0;
+            double bottom = top + btn.ActualHeight;
+            double needed = bottom + 4; // 4px 余量，避免边框/光标贴底
+            if (double.IsNaN(IconScrollViewer.Height) || IconScrollViewer.Height < needed)
+                IconScrollViewer.Height = needed;
         }
 
         /// <summary>
@@ -1697,7 +1791,8 @@ namespace NiceDockCad.UI
                 Height = _itemSize - 10,
                 Margin = new Thickness(5),
                 Padding = new Thickness(0),
-                BorderThickness = new Thickness(0),
+                // ★ 选中/未选中恒定 1px 边框，仅切换 BorderBrush；避免选中时边框占位导致图标下沉
+                BorderThickness = new Thickness(1),
                 Background = WinBrush.Transparent,
                 BorderBrush = WinBrush.Transparent,
                 Cursor = Cursors.Arrow,          // ★ 桌面图标风格：箭头光标
@@ -1708,10 +1803,30 @@ namespace NiceDockCad.UI
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
-                VerticalContentAlignment = VerticalAlignment.Center,
+                // ★ 内容贴顶对齐：图标始终固定在按钮顶部同一位置，标签换行/编辑框增高只向下延展，
+                //    选中/未选中/编辑三种状态下图标位置完全一致（不跳动）。
+                VerticalContentAlignment = VerticalAlignment.Top,
+                ClipToBounds = false,             // 允许标签/编辑框向下溢出，不被按钮固定高度裁切
                 Focusable = true,                 // ★ 可获取焦点以支持选中视觉
+                FocusVisualStyle = null,          // 去除默认焦点虚线框
                 Tag = icon,
             };
+
+            // ★ 自定义 ControlTemplate：覆盖 WPF 默认 Button 的 hover/pressed 视觉，
+            //    让边框完全由代码控制，避免未选中 hover 时出现系统默认边框。
+            var borderFactory = new FrameworkElementFactory(typeof(Border), "IconButtonBorder");
+            borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            borderFactory.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            borderFactory.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
+            borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(2));
+            var contentPresenterFactory = new FrameworkElementFactory(typeof(ContentPresenter));
+            contentPresenterFactory.SetValue(ContentPresenter.ContentProperty, new TemplateBindingExtension(Button.ContentProperty));
+            contentPresenterFactory.SetValue(ContentPresenter.ContentTemplateProperty, new TemplateBindingExtension(Button.ContentTemplateProperty));
+            contentPresenterFactory.SetValue(ContentPresenter.HorizontalAlignmentProperty, new TemplateBindingExtension(Button.HorizontalContentAlignmentProperty));
+            contentPresenterFactory.SetValue(ContentPresenter.VerticalAlignmentProperty, new TemplateBindingExtension(Button.VerticalContentAlignmentProperty));
+            borderFactory.AppendChild(contentPresenterFactory);
+            btn.Template = new ControlTemplate(typeof(Button)) { VisualTree = borderFactory };
 
             // ★ 使用 ShellItemService 获取图标（直接传路径，稳定可靠，含覆盖层）
             BitmapSource? imageSource = null;
@@ -1736,9 +1851,17 @@ namespace NiceDockCad.UI
                 }
             }
 
+            // ★ 计算图标顶部偏移，使其与「未选中时垂直居中」的原始视觉位置一致，
+            //    同时保证任何状态下图标都锚定在该固定位置（标签换行不影响图标 Y）。
+            //    因边框恒定 1px，这里额外 -1 补偿，确保选中/未选中图标位置完全一致（不再下沉）。
+            double btnH = _itemSize - 10;
+            double iconH = DefaultIconSize * _scale;
+            double labelH2 = (12 * _scale) * 2 + 6; // 与未选中标签 MaxHeight（两行）一致
+            double iconTopMargin = Math.Max(0, (btnH - iconH - 2 - labelH2) / 2 - 1);
+
             btn.Content = new StackPanel
             {
-                VerticalAlignment = VerticalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Children =
                 {
@@ -1748,9 +1871,10 @@ namespace NiceDockCad.UI
                         Width = DefaultIconSize * _scale,
                         Height = DefaultIconSize * _scale,
                         Stretch = Stretch.Uniform,
-                        HorizontalAlignment = HorizontalAlignment.Center
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        Margin = new Thickness(0, iconTopMargin, 0, 0)
                     },
-                    CreateIconNameLabel(icon.Name)
+                    CreateIconNameLabel(icon.Name, _selectedIcon == icon)
                 }
             };
 
@@ -1767,7 +1891,6 @@ namespace NiceDockCad.UI
                 else
                 {
                     btn.Background = IconHoverBrush;
-                    btn.BorderThickness = new Thickness(0);
                 }
             };
             btn.MouseLeave += (s, e) =>
@@ -1783,6 +1906,9 @@ namespace NiceDockCad.UI
             btn.Click += (s, e) =>
             {
                 if (icon.IsDragging) return;
+                // ★ 编辑框内点击不应切换选中/取消选中，避免中断重命名
+                if (_renameBox != null && _renameBox.IsAncestorOf((DependencyObject)e.OriginalSource))
+                    return;
                 SelectIcon(icon);
             };
 
@@ -1790,6 +1916,8 @@ namespace NiceDockCad.UI
             btn.MouseDoubleClick += (s, e) =>
             {
                 if (icon.IsDragging) return;
+                // ★ 编辑框内双击用于选中文本，不应打开应用
+                if (_renameBox != null) return;
                 e.Handled = true;
                 try
                 {
@@ -1828,11 +1956,10 @@ namespace NiceDockCad.UI
         /// </summary>
         private void SelectIcon(CachedIcon icon)
         {
-            // ★ 如果正在重命名，直接取消（不保存），与资源管理器点击其他图标行为一致
+            // ★ 编辑中点击其他图标：先取消重命名（不保存），再继续处理选中。
+            //    编辑框现在位于独立 Popup，点击编辑框内部不会走到这里。
             if (_renameBox != null)
-            {
                 CancelRename();
-            }
 
             // 如果点击已选中的图标，取消选中（toggle 行为）
             if (_selectedIcon == icon)
@@ -1846,7 +1973,13 @@ namespace NiceDockCad.UI
             {
                 var prevBtn = FindButtonForIcon(_selectedIcon);
                 if (prevBtn != null)
+                {
                     ApplyNormalVisual(prevBtn);
+                    // 还原为未选中显示模式（两行换行）
+                    UpdateNameLabelMode(prevBtn, false);
+                    // 还原按钮固定高度与 ZIndex（不再遮挡下方图标）
+                    RestoreSelectedButton(prevBtn);
+                }
             }
 
             // 选中新图标
@@ -1855,7 +1988,11 @@ namespace NiceDockCad.UI
             if (btn != null)
             {
                 ApplySelectedVisual(btn);
-                // ★ 先置前台窗口，再获取键盘焦点（否则 Popup 失焦时 Keyboard.Focus 静默失败 → F2 失效）
+                // 选中态：完整显示文件名（换行、不限制行数）。图标位置由布局固定，不随标签变化跳动。
+                UpdateNameLabelMode(btn, true);
+                // 按钮自适应加高（图标顶部锚定不动），向下延展时遮挡下方图标，ScrollViewer 不裁切
+                GrowSelectedButton(btn);
+                // 先置前台窗口，再获取键盘焦点（否则 Popup 失焦时 Keyboard.Focus 静默失败 → F2 失效）
                 ActivatePopup();
                 btn.Focus();
                 Keyboard.Focus(btn);
@@ -1877,7 +2014,13 @@ namespace NiceDockCad.UI
             {
                 var btn = FindButtonForIcon(_selectedIcon);
                 if (btn != null)
+                {
                     ApplyNormalVisual(btn);
+                    // 还原为未选中显示模式（两行换行）
+                    UpdateNameLabelMode(btn, false);
+                    // 还原按钮固定高度与 ZIndex（不再遮挡下方图标）
+                    RestoreSelectedButton(btn);
+                }
                 _selectedIcon = null;
             }
         }
@@ -1885,6 +2028,13 @@ namespace NiceDockCad.UI
         #region 键盘快捷键 + 内联重命名
         /// <summary>当前正在编辑的 TextBox（重命名时非 null）</summary>
         private TextBox? _renameBox;
+
+        /// <summary>
+        /// 选中/编辑时，承载图标网格的 ScrollViewer 原高度。
+        /// 选中图标框需要加高以完整显示多行文件名时临时调高 ScrollViewer，
+        /// 取消选中后还原——整个过程不改动整个 IconPage 弹窗边框。
+        /// </summary>
+        private double? _svHeightBeforeGrow;
 
         /// <summary>
         /// 键盘快捷键路由：F2 重命名 / Delete 删除 / Escape 取消。
@@ -1996,6 +2146,10 @@ namespace NiceDockCad.UI
                 return;
             }
 
+            // 若已有编辑态，先取消（不保存），避免残留
+            if (_renameBox != null)
+                CancelRename();
+
             // ★ 确保 _selectedIcon 与当前重命名的图标一致
             //    右键菜单路径中 SelectIcon 的 toggle 逻辑可能把 _selectedIcon 设为 null
             if (_selectedIcon != icon)
@@ -2013,40 +2167,33 @@ namespace NiceDockCad.UI
             var btn = FindButtonForIcon(icon);
             if (btn?.Content is not StackPanel panel) return;
 
-            // ★ 清理上次失败重命名残留的 TextBox，恢复正常 TextBlock
-            if (panel.Children.Count >= 2 && panel.Children[1] is TextBox leftoverBox)
-            {
-                _renameBox = null;
-                RestoreTextLabel(icon, leftoverBox, icon.Name);
-                // RestoreTextLabel 修改了 Children，重新获取引用
-                btn = FindButtonForIcon(icon);
-                if (btn?.Content is not StackPanel p2) return;
-                panel = p2;
-            }
-
             // 找到文本标签（StackPanel 的第二个子元素）
             if (panel.Children.Count < 2 || panel.Children[1] is not TextBlock label) return;
 
-            // ★ 使用完整文件名（含后缀），防止用户修改时丢失后缀
-            // 即使系统设置了隐藏扩展名，重命名时也显示完整文件名
-            string currentName = Path.GetFileName(icon.FilePath ?? icon.Name);
-            // 选中文件名部分（不含扩展名），但扩展名显示出来
-            // 文件夹和快捷方式全选
-            int selectLen = currentName.Length;
             bool isDirectory = Directory.Exists(icon.FilePath);
             bool isLnk = string.Equals(Path.GetExtension(icon.FilePath), ".lnk", StringComparison.OrdinalIgnoreCase);
+            bool isExe = string.Equals(Path.GetExtension(icon.FilePath), ".exe", StringComparison.OrdinalIgnoreCase);
 
-            if (!isDirectory && !isLnk)
+            // ★ .lnk / .exe：隐藏后缀，编辑框只显示主名；提交时自动补回原后缀（不改变文件类型）
+            //    其他类型：编辑框显示完整文件名（含原后缀），由用户输入决定是否保留 / 修改后缀
+            bool hideExtension = isLnk || isExe;
+            string initialText = hideExtension
+                ? Path.GetFileNameWithoutExtension(icon.FilePath ?? icon.Name)
+                : Path.GetFileName(icon.FilePath ?? icon.Name);
+
+            // 选中范围：.lnk/.exe 与文件夹全选主名/全名；其他文件只选「点之前」的主名（保护后缀）
+            int selectLen = initialText.Length;
+            if (!hideExtension && !isDirectory)
             {
-                int dotIndex = currentName.LastIndexOf('.');
+                int dotIndex = initialText.LastIndexOf('.');
                 if (dotIndex > 0)
                     selectLen = dotIndex;
             }
 
-            // 创建编辑 TextBox
+            // 创建编辑 TextBox：与标签同宽换行、不设固定高度 → 随换行行数自由增高
             _renameBox = new TextBox
             {
-                Text = currentName,
+                Text = initialText,
                 FontSize = 12 * _scale,
                 Background = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF)),
                 Foreground = WinBrush.Black,
@@ -2054,21 +2201,33 @@ namespace NiceDockCad.UI
                 BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Center,
                 TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Hidden,
                 MaxWidth = _itemSize - 16,
                 Margin = new Thickness(0, 2, 0, 0),
                 Padding = new Thickness(2, 0, 2, 0),
                 Focusable = true,
             };
 
-            // 用 TextBox 替换 TextBlock
-            // ★ 不能用 panel.Children[index] = 索引器替换，会触发 Visual.ConnectChild
-            //    "指定的索引已经在使用" 异常。必须先 Remove 再 Insert。
+            // ★ 编辑框直接替换按钮内的 TextBlock 标签（置于按钮 StackPanel 第二子元素）。
+            //    按钮在选中时已设为自适应高度（GrowSelectedButton），编辑框换行增高时
+            //    按钮随之增高、图标顶部锚定不动，向下延展临时遮挡下方图标——
+            //    不再使用独立 Popup（会抢焦点导致 IconPage 失焦消失），也不改动整个弹窗边框。
             int labelIndex = panel.Children.IndexOf(label);
             panel.Children.RemoveAt(labelIndex);
             panel.Children.Insert(labelIndex, _renameBox);
 
+            // 文本变化时重新适配 ScrollViewer 高度，确保输入过程中新增行也完整显示
+            _renameBox.TextChanged += (s, e) =>
+            {
+                this.UpdateLayout();
+                FitScrollViewerToSelectedButton(btn);
+            };
+
+            // 确保按钮已处于「自适应加高」状态（首次进入编辑时同步一次，幂等：不重复记录基准高度）
+            GrowSelectedButton(btn);
+
             // ★ 直接在 TextBox 上订阅 PreviewKeyDown，确保 Enter/Escape 可靠响应
-            //    （RootBorder.PreviewKeyDown 在 Popup+AllowsTransparency 下不一定可靠）
             _renameBox.PreviewKeyDown += (s, e) =>
             {
                 if (e.Key == Key.Enter)
@@ -2084,11 +2243,13 @@ namespace NiceDockCad.UI
             };
 
             // ★ 延迟聚焦到下一帧，确保 TextBox 已完全加入视觉树
-            //    在 Popup + AllowsTransparency=True 环境下 Focus 可能失败，
             //    关键：先 ActivatePopup() 把 Popup 窗口置为前台，否则 Keyboard.Focus 静默失败、无法输入。
             Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
             {
                 if (_renameBox == null) return;
+                // TextBox 已加入视觉树，重新测量并适配多行高度
+                this.UpdateLayout();
+                FitScrollViewerToSelectedButton(btn);
                 ActivatePopup();
                 _renameBox.Focus();
                 Keyboard.Focus(_renameBox);
@@ -2133,54 +2294,67 @@ namespace NiceDockCad.UI
             var icon = _selectedIcon;
             _renameBox = null; // 先清空引用，防止 LostFocus 二次触发
 
-            string newName = box.Text.Trim();
-            // ★ 比对原始文件名（含扩展名），而非 icon.Name（可能是显示名，不含扩展名）
-            string oldFileName = Path.GetFileName(icon.FilePath) ?? icon.Name;
+            string rawInput = box.Text.Trim();
 
-            // 还原 TextBlock（无论成功失败都要恢复 UI）
-            // 如果名称未变，还原为原始文件名
-            string displayText = string.IsNullOrEmpty(newName) ? oldFileName : newName;
-            RestoreTextLabel(icon, box, displayText!);
-
-            // 空名或未改名 → 直接返回
-            if (string.IsNullOrEmpty(newName) || string.Equals(newName, oldFileName, StringComparison.OrdinalIgnoreCase))
+            // 空名 → 还原为原显示名并直接返回
+            if (string.IsNullOrEmpty(rawInput))
+            {
+                RestoreTextLabel(icon, box, icon.Name);
                 return;
+            }
 
             try
             {
                 string oldPath = icon.FilePath!;
-                string dir = Path.GetDirectoryName(oldPath)!;
-                string newPath = Path.Combine(dir, newName);
+                string originalExt = Path.GetExtension(oldPath) ?? string.Empty;
+            bool isLnk = string.Equals(originalExt, ".lnk", StringComparison.OrdinalIgnoreCase);
+            bool isExe = string.Equals(originalExt, ".exe", StringComparison.OrdinalIgnoreCase);
+            // ★ .lnk/.exe：编辑框只改主名，提交时补回原后缀 → 文件类型不变；
+            //    其他类型：用户输入即所得（带后缀就用后缀，不带就不带后缀）
+            bool hideExtension = isLnk || isExe;
 
-                // ★ 新旧路径相同 → 无需操作
-                if (string.Equals(newPath, oldPath, StringComparison.OrdinalIgnoreCase))
-                    return;
+            // 防止用户在主名后手动重复输入原后缀（如 "name.lnk" → 仅取 "name"）
+            if (hideExtension && rawInput.EndsWith(originalExt, StringComparison.OrdinalIgnoreCase))
+                rawInput = rawInput.Substring(0, rawInput.Length - originalExt.Length);
 
-                // 防止覆盖已有文件
-                if (File.Exists(newPath) || Directory.Exists(newPath))
-                {
-                    ConfirmDialog.Show("重命名", $"目标名称已存在：\n{newName}", showCancel: false);
-                    return;
-                }
+            string newFileName = hideExtension ? rawInput + originalExt : rawInput;
+            // 标签显示名：隐藏后缀的类型只显示主名（与编辑框一致）；其他类型按用户输入显示
+            string displayName = hideExtension ? rawInput : newFileName;
 
-                bool isFile = File.Exists(oldPath);
-                bool isDir = Directory.Exists(oldPath);
+            // 还原 TextBlock（无论成功失败都要恢复 UI）
+            RestoreTextLabel(icon, box, displayName);
 
-                if (isFile)
-                    File.Move(oldPath, newPath);
-                else if (isDir)
-                    Directory.Move(oldPath, newPath);
-                else
-                    return;
+            string dir = Path.GetDirectoryName(oldPath)!;
+            string newPath = Path.Combine(dir, newFileName);
 
-                // 更新缓存对象
-                icon.Name = newName;
-                icon.FilePath = newPath;
+            // ★ 新旧路径相同（含仅大小写 / 未改动）→ 无需操作
+            if (string.Equals(newPath, oldPath, StringComparison.OrdinalIgnoreCase))
+                return;
 
-                // 快捷方式：ExePath 保持目标不变；普通文件/目录：ExePath 跟随 FilePath
-                bool isLnk = newName.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
-                if (!isLnk)
-                    icon.ExePath = newPath;
+            // 防止覆盖已有文件
+            if (File.Exists(newPath) || Directory.Exists(newPath))
+            {
+                ConfirmDialog.Show("重命名", $"目标名称已存在：\n{newFileName}", showCancel: false);
+                return;
+            }
+
+            bool isFile = File.Exists(oldPath);
+            bool isDir = Directory.Exists(oldPath);
+
+            if (isFile)
+                File.Move(oldPath, newPath);
+            else if (isDir)
+                Directory.Move(oldPath, newPath);
+            else
+                return;
+
+            // 更新缓存对象
+            icon.Name = displayName;
+            icon.FilePath = newPath;
+
+            // 快捷方式：ExePath 保持目标不变；普通文件/目录：ExePath 跟随 FilePath
+            if (!isLnk)
+                icon.ExePath = newPath;
 
                 // 更新 ToolTip
                 var btn = FindButtonForIcon(icon);
@@ -2194,8 +2368,8 @@ namespace NiceDockCad.UI
                 if (IconCacheManager.IconData.TryGetValue(_pageMeta.Id, out var currentIcons))
                     _ = SaveIconCacheAsync(currentIcons);
 
-                Debug.WriteLine($"[IconPage] 重命名成功：{oldFileName} → {newName}");
-                AppLog.Action(LogCategory.Icon, $"重命名图标「{oldFileName}」→「{newName}」｜页面(ID={_pageMeta.Id})");
+                Debug.WriteLine($"[IconPage] 重命名成功：{Path.GetFileName(oldPath)} → {newFileName}");
+                AppLog.Action(LogCategory.Icon, $"重命名图标「{Path.GetFileName(oldPath)}」→「{newFileName}」｜页面(ID={_pageMeta.Id})");
             }
             catch (Exception ex)
             {
@@ -2219,24 +2393,41 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
-        /// 将 TextBox 还原为 TextBlock 标签。
+        /// 将 TextBox 还原为 TextBlock 标签（编辑框始终位于按钮内，无需关闭独立 Popup）。
         /// </summary>
         private void RestoreTextLabel(CachedIcon icon, TextBox box, string displayText)
         {
+            _renameBox = null;
+
             try
             {
                 var btn = FindButtonForIcon(icon);
-                if (btn?.Content is StackPanel panel)
+                // ★ 重命名取消/提交后，按钮内第二子元素可能是 TextBox（编辑态）或旧 TextBlock。
+                //    只要结构正确就替换为新的 TextBlock 标签，避免编辑框白底残留。
+                if (btn?.Content is StackPanel panel && panel.Children.Count >= 2)
                 {
-                    int idx = panel.Children.IndexOf(box);
-                    if (idx >= 0)
+                    int idx = 1;
+                    var newLabel = CreateIconNameLabel(displayText, _selectedIcon == icon);
+                    panel.Children.RemoveAt(idx);
+                    panel.Children.Insert(idx, newLabel);
+                }
+
+                // 还原按钮高度/ZIndex：仍选中则保持自适应加高并重新适配；否则还原为固定高度
+                if (btn != null)
+                {
+                    if (_selectedIcon == icon)
                     {
-                        var newLabel = CreateIconNameLabel(displayText);
-                        // ★ 不能用 panel.Children[idx] = 索引器替换（同 BeginRenameIcon）
-                        panel.Children.RemoveAt(idx);
-                        panel.Children.Insert(idx, newLabel);
+                        btn.Height = double.NaN;
+                        Panel.SetZIndex(btn, 100);
+                        this.UpdateLayout();
+                        FitScrollViewerToSelectedButton(btn);
+                    }
+                    else
+                    {
+                        RestoreSelectedButton(btn);
                     }
                 }
+
                 // 重新聚焦按钮以保持键盘焦点
                 var btn2 = FindButtonForIcon(icon);
                 btn2?.Focus();
@@ -2477,7 +2668,7 @@ namespace NiceDockCad.UI
         {
             btn.Background = WinBrush.Transparent;
             btn.BorderBrush = WinBrush.Transparent;
-            btn.BorderThickness = new Thickness(0);
+            // 边框厚度恒定 1px（创建时设定），此处只切换画刷，避免图标下沉
         }
 
         /// <summary>
@@ -2512,6 +2703,7 @@ namespace NiceDockCad.UI
                 _itemSize,
                 GridColumns,
                 allIcons,
+                suppressDrag: src => _renameBox != null && (_renameBox == src || _renameBox.IsAncestorOf(src)),
                 onDragCompleteSync: () =>
                 {
                     // 判断图标是否已从列表中移除（跨页面移动 / 拖出到桌面 = 已移除；页面内排序 = 未移除）
@@ -3198,7 +3390,7 @@ namespace NiceDockCad.UI
                     }
                 }
 
-                // ★ 取消正在进行的重命名编辑
+                // ★ 取消正在进行的重命名编辑（编辑框位于按钮内，无需关闭独立 Popup）
                 _renameBox = null;
 
                 // ★ 清理 Win32 文件拖放注册
