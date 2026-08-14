@@ -63,7 +63,7 @@ namespace NiceDockCad.Dialogs
         }
 
         public SettingsDialog(AppConfig config, IConfigService configService,
-            IconCacheService iconCache, LoggerService logger)
+            IconCacheService iconCache, LoggerService logger, bool openRewardTab = false)
         {
             InitializeComponent();
             _config = config;
@@ -92,6 +92,23 @@ namespace NiceDockCad.Dialogs
 
             LoadSettings();
             LoadSkinList();
+
+            // 打赏选项卡默认隐藏（TabControl 自动跳过 Collapsed 的 TabItem）；
+            // 仅当调用方显式请求（如后续业务触发）时才显示并定位到该选项卡。
+            RewardTab.Visibility = Visibility.Collapsed;
+            if (openRewardTab)
+                ShowRewardTab();
+        }
+
+        /// <summary>
+        /// 显示默认隐藏的「打赏」选项卡，并切换到该选项卡。
+        /// 供将来通过代码触发打赏场景（如特定菜单项 / 条件判断）调用。
+        /// 也可在已打开的对话框实例上调用，使其即时显示打赏选项卡。
+        /// </summary>
+        public void ShowRewardTab()
+        {
+            RewardTab.Visibility = Visibility.Visible;
+            SettingsTabs.SelectedItem = RewardTab;
         }
 
         private void LoadSettings()

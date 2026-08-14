@@ -292,8 +292,8 @@
                 </StackPanel>
             </TabItem>
 
-            <!-- 打赏 -->
-            <TabItem Header="打赏">
+            <!-- 打赏（默认隐藏，由代码按需打开） -->
+            <TabItem x:Name="RewardTab" Header="打赏">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="12">
                     <StackPanel>
                         <TextBlock Text="🙏 打赏作者" FontSize="18" FontWeight="Bold"

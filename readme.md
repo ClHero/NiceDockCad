@@ -1,12 +1,13 @@
 # NiceDockCad 说明
+
+> 当前版本：**v1.0.2**
 > 前往 [Releases 页面](https://github.com/ClHero/NiceDockCad/releases/latest) 下载最新版本。
 > 本程序为个人开源项目，未做商业代码签名，Windows 可能提示安全警告，点击'仍要运行'即可，源码完全公开透明。
 > 一款基于 .NET 8 的 Windows 桌面停靠栏（Dock）应用：可在屏幕四边停靠，按页面（Page）组织图标，
 > 支持图标拖拽重排、文件夹扫描成页、多屏吸附、皮肤切换、全局热键与系统托盘。
-> 本文档基于源码（`bin/`、`obj/` 及 `bin_fix*`/`obj_fix*` 等临时构建目录已排除）由AI整理。
+> 本文档基于源码（`bin/`、`obj/` 及 `bin_fix*`/`obj_fix*`/`bin_vfy*`/`obj_vfy*` 等临时构建目录已排除）整理。
 
 ---
-
 
 ## 一、技术栈
 
@@ -24,8 +25,8 @@
 NiceDockCad/
 ├─ App.xaml / App.xaml.cs            # 应用入口：资源字典、皮肤初始化、启动
 ├─ MainWindow.xaml / MainWindow.xaml.cs  # 主窗口（停靠栏容器）：组装所有服务、事件路由、多屏定位入口
-├─ AssemblyInfo.cs                   # 程序集信息
-├─ NiceDockCad.csproj / .sln         # 工程与解决方案
+├─ AssemblyInfo.cs                   # WPF 主题资源定位程序集特性
+├─ NiceDockCad.csproj / .sln         # 工程与解决方案（含 <Version>1.0.2</Version>）
 │
 ├─ Config/                           # 配置模型与数据访问
 │  ├─ AppConfig.cs                   # 应用配置模型（皮肤/缩放/多屏/热键/布局等）
@@ -38,6 +39,7 @@ NiceDockCad/
 │  ├─ IconCacheManager.cs            # IconPage 实例生命周期字典（PageInstances）
 │  ├─ IconLayoutStore.cs             # 图标布局存储
 │  ├─ DefaultPageProvider.cs         # 首次启动默认页面初始化
+│  ├─ Runtime/                       # 运行时配置占位目录（实际数据存 %LOCALAPPDATA%）
 │  ├─ o_app.json                     # 应用配置实际文件
 │  └─ Pages/page_test001.json        # 页面示例数据
 │
@@ -48,9 +50,8 @@ NiceDockCad/
 │  ├─ Helpers/                       # 通用辅助工具（无业务状态）
 │  │  ├─ NativeMethods.cs            # Win32 P/Invoke 声明集中地
 │  │  ├─ PathHelper.cs               # 路径解析（GetFullPath 基于程序基目录）
-│  │  ├─ CoordinateHelper.cs         # 坐标转换（DIP↔物理、屏幕点换算）
 │  │  ├─ ButtonBuilder.cs            # 创建页面按钮/添加按钮/Logo 元素（毛玻璃圆角）
-│  │  ├─ LogoService 相关、UIRenderHelper.cs  # UI 渲染辅助（毛玻璃/模糊/圆角）
+│  │  ├─ UIRenderHelper.cs           # UI 渲染辅助（毛玻璃/模糊/圆角）
 │  │  ├─ HotkeyHelper.cs             # 热键 MOD_*/VK_* 常量与辅助
 │  │  ├─ ShortcutHelper.cs           # .lnk 快捷方式创建/解析
 │  │  ├─ IconHelper.cs / IconDialogHelper.cs / ImageImportHelper.cs  # 图标/图片导入辅助
@@ -78,6 +79,7 @@ NiceDockCad/
 │     ├─ ShellItemService.cs         # IShellItem 封装（图标含覆盖层、打开、属性、移动复制、Shell 拖拽数据）
 │     ├─ ShellContextMenuService.cs  # 图标上的系统右键菜单
 │     ├─ FolderScanService.cs        # 文件夹扫描（exe/lnk）+ 增量对比
+│     ├─ CoordinateHelper.cs         # 坐标转换（DIP↔物理、屏幕点换算）
 │     ├─ AppLog.cs                   # 日志门面（分级、null-safe）
 │     └─ LoggerService.cs            # 日志底层实现（落盘）
 │
@@ -85,7 +87,7 @@ NiceDockCad/
 │  ├─ AddPageDialog                  # 新建页面
 │  ├─ EditPageDialog                 # 编辑页面（名称/路径/图标等）
 │  ├─ ManagePagesDialog              # 管理页面（列表/排序/删除）
-│  ├─ SettingsDialog                 # 设置（皮肤/缩放/多屏/热键/自启…）
+│  ├─ SettingsDialog                 # 设置（皮肤/缩放/多屏/热键/自启…；「打赏」选项卡默认隐藏，仅代码可打开）
 │  ├─ CropImageDialog                # 图片裁剪（导入图标时裁剪）
 │  └─ ConfirmDialog                  # 通用确认
 │
@@ -94,11 +96,12 @@ NiceDockCad/
 │  └─ ToolTipHelper.cs               # ToolTip 设置辅助（Set 扩展方法）
 │
 ├─ UI/
-│  └─ IconPage.xaml / IconPage.xaml.cs  # 图标页面弹窗（继承 Popup：图标网格、尺寸计算、定位翻转、边界钳制）
+│  └─ IconPage.xaml / IconPage.xaml.cs  # 图标页面弹窗（继承 Popup：图标网格、尺寸计算、定位翻转、边界钳制、重命名编辑）
 │
 ├─ Resources/
 │  ├─ Main/                          # 主 Logo 与各皮肤 Logo 图片、logo.ico
-│  └─ PageButtons/                   # 内置页面按钮图标（*.png，新增即自动打包）
+│  ├─ PageButtons/                   # 内置页面按钮图标（*.png，新增即自动打包）
+│  └─ PayImg/                        # 打赏二维码图片（微信/支付宝 6.6/8.8/66 元），对应「打赏」选项卡
 │
 └─ tools/
    ├─ gen_logo_midnight.py           # 生成「深夜模式」Logo
@@ -114,13 +117,13 @@ NiceDockCad/
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `App.xaml(.cs)`        | 应用入口；合并资源字典、初始化皮肤（`SkinThemeManager.Apply`）、构建主窗口                                                                      |
 | `MainWindow.xaml(.cs)` | 停靠栏主窗口；组装 Monitor/WindowPosition/WindowDrag/LayoutDecision 等分层服务，路由托盘、菜单、热键、页面按钮事件；多屏「决策屏/钳制」的装配点 |
-| `AssemblyInfo.cs`      | 程序集元信息（标题、版本、GUID 等）                                                                                                             |
+| `AssemblyInfo.cs`      | WPF/WinForms 主题资源定位特性                                                                                                                                                   |
 
 ### 2. 配置与数据（`Config/`）
 - **`AppConfig.cs`**：唯一的应用配置模型——`ActiveSkinId`、`IconScale`、`PageButtonSize`、`MultiMonitorEnabled`、`IconPagePlacement`、`IconPageMaxHeightRatio`、热键、自启开关等，全部由 `JsonConfigService` 读写到 `o_app.json`。
 - **`PageMeta.cs` / `PageManagerService.cs`**：页面=一组图标的容器；模型含 Id/名称/目标路径/图标；服务负责 CRUD 与顺序（`PagesOrder`）。
 - **`LayoutCache.cs` / `LayoutCacheService.cs`**：页面宽高、按钮偏移的缓存模型与后台预计算（公式与 `IconPage.CalculateFixedSize` 平行存在，需注意两处同步）。
-- **`SkinDefinition.cs`**：皮肤定义 + `SkinCatalog` 内置皮肤库（7 套：默认、奶油蜜糖、薄荷黑巧、珊瑚海洋、薰衣草日出、抹茶草莓、深夜模式），新增皮肤只需在此追加。
+- **`SkinDefinition.cs`**：皮肤定义 + `SkinCatalog` 内置皮肤库（默认 + 6 套换色皮肤，共 7 套 Logo：`logo.png`/`logo_cream.png`/`logo_cyan.png`/`logo_blue.png`/`logo_lavender.png`/`logo_strawberry.png`/`logo_midnight.png`），新增皮肤只需在此追加。
 - **`IconCacheManager.cs`**：持有存活的 `IconPage` 实例（`PageInstances`），负责生命周期。
 
 ### 3. 多屏与窗口定位（`Core/Services`）
@@ -133,8 +136,9 @@ NiceDockCad/
 ### 4. 主界面与图标互动
 - **`MainUiBuilderService.cs`**：异步构建主 `StackPanel`（Logo + 各页面按钮 + 添加按钮），方向随 `IconOrientation`。
 - **`ButtonBuilder.cs`**：创建毛玻璃圆角页面按钮 / 添加按钮 / Logo 元素，并挂 `IconPage` 与拖拽行为。
-- **`IconPage.xaml(.cs)`**：图标页面弹窗（`Popup`），6×6 图标网格；`CalculateFixedSize` 计算尺寸、`UpdatePosition` 负责相对按钮的定位、智能翻转与按屏边界钳制。
-- **`IconDragService.cs`**：图标拖拽 + 槽位吸附重排（腾讯桌面整理同款），含跨页面移动与拖出到桌面（`DoDragDrop` + `CFSTR_SHELLIDLIST`）；`RenderTransform` 位移、动画过渡、ESC 取消回弹、异常紧急回滚。
+- **`IconPage.xaml(.cs)`**：图标页面弹窗（`Popup`），图标网格；`CalculateFixedSize` 计算尺寸、`UpdatePosition` 负责相对按钮的定位、智能翻转与按屏边界钳制。
+  - **图标选中/重命名视觉（v1.0.2 强化）**：图标 `Button` 使用自定义 `ControlTemplate`，边框完全由代码控制（hover 与 selected 视觉连续，不再出现「选中后边框缩小」）；选中/未选中/编辑三态图标位置固定；重命名（`F2`）时编辑框随文件名行数增高、向下遮挡下方图标，整个弹窗边框不增长；编辑框内双击仅选中文本，不会误触发打开应用。
+- **`IconDragService.cs`**：图标拖拽 + 槽位吸附重排（腾讯桌面整理同款），含跨页面移动与拖出到桌面（`DoDragDrop` + `CFSTR_SHELLIDLIST`）；`RenderTransform` 位移、动画过渡、ESC 取消回弹、异常紧急回滚；编辑态经 `suppressDrag` 谓词跳过拖拽，使鼠标可在编辑框内选择文本。
 - **`PageButtonDropRegistry.cs`**：页面按钮拖放目标注册表，供 `IconDragService` 做跨页命中检测与高亮。
 
 ### 5. 图标与 Shell 集成
@@ -153,10 +157,13 @@ NiceDockCad/
 - **`TrayIconService.cs`**：WinForms `NotifyIcon`；双击显隐 Dock、右键菜单（新建/管理页面/设置/退出）。
 - **`GlobalHotkeyService.cs`**：Win32 全局热键，挂接主窗口 `WndProc(WM_HOTKEY)`，支持改键重注册。
 - **`DockContextMenuService.cs`**：停靠栏右键菜单（锁定/解锁、新建、管理、设置、退出），统一套用皮肤画刷。
-- **辅助**（`Helpers/`）：`AutoStartHelper`（开机自启）、`HotkeyHelper`（热键常量）、`ShortcutHelper`（lnk）、`DialogOwnerHelper`（弹窗屏幕跟随）、`CoordinateHelper`（坐标换算）、`PathHelper`（路径）、`UIRenderHelper`（毛玻璃效果）、`PageValidator`/`UniqueNameHelper`/`JsonOptionsCache` 等。
+- **辅助**（`Helpers/`）：`AutoStartHelper`（开机自启）、`HotkeyHelper`（热键常量）、`ShortcutHelper`（lnk）、`DialogOwnerHelper`（弹窗屏幕跟随）、`CoordinateHelper`（坐标换算，位于 `Core/Services`）、`PathHelper`（路径）、`UIRenderHelper`（毛玻璃效果）、`PageValidator`/`UniqueNameHelper`/`JsonOptionsCache` 等。
 
 ### 8. 对话框（`Dialogs/`）
 新建/编辑/管理页面、设置（皮肤/缩放/多屏/热键/自启）、图片裁剪、通用确认——均为 xaml + xaml.cs 成对。
+- **`SettingsDialog`（打赏选项卡，v1.0.2）**：「打赏」`TabItem` 命名为 `RewardTab` 并在构造函数中默认 `Visibility=Collapsed`——普通打开设置时不可见，Tab 自动跳过。提供代码打开入口：
+  - `MainWindow.OpenSettings(bool openRewardTab = false)`：统一入口；`openRewardTab:true` 时打开并定位到打赏选项卡。
+  - `SettingsDialog.ShowRewardTab()`：在已打开的实例上即时显示并选中打赏选项卡。
 
 ### 9. 帮助与日志
 - **`Help/HelpContent.cs` + `ToolTipHelper.cs`**：ToolTip 文案单一信息源，XAML 用 `{x:Static}`、代码用 `ToolTipHelper.Set`。
@@ -166,6 +173,7 @@ NiceDockCad/
 ### 10. 资源与工具
 - **`Resources/Main/`**：`logo.ico` 及 7 套皮肤 Logo（`logo.png`/`logo_*.png`）。
 - **`Resources/PageButtons/`**：内置页面按钮图标（新增 PNG 即自动打包）。
+- **`Resources/PayImg/`**：打赏二维码图片（微信 `wx_*`、支付宝 `zp_*`，面额 6.6/8.8/66 元），供「打赏」选项卡展示。
 - **`tools/`**：`gen_logo_midnight.py`（生成深夜模式 Logo）、`generate-icon.py`（图标生成）。
 
 ---
@@ -174,15 +182,30 @@ NiceDockCad/
 
 1. **分层定位**：`MonitorService`（唯一碰 Win32）→ `WindowPositionService`（定位/吸附）→ `LayoutDecisionService`（方向）→ `WindowDragService`（拖拽钳制）→ `MainWindow`（装配）。
 2. **两坐标系分治**：DIP 族与物理族各自自洽，混合 DPI 多屏下不再错位（详见 `MonitorService.cs` 顶部注释与 `MEMORY.md`）。
-3. **图标拖拽**：仅用 `RenderTransform` 位移、`Mouse.Capture` + try-finally 释放、ESC 回弹、跨页移动经 `PageButtonDropRegistry` 命中 + `MoveToOtherPageHandlers` 回调。
+3. **图标拖拽**：仅用 `RenderTransform` 位移、`Mouse.Capture` + try-finally 释放、ESC 回弹、跨页移动经 `PageButtonDropRegistry` 命中 + `MoveToOtherPageHandlers` 回调；编辑态由 `suppressDrag` 谓词豁免，保证编辑框内可正常选择文本。
 4. **配置驱动 UI**：皮肤/缩放/多屏/热键/布局均由 `AppConfig` 驱动，JSON 持久化；对话框改动即时写回并触发 UI 刷新。
 
 ---
 
 ## 五、构建说明
 
-- 工程为 `WinExe` + `net8.0-windows`，需 Windows 环境。
-- `NiceDockCad.csproj` 的 `<DefaultItemExcludes>` 已排除历史遗留的 `bin_fix*`/`obj_fix*`/`bin_*`/`obj_*` 临时构建目录（避免其 `.g.cs` 被 `**/*.cs` 重复编译报 CS0102/CS0111）。
+- 工程为 `WinExe` + `net8.0-windows`，需 Windows 环境；程序集版本见 `NiceDockCad.csproj` 的 `<Version>`（当前 `1.0.2`）。
+- `NiceDockCad.csproj` 的 `<DefaultItemExcludes>` 已排除历史遗留的 `bin_fix*`/`obj_fix*`/`bin_vfy*`/`obj_vfy*`/`bin*`/`obj*` 等临时构建目录（避免其 `.g.cs` 被 `**/*.cs` 重复编译报 CS0102/CS0111）。**请勿手动删除这些目录**，删除会导致增量/二次构建在某些沙箱钩子下报 MC1000；如需清理，可整体移入新目录或保留现状。
+- `Resources/**/*.png` 以 `EmbeddedResource` 嵌入程序集（单文件发布兼容），经 `Assembly.GetManifestResourceStream("NiceDockCad.Resources....")` 读取。
 - 调试期可开启 `Debug.WriteLine`（`[MainWindow]`/`[Drag]`/`[WindowPosition]`/`[Monitor]` 等标签）观察多屏决策屏/命中边/钳制边界。
 - 本地部署前请先关闭正在运行的 `NiceDockCad.exe` 再复制产物。
 
+---
+
+## 六、版本与更新记录
+
+### v1.0.2
+- **图标选中视觉**：图标 `Button` 改用自定义 `ControlTemplate`，边框完全由代码控制；消除未选中 hover 有边框、选中后边框缩小的观感差异。
+- **重命名长文件名（F2）**：选中/未选中/编辑三态图标位置固定一致；编辑框随文件名行数增高、向下遮挡下方图标，整个弹窗边框不增长；超长名第三行及以上完整显示。
+- **重命名退出与交互**：点击外部正确退出编辑，TextBox 白底不再残留；编辑框内双击仅选中文本，不再误触发打开对应应用。
+- **打赏选项卡隐藏**：设置对话框「打赏」选项卡默认 `Collapsed`（普通打开不可见），仅可由代码经 `OpenSettings(openRewardTab:true)` 或 `SettingsDialog.ShowRewardTab()` 打开；新增 `Resources/PayImg/` 打赏二维码资源目录。
+- **版本标记**：`NiceDockCad.csproj` 添加 `<Version>1.0.2</Version>`（及 `AssemblyVersion`/`FileVersion`）。
+
+### 更早版本
+- 多屏吸附与窗口定位分层重构（DIP 族 / 物理族分治），修复跨屏拖拽误锚定主屏、布局方向误翻转等 Bug。
+- 图标拖拽槽位吸附重排、文件夹扫描成页、皮肤切换、全局热键、系统托盘等核心功能落地。

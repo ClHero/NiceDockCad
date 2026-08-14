@@ -842,9 +842,20 @@ namespace NiceDockCad
 
         private void MenuSettings_Click(object sender, RoutedEventArgs e)
         {
+            // 普通菜单入口：打开设置，不显示默认隐藏的「打赏」选项卡
+            OpenSettings();
+        }
+
+        /// <summary>
+        /// 打开设置对话框。
+        /// openRewardTab=true 时直接进入并显示「打赏」选项卡（该选项卡默认隐藏，仅代码显式请求时可见）。
+        /// 将来任何业务点（如特定菜单项 / 条件判断）需要弹出打赏，调用 OpenSettings(openRewardTab: true) 即可。
+        /// </summary>
+        private void OpenSettings(bool openRewardTab = false)
+        {
             try
             {
-                var dialog = new SettingsDialog(_appConfig, _configService, _iconCacheService, _loggerService) { Owner = this };
+                var dialog = new SettingsDialog(_appConfig, _configService, _iconCacheService, _loggerService, openRewardTab: openRewardTab) { Owner = this };
                 dialog.SettingsChanged += async () =>
                 {
                     _skinService.ApplyMainBackground(GlassBorder, _appConfig);
