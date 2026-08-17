@@ -24,24 +24,9 @@ namespace NiceDockCad.Dialogs
             IconDialogHelper.LoadBuiltinIcons(BuiltinIconsPanel, BuiltinIcon_Click);
             IconDialogHelper.LoadExternalIcons(BuiltinIconsPanel, ExternalSavedIcon_Click);
             UpdatePreview();
-            Loaded += Dialog_Loaded;
-            this.Loaded += (s, e) =>
-            {
-                // 多显示器：按宿主窗口（主界面）所在屏幕的工作区约束尺寸与边界，
-                // 用 SystemParameters.WorkArea 会在主界面位于副屏时错误地按主屏计算。
-                var workArea = MonitorService.Default.GetWorkAreaForWindow(
-                    this.Owner ?? Application.Current?.MainWindow);
-                this.MaxHeight = workArea.Height * 0.85;
-                this.MaxWidth = workArea.Width * 0.9;
-                if (this.Left + this.Width > workArea.Right)
-                    this.Left = workArea.Right - this.Width;
-                if (this.Top + this.Height > workArea.Bottom)
-                    this.Top = workArea.Bottom - this.Height;
-            };
-        }
-        private void Dialog_Loaded(object sender, RoutedEventArgs e)
-        {
-            IconDialogHelper.CenterWindow(this);
+            // 多显示器：窗口在首次绘制前同步居中到主界面所在屏幕工作区中央，
+            // 用 SourceInitialized + 同步定位，消除 CenterWindow（Loaded+异步）导致的左上角闪现。
+            SourceInitialized += (s, e) => IconDialogHelper.CenterOnOwnerMonitorImmediate(this);
         }
         #region 图标选择逻辑
         /// <summary>

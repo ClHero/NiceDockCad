@@ -1,4 +1,5 @@
 using NiceDockCad.Config;
+using NiceDockCad.Core.Helpers;
 using NiceDockCad.Core.Services;
 using System.Collections.ObjectModel;
 using System.Windows;
@@ -36,6 +37,10 @@ namespace NiceDockCad.Dialogs
 
             PagesListBox.ItemsSource = _items;
             _ = LoadPagesAsync();
+
+            // ★ 与 AddPageDialog 一致：窗口首次绘制前同步居中到主窗口所在屏幕工作区中央，
+            //    用 SourceInitialized + 同步定位，消除 CenterWindow 异步导致的左上角闪现。
+            SourceInitialized += (s, e) => IconDialogHelper.CenterOnOwnerMonitorImmediate(this);
         }
 
         #region 横向滚动支持

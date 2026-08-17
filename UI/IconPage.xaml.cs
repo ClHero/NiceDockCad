@@ -571,6 +571,12 @@ namespace NiceDockCad.UI
                 // ★ Popup 关闭时取消正在进行的重命名（不保存）
                 if (_renameBox != null)
                     CancelRename();
+                // ★ 关闭时清除图标选中态并还原「选中加高」按钮的瞬时视觉（固定高度/ZIndex/ScrollViewer 高度）。
+                //    原因：IconPage 仅隐藏不销毁，鼠标移出后再次打开时若文件夹无变化，SilentRefreshAsync 不会重建图标网格，
+                //    上一颗被 GrowSelectedButton 加高/置顶的按钮会被原样复用，处于不正常布局态导致该图标不可见，需刷新才重现。
+                //    在此复位可保证再次打开是干净状态。
+                if (_selectedIcon != null)
+                    DeselectAll();
             };
 
             OwnerButton.Unloaded += (s, e) => Dispose();

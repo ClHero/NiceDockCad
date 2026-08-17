@@ -257,21 +257,36 @@ namespace NiceDockCad.Core.Helpers
         // ==================== 窗口居中 ====================
 
         /// <summary>
-        /// 将窗口居中显示在工作区中央。
+        /// 将窗口同步居中到「主窗口（Owner）所在屏幕的工作区中央」，并在首次绘制前完成，
+        /// 彻底消除「先出现在左上角、再跳到中间」的闪烁。
         /// <para>
-        /// 多显示器：以宿主窗口（Owner，通常为主界面）所在屏幕的工作区居中，
-        /// 而非固定的主屏工作区；无宿主时回退主界面、再无则主屏，单屏行为与此前一致。
+        /// 必须在 <see cref="Window.SourceInitialized"/> 中调用：此时窗口已获得句柄但尚未绘制第一帧。
+        /// 方法内部强制一次同步布局（UpdateLayout）以取得真实渲染尺寸（含 SizeToContent=Height 的自适应高度），
+        /// 再直接设置 Left/Top，无需等待异步 Render 调度。
         /// </para>
         /// </summary>
-        public static void CenterWindow(Window window)
+        public static void CenterOnOwnerMonitorImmediate(Window window)
         {
-            window.Dispatcher.InvokeAsync(() =>
-            {
-                var anchor = window.Owner ?? Application.Current?.MainWindow;
-                var workArea = MonitorService.Default.GetWorkAreaForWindow(anchor);
-                window.Left = (workArea.Width - window.ActualWidth) / 2 + workArea.Left;
-                window.Top = (workArea.Height - window.ActualHeight) / 2 + workArea.Top;
-            }, DispatcherPriority.Render);
+            var anchor = window.Owner ?? Application.Current?.MainWindow;
+            var workArea = MonitorService.Default.GetWorkAreaForWindow(anchor);
+
+            // 尺寸约束（与 AddPageDialog 一致）：避免小屏上超出工作区
+            window.MaxHeight = workArea.Height * 0.85;
+            window.MaxWidth = workArea.Width * 0.9;
+
+            // 强制同步布局，使 ActualWidth/ActualHeight 此刻即为真实渲染尺寸
+            // （SizeToContent=Height 的窗口高度也由此得到，无需读取 NaN 的 Height）
+            window.UpdateLayout();
+
+            double w = window.ActualWidth > 0
+                ? window.ActualWidth
+                : (double.IsNaN(window.Width) ? window.DesiredSize.Width : window.Width);
+            double h = window.ActualHeight > 0
+                ? window.ActualHeight
+                : (double.IsNaN(window.Height) ? window.DesiredSize.Height : window.Height);
+
+            window.Left = (workArea.Width - w) / 2 + workArea.Left;
+            window.Top = (workArea.Height - h) / 2 + workArea.Top;
         }
 
         // ==================== 图标对话框通用交互 ====================

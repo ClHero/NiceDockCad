@@ -4,7 +4,7 @@
         xmlns:help="clr-namespace:NiceDockCad.Help"
         Title="设置"
         Width="480" Height="520"
-        WindowStartupLocation="CenterOwner"
+        WindowStartupLocation="Manual"
         ResizeMode="NoResize"
         Topmost="True"
         Background="{DynamicResource SkinDialogBackground}">

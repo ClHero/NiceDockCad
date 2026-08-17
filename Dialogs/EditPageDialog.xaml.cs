@@ -23,17 +23,14 @@ namespace NiceDockCad.Dialogs
             _originalMeta = pageMeta;
             _pageManager = new PageManagerService(new JsonConfigService());
             _iconState.SelectedIconPath = pageMeta.ButtonIconPath;
-            Loaded += Dialog_Loaded;
+            // 首次绘制前同步居中到主界面所在屏幕工作区中央（与 AddPageDialog 一致，避免左上角闪现）
+            SourceInitialized += (s, e) => IconDialogHelper.CenterOnOwnerMonitorImmediate(this);
             // 初始化表单值为现有PageMeta的内容
             InputTitle.Text = pageMeta.Title;
             InputFolder.Text = pageMeta.FolderPath;
             IconDialogHelper.LoadBuiltinIcons(BuiltinIconsPanel, BuiltinIcon_Click);
             IconDialogHelper.LoadExternalIcons(BuiltinIconsPanel, ExternalSavedIcon_Click);
             UpdatePreview();
-        }
-        private void Dialog_Loaded(object sender, RoutedEventArgs e)
-        {
-            IconDialogHelper.CenterWindow(this);
         }
         #region 复用AddPageDialog的现有逻辑（无修改，仅适配编辑场景）
         /// <summary>
