@@ -1,6 +1,6 @@
 # NiceDockCad 说明
 
-> 当前版本：**v1.0.2**
+> 当前版本：**v1.0.3**
 > 前往 [Releases 页面](https://github.com/ClHero/NiceDockCad/releases/latest) 下载最新版本。
 > 本程序为个人开源项目，未做商业代码签名，Windows 可能提示安全警告，点击'仍要运行'即可，源码完全公开透明。
 > 一款基于 .NET 8 的 Windows 桌面停靠栏（Dock）应用：可在屏幕四边停靠，按页面（Page）组织图标，
@@ -26,7 +26,7 @@ NiceDockCad/
 ├─ App.xaml / App.xaml.cs            # 应用入口：资源字典、皮肤初始化、启动
 ├─ MainWindow.xaml / MainWindow.xaml.cs  # 主窗口（停靠栏容器）：组装所有服务、事件路由、多屏定位入口
 ├─ AssemblyInfo.cs                   # WPF 主题资源定位程序集特性
-├─ NiceDockCad.csproj / .sln         # 工程与解决方案（含 <Version>1.0.2</Version>）
+├─ NiceDockCad.csproj / .sln         # 工程与解决方案（含 <Version>1.0.3</Version>）
 │
 ├─ Config/                           # 配置模型与数据访问
 │  ├─ AppConfig.cs                   # 应用配置模型（皮肤/缩放/多屏/热键/布局等）
@@ -189,7 +189,7 @@ NiceDockCad/
 
 ## 五、构建说明
 
-- 工程为 `WinExe` + `net8.0-windows`，需 Windows 环境；程序集版本见 `NiceDockCad.csproj` 的 `<Version>`（当前 `1.0.2`）。
+- 工程为 `WinExe` + `net8.0-windows`，需 Windows 环境；程序集版本见 `NiceDockCad.csproj` 的 `<Version>`（当前 `1.0.3`）。
 - `NiceDockCad.csproj` 的 `<DefaultItemExcludes>` 已排除历史遗留的 `bin_fix*`/`obj_fix*`/`bin_vfy*`/`obj_vfy*`/`bin*`/`obj*` 等临时构建目录（避免其 `.g.cs` 被 `**/*.cs` 重复编译报 CS0102/CS0111）。**请勿手动删除这些目录**，删除会导致增量/二次构建在某些沙箱钩子下报 MC1000；如需清理，可整体移入新目录或保留现状。
 - `Resources/**/*.png` 以 `EmbeddedResource` 嵌入程序集（单文件发布兼容），经 `Assembly.GetManifestResourceStream("NiceDockCad.Resources....")` 读取。
 - 调试期可开启 `Debug.WriteLine`（`[MainWindow]`/`[Drag]`/`[WindowPosition]`/`[Monitor]` 等标签）观察多屏决策屏/命中边/钳制边界。
@@ -198,6 +198,12 @@ NiceDockCad/
 ---
 
 ## 六、版本与更新记录
+
+### v1.0.3
+- **页面按钮拖拽排序**：主界面页面按钮支持长按（按住约 1 秒，图标内从下往上蓝色进度条充满即「可拖拽」）后拖拽重排，拖拽时按钮图标直接跟随鼠标、半透明显示，并显示蓝色停放指示线；松手后重排 `AppConfig.PagesOrder` 并实时持久化、无感刷新主界面（仅页面数 > 3 且未锁定主界面时启用）。
+  - 悬停高亮与拖拽选中态改用模板内专用 `SelectionRing` Border（画在按钮外围、不被裁切，且作为按钮子元素天然跟随变换、不参与命中测试），避免早期 Adorner 方案引发的窗口误拖拽与闪烁。
+  - 修复重排落点偏移（向后移动时整体错后一格）与拖拽过程中指示线插拔导致的界面抖动。
+- **版本标记**：`NiceDockCad.csproj` 的 `<Version>` / `<AssemblyVersion>` / `<FileVersion>` 由 `1.0.2` 提升至 `1.0.3`。
 
 ### v1.0.2
 - **图标选中视觉**：图标 `Button` 改用自定义 `ControlTemplate`，边框完全由代码控制；消除未选中 hover 有边框、选中后边框缩小的观感差异。
