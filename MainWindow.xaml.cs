@@ -116,6 +116,7 @@ namespace NiceDockCad
             {
                 OnPageEdited = OnPageEdited,
                 OnPageDeleted = OnPageDeleted,
+                OnPageReordered = async () => await RefreshMainContainerSeamlessAsync(),
                 OnAddPageClicked = async () =>
                 {
                     _appConfig = await _configService.LoadAppConfigAsync();

@@ -33,6 +33,11 @@ namespace NiceDockCad.Core.Services
         /// </summary>
         public Func<Task>? OnAddPageClicked { get; set; }
 
+        /// <summary>
+        /// 页面按钮拖拽排序完成后的刷新回调（实时保存顺序后重建主界面）
+        /// </summary>
+        public Func<Task>? OnPageReordered { get; set; }
+
         public MainUiBuilderService(
             IConfigService configService,
             LogoService logoService,
@@ -73,7 +78,8 @@ namespace NiceDockCad.Core.Services
                     appConfig.PageButtonSize,
                     _layoutCache,
                     OnPageEdited!,
-                    OnPageDeleted!);
+                    OnPageDeleted!,
+                    OnPageReordered);
 
                 if (btn != null)
                     children.Add(btn);

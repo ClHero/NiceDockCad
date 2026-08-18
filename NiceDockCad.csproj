@@ -24,7 +24,7 @@
        注意：当前配置（如 obj/Release）的 .g.cs 由 WPF 标记编译目标经 GeneratedCompile 显式加入，
        不受此排除影响，仍能正常参与编译。 -->
   <PropertyGroup>
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;obj_mm\**;obj_mm2\**;obj_mm3\**;obj_vfy\**;obj_vfy3\**;obj_vfy4\**;obj_vfy5\**;obj_vfy6\**;obj_vfy7\**;obj_vfy8\**;obj_vfy9\**;obj_vfy10\**;obj_vfy11\**;obj_vfy12\**;obj_vfy13\**;obj_vfy14\**;obj_vfy15\**;obj_vfy16\**;obj_fix*\**;obj_pub*\**;bin_temp\**;bin_mm\**;bin_mm2\**;bin_mm3\**;bin_vfy\**;bin_vfy3\**;bin_vfy4\**;bin_vfy5\**;bin_vfy6\**;bin_vfy7\**;bin_vfy8\**;bin_vfy9\**;bin_vfy10\**;bin_vfy11\**;bin_vfy12\**;bin_vfy13\**;bin_vfy14\**;bin_vfy15\**;bin_vfy16\**;bin_fix*\**;bin_pub*\**;publish*\**;bin\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;obj_mm\**;obj_mm2\**;obj_mm3\**;obj_vfy\**;obj_vfy*\**;obj_fix*\**;obj_pub*\**;bin_temp\**;bin_mm\**;bin_mm2\**;bin_mm3\**;bin_vfy\**;bin_vfy*\**;bin_fix*\**;bin_pub*\**;publish*\**;bin\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <!-- 移除WinForms和Drawing的全局隐式using，避免与WPF同名类型冲突 -->

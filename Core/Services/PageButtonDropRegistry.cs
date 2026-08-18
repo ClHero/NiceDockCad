@@ -27,14 +27,12 @@ namespace NiceDockCad.Core.Services
             public Action<string[]>? OnFilesDropped;
             /// <summary>原始背景画刷（用于高亮恢复）</summary>
             public Brush? OriginalBg;
-            /// <summary>原始边框画刷</summary>
-            public Brush? OriginalBorder;
-            /// <summary>原始边框厚度</summary>
-            public Thickness OriginalBorderThickness;
             /// <summary>原始 RenderTransform（用于缩放恢复）</summary>
             public Transform? OriginalRenderTransform;
             /// <summary>原始 RenderTransformOrigin</summary>
             public Point OriginalRenderTransformOrigin;
+            /// <summary>外围选中环 Border（模板内元素，向外留白绘制完整蓝环，不被 ClipToBounds 裁切）</summary>
+            public Border? SelectionRing;
         }
 
         private static readonly List<Entry> _entries = new();
@@ -43,9 +41,10 @@ namespace NiceDockCad.Core.Services
         /// <summary>拖拽悬停时的高亮画刷</summary>
         private static readonly SolidColorBrush HighlightBg =
             new SolidColorBrush(Color.FromArgb(0x50, 0x40, 0xA0, 0xFF));
-        /// <summary>拖拽悬停时的边框画刷</summary>
-        private static readonly SolidColorBrush HighlightBorder =
-            new SolidColorBrush(Color.FromArgb(0xCC, 0x40, 0xA0, 0xFF));
+        /// <summary>外围选中环线宽（像素）</summary>
+        private const double RingThickness = 2.5;
+        /// <summary>外围选中环颜色（蓝色，与拖拽指示线/进度条一致）</summary>
+        private static readonly Color RingColor = Color.FromRgb(0x33, 0x99, 0xFF);
 
         /// <summary>
         /// 注册一个页面按钮为拖放目标。
@@ -72,8 +71,6 @@ namespace NiceDockCad.Core.Services
                 // 记录原始外观（用于高亮恢复）
                 // 注意：Button 的 Background 可能在模板内部，这里记录 Button 自身的属性
                 entry.OriginalBg = btn.Background;
-                entry.OriginalBorder = btn.BorderBrush;
-                entry.OriginalBorderThickness = btn.BorderThickness;
                 entry.OriginalRenderTransform = btn.RenderTransform;
                 entry.OriginalRenderTransformOrigin = btn.RenderTransformOrigin;
 
@@ -159,6 +156,11 @@ namespace NiceDockCad.Core.Services
         /// </summary>
         public static void SetHighlight(string pageId, bool highlight)
         {
+            // 页面按钮处于「按住进入拖拽候选/拖拽中」时，禁止改写其 RenderTransform，
+            // 否则会覆盖 PageButtonDragService 的 TransformGroup（含图标跟随位移），导致拖拽时按钮原地不动。
+            if (PageButtonDragService.IsDragModeActive || PageButtonDragService.IsArming)
+                return;
+
             lock (_lock)
             {
                 var entry = _entries.Find(e => e.PageId == pageId);
@@ -169,22 +171,19 @@ namespace NiceDockCad.Core.Services
                     if (highlight)
                     {
                         entry.Button.Background = HighlightBg;
-                        entry.Button.BorderBrush = HighlightBorder;
-                        entry.Button.BorderThickness = new Thickness(2.5);
-
-                        // 放大10%，以按钮中心为原点
+                        // 放大10%（以按钮中心为原点）；选中环由 SetRingVisual 在外围 Border 绘制，不会被 ClipToBounds 裁切
                         entry.Button.RenderTransformOrigin = new Point(0.5, 0.5);
                         entry.Button.RenderTransform = new ScaleTransform(1.1, 1.1);
+                        SetRingVisual(entry, true);
                     }
                     else
                     {
                         entry.Button.Background = entry.OriginalBg;
-                        entry.Button.BorderBrush = entry.OriginalBorder;
-                        entry.Button.BorderThickness = entry.OriginalBorderThickness;
 
                         // 恢复原始变换
                         entry.Button.RenderTransform = entry.OriginalRenderTransform;
                         entry.Button.RenderTransformOrigin = entry.OriginalRenderTransformOrigin;
+                        SetRingVisual(entry, false);
                     }
                 }
                 catch (Exception ex)
@@ -206,14 +205,109 @@ namespace NiceDockCad.Core.Services
                     try
                     {
                         entry.Button.Background = entry.OriginalBg;
-                        entry.Button.BorderBrush = entry.OriginalBorder;
-                        entry.Button.BorderThickness = entry.OriginalBorderThickness;
                         entry.Button.RenderTransform = entry.OriginalRenderTransform;
                         entry.Button.RenderTransformOrigin = entry.OriginalRenderTransformOrigin;
+                        SetRingVisual(entry, false);
                     }
                     catch { }
                 }
             }
         }
+
+        #region 外围选中环（模板内 Border，替代会被 ClipToBounds 裁切的内边框）
+        /// <summary>
+        /// 显示/隐藏某页面按钮的外围选中环（模板内 SelectionRing Border，向外留白绘制完整蓝环）。
+        /// 该 Border 是按钮子元素，天然跟随按钮的 RenderTransform（含悬停放大/拖拽平移），
+        /// 且 IsHitTestVisible=false 不影响命中测试（不会误触发主窗口拖拽）。
+        /// </summary>
+        private static void SetRingVisual(Entry entry, bool show)
+        {
+            var ring = entry.SelectionRing ??= FindSelectionRing(entry.Button);
+            if (ring == null) return;
+            if (show)
+            {
+                ring.BorderBrush = new SolidColorBrush(RingColor);
+                ring.BorderThickness = new Thickness(RingThickness);
+            }
+            else
+            {
+                ring.BorderBrush = Brushes.Transparent;
+                ring.BorderThickness = new Thickness(0);
+            }
+        }
+
+        /// <summary>
+        /// 从按钮模板中获取外围选中环 Border（首次访问时缓存到 entry.SelectionRing）。
+        /// </summary>
+        private static Border? FindSelectionRing(Button btn)
+        {
+            try { return btn.Template?.FindName("SelectionRing", btn) as Border; }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// 确保某页面按钮显示外围选中环（拖拽开始/悬停时调用，不受 IsDragModeActive 抑制）。
+        /// </summary>
+        public static void EnsureRing(string pageId)
+        {
+            lock (_lock)
+            {
+                var entry = _entries.Find(e => e.PageId == pageId);
+                if (entry != null) SetRingVisual(entry, true);
+            }
+        }
+
+        /// <summary>
+        /// 移除某页面按钮的外围选中环（拖拽结束/取消时调用，不受 IsDragModeActive 抑制）。
+        /// </summary>
+        public static void HideRing(string pageId)
+        {
+            lock (_lock)
+            {
+                var entry = _entries.Find(e => e.PageId == pageId);
+                if (entry != null) SetRingVisual(entry, false);
+            }
+        }
+
+        /// <summary>
+        /// 仅清除悬停视觉残留（背景色），不改写 RenderTransform——
+        /// 拖拽服务需自行管理变换（TransformGroup 含跟随位移），此处不应覆盖它。
+        /// 选中环保留（拖拽中仍需显示，且由拖拽服务的 TransformGroup 接管变换使其跟随）。
+        /// </summary>
+        public static void ClearHighlightVisual(string pageId)
+        {
+            lock (_lock)
+            {
+                var entry = _entries.Find(e => e.PageId == pageId);
+                if (entry == null) return;
+                try
+                {
+                    entry.Button.Background = entry.OriginalBg;
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>
+        /// 完整还原某页面按钮的原始外观（背景 + 变换 Origin）。
+        /// 注意：不强制重置 RenderTransform 为 OriginalRenderTransform，以免破坏拖拽服务的 TransformGroup；
+        /// 变换由拖拽服务按状态自行复位。
+        /// </summary>
+        public static void RestoreOriginal(string pageId)
+        {
+            lock (_lock)
+            {
+                var entry = _entries.Find(e => e.PageId == pageId);
+                if (entry == null) return;
+                try
+                {
+                    entry.Button.Background = entry.OriginalBg;
+                    entry.Button.RenderTransformOrigin = new Point(0.5, 0.5);
+                    SetRingVisual(entry, false);
+                }
+                catch { }
+            }
+        }
+        #endregion
     }
 }

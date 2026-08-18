@@ -136,7 +136,8 @@ namespace NiceDockCad.Core.Helpers
             ButtonSize buttonSize,
             LayoutCacheService? layoutCache = null,
             Func<PageMeta, Task>? onEdited = null,
-            Func<Task>? onDeleted = null)
+            Func<Task>? onDeleted = null,
+            Func<Task>? onReordered = null)
         {
             try
             {
@@ -156,6 +157,8 @@ namespace NiceDockCad.Core.Helpers
                 // 绑定悬停逻辑（自动检测无效缓存）
                 BindHoverEvents(btn, pageMeta, configService, appConfig, layoutCache);
 
+                // ★ 页面按钮拖拽排序：长按 3 秒（且页面数 > 3、未锁定）后可拖拽，松手实时保存顺序
+                PageButtonDragService.Attach(btn, appConfig, configService, onReordered);
 
                 return btn;
             }
@@ -272,8 +275,24 @@ namespace NiceDockCad.Core.Helpers
             contentPresenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
             mainBorder.AppendChild(contentPresenter);
 
+            // 选中环层（最顶层，不被 Clip，向外留 4px 画完整蓝色选中环）。
+            // 该 Border 不参与命中测试，且作为按钮子元素，天然跟随按钮的 RenderTransform（含悬停放大/拖拽平移）。
+            var selectionRing = new FrameworkElementFactory(typeof(Border), "SelectionRing");
+            selectionRing.SetValue(Border.MarginProperty, new Thickness(-4));
+            selectionRing.SetValue(Border.WidthProperty, btnSize);
+            selectionRing.SetValue(Border.HeightProperty, btnSize);
+            selectionRing.SetValue(Border.CornerRadiusProperty, new CornerRadius(r + 4));
+            selectionRing.SetValue(Border.BorderThicknessProperty, new Thickness(0));
+            selectionRing.SetValue(Border.BorderBrushProperty, Brushes.Transparent);
+            selectionRing.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            selectionRing.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            selectionRing.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
+            selectionRing.SetValue(Border.IsHitTestVisibleProperty, false);
+            selectionRing.SetValue(Border.ClipToBoundsProperty, false);
+
             rootGrid.AppendChild(glowBorder);
             rootGrid.AppendChild(mainBorder);
+            rootGrid.AppendChild(selectionRing);
             template.VisualTree = rootGrid;
 
             // 注：悬停放大效果改由 BindHoverEvents 中的 PageButtonDropRegistry.SetHighlight 统一处理，
@@ -435,6 +454,10 @@ namespace NiceDockCad.Core.Helpers
             btn.MouseEnter += (s, e) =>
             {
                 if (MainWindow.IsRefreshing)
+                    return;
+
+                // 正在拖拽页面按钮（含按住候选阶段）时，抑制其它 IconPage 弹出（避免拖过其它按钮时乱开弹窗）
+                if (PageButtonDragService.IsDraggingActive || PageButtonDragService.IsArming)
                     return;
 
                 // 悬停放大10% + 蓝色高亮，与"拖拽图标进入页面按钮"表现形式完全一致
