@@ -2,6 +2,7 @@ using NiceDockCad.Config;
 using NiceDockCad.Core.Helpers;
 using System.IO;
 using System.Text.Json;
+using System.Windows;
 
 namespace NiceDockCad.Core.Services
 {
@@ -15,11 +16,7 @@ namespace NiceDockCad.Core.Services
         private LayoutCache _cache = new();
         private readonly object _lock = new();
 
-        // 尺寸常量（与IconPage代码中保持一致）
-        private const double RootPadding = 20;
-        private const double IconItemSizeBase = 80;
-        private const double HeaderAreaHeight = 34;
-        private const double ApproxScrollBarWidth = 17; // 系统垂直滚动条近似宽度
+        // 尺寸常量与公式统一由 IconPageMetrics 提供，本类不再各存一份
 
         public LayoutCacheService(IConfigService configService)
         {
@@ -68,24 +65,17 @@ namespace NiceDockCad.Core.Services
 
         #region 尺寸计算（纯公式，零UI元素）
         /// <summary>
-        /// 根据配置公式计算 IconPage 尺寸（DIP）
+        /// 根据配置公式计算 IconPage 尺寸（DIP）。
+        /// 委托给 <see cref="IconPageMetrics"/>，与 IconPage 实际渲染使用同一套常量与公式。
         /// </summary>
-        public (double width, double height) CalculatePageSize(AppConfig config, int iconCount)
-        {
-            double scale = config.IconScale <= 0 ? 1.0 : config.IconScale;
-            double itemSize = IconItemSizeBase * scale;
-
-            // IconPage固定6列，宽度固定（含滚动条预留）
-            double width = RootPadding * 2 + 6 * itemSize + ApproxScrollBarWidth;
-            double height = RootPadding * 2 + HeaderAreaHeight + 6 * itemSize;
-
-            return (width, height);
-        }
+        public (double width, double height) CalculatePageSize(AppConfig config)
+            => IconPageMetrics.Calculate(config, SystemParameters.VerticalScrollBarWidth);
 
         /// <summary>
-        /// 后台预计算所有页面尺寸，不阻塞UI
+        /// 后台预计算所有页面尺寸，不阻塞UI。
+        /// 弹窗高度固定为 6 行（超出滚动），与页面内图标数量无关，故无需传入 iconCounts。
         /// </summary>
-        public async Task RecalculateAllAsync(AppConfig config, Dictionary<string, int> iconCounts)
+        public async Task RecalculateAllAsync(AppConfig config)
         {
             bool changed = false;
             foreach (var pageId in config.PagesOrder)
@@ -93,8 +83,7 @@ namespace NiceDockCad.Core.Services
                 if (_cache.Pages.ContainsKey(pageId) && _cache.Pages[pageId].IsMeasured)
                     continue;
 
-                int count = iconCounts.TryGetValue(pageId, out var c) ? c : 0;
-                var (w, h) = CalculatePageSize(config, count);
+                var (w, h) = CalculatePageSize(config);
 
                 if (!_cache.Pages.ContainsKey(pageId))
                     _cache.Pages[pageId] = new PageLayoutCache();

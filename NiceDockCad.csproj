@@ -3,9 +3,10 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
-	  <Version>1.0.3</Version>
-	  <AssemblyVersion>1.0.3.0</AssemblyVersion>
-	  <FileVersion>1.0.3.0</FileVersion>
+    <!-- ★ 版本号唯一来源：AssemblyVersion / FileVersion 由 SDK 从 Version 自动派生（补足 4 段），
+         运行时统一经 Core/Helpers/AppInfo.Version 读取（设置界面 / 反馈问卷 / 启动日志共用）。
+         升级版本只需改这一行。 -->
+	  <Version>1.0.4</Version>
 	  <PublishSingleFile>true</PublishSingleFile>
 	  <SelfContained>true</SelfContained>
 	  <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -20,11 +21,13 @@
     <ApplicationIcon>Resources\Main\logo.ico</ApplicationIcon>
   </PropertyGroup>
 
-  <!-- 排除历史遗留的临时/旧配置生成目录，避免其中的 .g.cs 被 **/*.cs 通配重复编译。
-       注意：当前配置（如 obj/Release）的 .g.cs 由 WPF 标记编译目标经 GeneratedCompile 显式加入，
-       不受此排除影响，仍能正常参与编译。 -->
+  <!-- 排除非标准的构建输出目录，避免其中的 .g.cs 被 **/*.cs 通配重复编译（CS0102/CS0111）。
+       历史上一度累积了 116 个 bin_*/obj_*/publish_* 目录，每新建一个都要往这里补一条规则，
+       现统一为三条通配，今后任何 *_ 后缀的临时输出目录都自动被排除。
+       标准 obj/ 与 bin/ 由 SDK 依据 BaseIntermediateOutputPath / BaseOutputPath 自行排除，无需在此声明。
+       NiceDockCad.Tests 是独立测试项目（位于本目录之下），必须排除，否则其源码会被本项目通配编译。 -->
   <PropertyGroup>
-    <DefaultItemExcludes>$(DefaultItemExcludes);obj\Debug\**;obj\Release\**;obj\VerifyBuild\**;obj_temp\**;obj_mm\**;obj_mm2\**;obj_mm3\**;obj_vfy\**;obj_vfy*\**;obj_fix*\**;obj_pub*\**;bin_temp\**;bin_mm\**;bin_mm2\**;bin_mm3\**;bin_vfy\**;bin_vfy*\**;bin_fix*\**;bin_pub*\**;publish*\**;bin\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);obj_*\**;bin_*\**;publish_*\**;NiceDockCad.Tests\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <!-- 移除WinForms和Drawing的全局隐式using，避免与WPF同名类型冲突 -->

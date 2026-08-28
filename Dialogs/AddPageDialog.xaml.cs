@@ -219,8 +219,7 @@ namespace NiceDockCad.Dialogs
                     Id = pageId,
                     Title = InputTitle.Text,
                     ButtonIconPath = _iconState.SelectedIconPath.TrimStart('/', '\\'),
-                    FolderPath = InputFolder.Text,
-                    CacheFilePath = $"page_{pageId}_cache.bin"
+                    FolderPath = InputFolder.Text
                 };
                 await _pageManager.CreatePageAsync(meta, _iconState.SelectedIconPath, _iconState.IsUsingBuiltinIcon, _iconState.CachedCroppedImage);
 

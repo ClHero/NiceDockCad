@@ -1,3 +1,4 @@
+using NiceDockCad.Core.Helpers;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -56,13 +57,7 @@ namespace NiceDockCad.Core.Services
         [DllImport("shell32.dll")]
         private static extern int SHGetDesktopFolder(out IShellFolder ppshf);
 
-        [DllImport("shell32.dll")]
-        private static extern int SHParseDisplayName(
-            [MarshalAs(UnmanagedType.LPWStr)] string pszName,
-            IntPtr pbc,
-            out IntPtr ppidl,
-            uint sfgaoIn,
-            out uint psfgaoOut);
+        // ★ SHParseDisplayName 统一取用 NativeMethods（本文件曾与 Core/Helpers/NativeMethods.cs 各存一份）
 
         [DllImport("user32.dll")]
         private static extern IntPtr CreatePopupMenu();
@@ -82,8 +77,8 @@ namespace NiceDockCad.Core.Services
             IntPtr hwnd,
             IntPtr lptpm);
 
-        [DllImport("shell32.dll")]
-        private static extern int SHGetMalloc(out IMalloc ppMalloc);
+        // ★ SHGetMalloc / IMalloc 统一取用 NativeMethods（本文件曾与 Core/Helpers/NativeMethods.cs 各存一份，
+        //   且本文件的 IMalloc 把 Alloc/GetSize 声明为 uint，64 位下存在截断风险；NativeMethods 版用 IntPtr 更准确）
 
         [DllImport("user32.dll")]
         private static extern int GetSystemMetrics(int nIndex);
@@ -269,32 +264,7 @@ namespace NiceDockCad.Core.Services
                 out IntPtr plResult);
         }
 
-        /// <summary>
-        /// IMalloc — COM 内存分配器，用于释放 Shell 分配的 PIDL
-        /// </summary>
-        [ComImport]
-        [Guid("00000002-0000-0000-C000-000000000046")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IMalloc
-        {
-            [PreserveSig]
-            IntPtr Alloc(uint cb);
-
-            [PreserveSig]
-            IntPtr Realloc(IntPtr pv, uint cb);
-
-            [PreserveSig]
-            void Free(IntPtr pv);
-
-            [PreserveSig]
-            uint GetSize(IntPtr pv);
-
-            [PreserveSig]
-            int DidAlloc(IntPtr pv);
-
-            [PreserveSig]
-            void HeapMinimize();
-        }
+        // ★ IMalloc 接口定义已移至 NativeMethods.IMalloc（与 SHGetMalloc 一并收拢）
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct STRRET
@@ -455,7 +425,7 @@ namespace NiceDockCad.Core.Services
             IContextMenu? contextMenu = null;
             IContextMenu2? contextMenu2 = null;
             IContextMenu3? contextMenu3 = null;
-            IMalloc? malloc = null;
+            NativeMethods.IMalloc? malloc = null;
             IntPtr pidlFolder = IntPtr.Zero;
             IntPtr pidlFile = IntPtr.Zero;
             IntPtr hMenu = IntPtr.Zero;
@@ -464,7 +434,7 @@ namespace NiceDockCad.Core.Services
             try
             {
                 // 1. 获取 IMalloc（COM 内存管理）
-                if (SHGetMalloc(out malloc) != 0 || malloc == null)
+                if (NativeMethods.SHGetMalloc(out malloc) != 0 || malloc == null)
                 {
                     Debug.WriteLine("[ShellContextMenu] 获取 IMalloc 失败");
                     return;
@@ -479,7 +449,7 @@ namespace NiceDockCad.Core.Services
 
                 // 3. 解析父文件夹 PIDL
                 string parentDir = Path.GetDirectoryName(filePath)!;
-                if (SHParseDisplayName(parentDir, IntPtr.Zero, out pidlFolder, 0, out _) != 0)
+                if (NativeMethods.SHParseDisplayName(parentDir, IntPtr.Zero, out pidlFolder, 0, out _) != 0)
                 {
                     Debug.WriteLine($"[ShellContextMenu] 解析父目录 PIDL 失败：{parentDir}");
                     return;

@@ -102,44 +102,61 @@ namespace NiceDockCad.Dialogs
             }
         }
 
+        // ★ 以下四个事件处理器是 async void：异常无法被调用方捕获，会直接冒到 Dispatcher 导致崩溃，
+        //   因此每个方法体内都必须自带 try-catch（MainWindow 与其余对话框的 async void 处理器此前均已具备）。
+
         private async void MoveUp_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is not Button btn || btn.Tag is not string id) return;
-            int index = _appConfig.PagesOrder.IndexOf(id);
-            if (index <= 0) return;
+            try
+            {
+                if (sender is not Button btn || btn.Tag is not string id) return;
+                int index = _appConfig.PagesOrder.IndexOf(id);
+                if (index <= 0) return;
 
-            _appConfig.PagesOrder.RemoveAt(index);
-            _appConfig.PagesOrder.Insert(index - 1, id);
-            await _configService.SaveAppConfigAsync(_appConfig);
-            RefreshListOrder();
-            PagesChanged?.Invoke();
+                _appConfig.PagesOrder.RemoveAt(index);
+                _appConfig.PagesOrder.Insert(index - 1, id);
+                await _configService.SaveAppConfigAsync(_appConfig);
+                RefreshListOrder();
+                PagesChanged?.Invoke();
 
-            var item = _items.FirstOrDefault(i => i.Id == id);
-            string title = item?.Title ?? string.Empty;
-            string label = string.IsNullOrEmpty(title) ? $"ID={id}" : $"「{title}」(ID={id})";
-            int newPos = _appConfig.PagesOrder.IndexOf(id) + 1;
-            AppLog.Action(LogCategory.Page,
-                $"上移页面 {label}｜新位置={newPos}/{_appConfig.PagesOrder.Count}");
+                var item = _items.FirstOrDefault(i => i.Id == id);
+                string title = item?.Title ?? string.Empty;
+                string label = string.IsNullOrEmpty(title) ? $"ID={id}" : $"「{title}」(ID={id})";
+                int newPos = _appConfig.PagesOrder.IndexOf(id) + 1;
+                AppLog.Action(LogCategory.Page,
+                    $"上移页面 {label}｜新位置={newPos}/{_appConfig.PagesOrder.Count}");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(LogCategory.Page, "上移页面失败", ex);
+            }
         }
 
         private async void MoveDown_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is not Button btn || btn.Tag is not string id) return;
-            int index = _appConfig.PagesOrder.IndexOf(id);
-            if (index < 0 || index >= _appConfig.PagesOrder.Count - 1) return;
+            try
+            {
+                if (sender is not Button btn || btn.Tag is not string id) return;
+                int index = _appConfig.PagesOrder.IndexOf(id);
+                if (index < 0 || index >= _appConfig.PagesOrder.Count - 1) return;
 
-            _appConfig.PagesOrder.RemoveAt(index);
-            _appConfig.PagesOrder.Insert(index + 1, id);
-            await _configService.SaveAppConfigAsync(_appConfig);
-            RefreshListOrder();
-            PagesChanged?.Invoke();
+                _appConfig.PagesOrder.RemoveAt(index);
+                _appConfig.PagesOrder.Insert(index + 1, id);
+                await _configService.SaveAppConfigAsync(_appConfig);
+                RefreshListOrder();
+                PagesChanged?.Invoke();
 
-            var item = _items.FirstOrDefault(i => i.Id == id);
-            string title = item?.Title ?? string.Empty;
-            string label = string.IsNullOrEmpty(title) ? $"ID={id}" : $"「{title}」(ID={id})";
-            int newPos = _appConfig.PagesOrder.IndexOf(id) + 1;
-            AppLog.Action(LogCategory.Page,
-                $"下移页面 {label}｜新位置={newPos}/{_appConfig.PagesOrder.Count}");
+                var item = _items.FirstOrDefault(i => i.Id == id);
+                string title = item?.Title ?? string.Empty;
+                string label = string.IsNullOrEmpty(title) ? $"ID={id}" : $"「{title}」(ID={id})";
+                int newPos = _appConfig.PagesOrder.IndexOf(id) + 1;
+                AppLog.Action(LogCategory.Page,
+                    $"下移页面 {label}｜新位置={newPos}/{_appConfig.PagesOrder.Count}");
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(LogCategory.Page, "下移页面失败", ex);
+            }
         }
 
         private void RefreshListOrder()
@@ -157,48 +174,50 @@ namespace NiceDockCad.Dialogs
 
         private async void Edit_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is not Button btn || btn.Tag is not string id) return;
-            var meta = await _configService.LoadPageMetaAsync(id);
-            if (meta == null) return;
-            string oldTitle = meta.Title;
-
-            var dialog = new EditPageDialog(meta);
-            dialog.Owner = this;
-            if (dialog.ShowDialog() == true && dialog.IsConfirmed && dialog.UpdatedPage != null)
+            try
             {
-                await _configService.SavePageMetaAsync(dialog.UpdatedPage);
-                await LoadPagesAsync();
-                PagesChanged?.Invoke();
-                AppLog.Action(LogCategory.Page,
-                    $"修改页面属性｜ID={id}｜旧标题={oldTitle}｜新标题={dialog.UpdatedPage.Title}｜文件夹={dialog.UpdatedPage.FolderPath}");
+                if (sender is not Button btn || btn.Tag is not string id) return;
+                var meta = await _configService.LoadPageMetaAsync(id);
+                if (meta == null) return;
+                string oldTitle = meta.Title;
+
+                var dialog = new EditPageDialog(meta);
+                dialog.Owner = this;
+                if (dialog.ShowDialog() == true && dialog.IsConfirmed && dialog.UpdatedPage != null)
+                {
+                    await _configService.SavePageMetaAsync(dialog.UpdatedPage);
+                    await LoadPagesAsync();
+                    PagesChanged?.Invoke();
+                    AppLog.Action(LogCategory.Page,
+                        $"修改页面属性｜ID={id}｜旧标题={oldTitle}｜新标题={dialog.UpdatedPage.Title}｜文件夹={dialog.UpdatedPage.FolderPath}");
+                }
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(LogCategory.Page, "编辑页面失败", ex);
             }
         }
 
         private async void Delete_Click(object sender, RoutedEventArgs e)
         {
-            if (sender is not Button btn || btn.Tag is not string id) return;
-
-            // 获取页面标题用于确认提示（与 ButtonBuilder.HandleDeleteClick 一致）
-            var meta = await _configService.LoadPageMetaAsync(id);
-            string title = meta?.Title ?? id;
-
-            bool confirm = ConfirmDialog.Show(
-                "确认删除",
-                $"确定删除该页面吗？删除后无法恢复。");
-
-            if (!confirm) return;
-
-            // 统一使用 PageManagerService 执行删除（与主界面右键删除共用同一逻辑）
-            var manager = new PageManagerService(_configService);
-            bool success = await manager.DeletePageAsync(id);
-
-            if (success)
+            try
             {
+                if (sender is not Button btn || btn.Tag is not string id) return;
+
+                // 统一走 PageManagerService 的带确认删除入口（与主界面右键删除共用同一逻辑，
+                // 确认框会带上页面标题，让用户明确知道删的是哪一个）
+                var manager = new PageManagerService(_configService);
+                if (!await manager.DeletePageWithConfirmAsync(id)) return;
+
                 // 同步内存中的 AppConfig（与 MainWindow 共享同一对象引用，无需重新从文件加载）
                 _appConfig.PagesOrder.Remove(id);
                 _iconCache.ClearAllCache();
                 await LoadPagesAsync();
                 PagesChanged?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(LogCategory.Page, "删除页面失败", ex);
             }
         }
 

@@ -370,7 +370,7 @@ namespace NiceDockCad.Core.Services
             UpdateProgressBar(state, 1.0);
 
             // 关闭该页已打开的 IconPage，避免遮挡
-            if (IconCacheManager.PageInstances.TryGetValue(state.PageId, out var page))
+            if (IconPageRegistry.Shared.TryGetValue(state.PageId, out var page))
                 page.IsOpen = false;
         }
 

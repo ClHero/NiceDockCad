@@ -71,8 +71,8 @@ namespace NiceDockCad.Dialogs
             _iconCache = iconCache;
             _logger = logger;
 
-            // 显示真实程序版本（与反馈问卷 q5 参数同一来源；XAML 默认 "1.0.0" 仅为占位）
-            VersionText.Text = GetAppVersion();
+            // 显示真实程序版本（与反馈问卷 q5 参数同一来源，统一经 AppInfo.Version 读取；XAML 默认 "1.0.0" 仅为占位）
+            VersionText.Text = AppInfo.Version;
 
             // 打赏选项卡：加载默认二维码（微信 6.6 元）
             UpdatePayQr();
@@ -534,8 +534,16 @@ namespace NiceDockCad.Dialogs
 
         private async void SaveAndNotify()
         {
-            await _configService.SaveAppConfigAsync(_config);
-            SettingsChanged?.Invoke();
+            // async void：异常无法被调用方捕获，会直接冒到 Dispatcher，故自带 try-catch
+            try
+            {
+                await _configService.SaveAppConfigAsync(_config);
+                SettingsChanged?.Invoke();
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("保存设置失败", ex);
+            }
         }
 
         private void OpenLogBtn_Click(object sender, RoutedEventArgs e)
@@ -554,6 +562,30 @@ namespace NiceDockCad.Dialogs
         }
 
         /// <summary>
+        /// 检查更新：用系统默认浏览器打开项目主页（GitHub Releases 页）。
+        /// 注意：.NET Core 下打开 URL 必须 UseShellExecute=true，否则会抛 Win32Exception。
+        /// </summary>
+        private void CheckUpdateBtn_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                const string repoUrl = "https://github.com/ClHero/NiceDockCad";
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = repoUrl,
+                    UseShellExecute = true
+                });
+                _logger.Action(LogCategory.Settings,
+                    $"点击检查更新｜当前版本={AppInfo.Version}｜打开 {repoUrl}");
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("打开项目主页失败", ex);
+                ConfirmDialog.Show("错误", $"打开项目主页失败：{ex.Message}", showCancel: false);
+            }
+        }
+
+        /// <summary>
         /// 提交反馈：用系统默认浏览器打开腾讯问卷，并利用问卷 URL 参数预填
         /// q5=程序版本、q6=系统版本（版本不写死，动态读取程序集版本）。
         /// 问卷内的「返回官网」/提交后跳转等链接由浏览器自身以新标签/新窗口处理，应用内不干预。
@@ -562,7 +594,7 @@ namespace NiceDockCad.Dialogs
         {
             try
             {
-                string version = GetAppVersion();
+                string version = AppInfo.Version;
                 string osVer = Environment.OSVersion.VersionString;
                 // q5 是“程序版本”，q6 是“系统版本”
                 string url = $"https://wj.qq.com/s2/27551193/685u/?q5={Uri.EscapeDataString(version)}&q6={Uri.EscapeDataString(osVer)}";
@@ -578,19 +610,8 @@ namespace NiceDockCad.Dialogs
             }
         }
 
-        /// <summary>
-        /// 读取程序集版本号（与 MainWindow 启动日志同一来源，不写死）。
-        /// 注：app.json（AppConfig）中并无“程序版本”字段，仅有配置格式版本 ConfigVersion。
-        /// </summary>
-        private static string GetAppVersion()
-        {
-            try
-            {
-                var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-                return ver?.ToString() ?? "未知";
-            }
-            catch { return "未知"; }
-        }
+        // ★ 版本号读取已统一到 Core/Helpers/AppInfo.Version（csproj 的 <Version> 是唯一来源），
+        //   设置界面 / 反馈问卷 q5 / 启动日志三处显示一致，无需各自维护。
 
         // ==================== 打赏 ====================
 
@@ -706,15 +727,16 @@ namespace NiceDockCad.Dialogs
             }
         }
 
-        private void CloseBtn_Click(object sender, RoutedEventArgs e)
+        private async void CloseBtn_Click(object sender, RoutedEventArgs e)
         {
-            // 关闭前：如果防抖定时器还有待保存内容，立即停止定时器并同步保存
+            // 关闭前：如果防抖定时器还有待保存内容，立即停止定时器并保存。
+            // 用 await 而非 GetAwaiter().GetResult()——后者会在 UI 同步上下文上阻塞，有死锁风险。
             if (_saveDebounceTimer.IsEnabled)
             {
                 _saveDebounceTimer.Stop();
                 try
                 {
-                    _configService.SaveAppConfigAsync(_config).GetAwaiter().GetResult();
+                    await _configService.SaveAppConfigAsync(_config);
                 }
                 catch (Exception ex)
                 {

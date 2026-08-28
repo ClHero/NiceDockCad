@@ -288,6 +288,10 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="版本：" Foreground="{DynamicResource SkinDialogMutedForeground}"/>
                         <TextBlock x:Name="VersionText" Text="1.0.0" Foreground="{DynamicResource SkinDialogMutedForeground}"/>
+                        <Button x:Name="CheckUpdateBtn" Content="检查更新"
+                                Margin="16,0,0,0" Padding="10,3"
+                                Click="CheckUpdateBtn_Click"
+                                ToolTip="打开项目主页（GitHub），查看是否有新版本"/>
                     </StackPanel>
                 </StackPanel>
             </TabItem>

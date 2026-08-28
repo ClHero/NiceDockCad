@@ -22,8 +22,6 @@ namespace NiceDockCad
         // 核心服务
         private readonly IConfigService _configService;
         private readonly LogoService _logoService;
-        private readonly FolderScanService _folderScanService;
-        private readonly IconExtractService _iconExtractService;
         private readonly IconCacheService _iconCacheService;
         private readonly LoggerService _loggerService;
         private readonly TrayIconService _trayService;
@@ -58,10 +56,8 @@ namespace NiceDockCad
 
             // 初始化基础服务
             _configService = new JsonConfigService();
-            _folderScanService = new FolderScanService();
-            _iconExtractService = new IconExtractService();
             _logoService = new LogoService(_configService);
-            _iconCacheService = new IconCacheService(_configService, _folderScanService, _iconExtractService);
+            _iconCacheService = new IconCacheService(_configService);
             _loggerService = new LoggerService(_configService.GetLogFolderPath());
             // ★ 绑定全局日志门面，使无法注入 LoggerService 的服务类（PageManagerService/IconPage/ButtonBuilder…）也能记录操作
             AppLog.Initialize(_loggerService);
@@ -231,7 +227,7 @@ namespace NiceDockCad
 
                 // 会话横幅：一天内多次启动时便于分段，同时快照关键配置，便于复现问题
                 _loggerService.LogSessionStart(
-                    $"程序启动｜版本={GetAppVersion()}｜页面数={_appConfig.PagesOrder.Count}" +
+                    $"程序启动｜版本={AppInfo.Version}｜页面数={_appConfig.PagesOrder.Count}" +
                     $"｜皮肤={SkinCatalog.FindById(_appConfig.ActiveSkinId).Name}" +
                     $"｜锁定={(_appConfig.IsLocked ? "是" : "否")}｜缩放={_appConfig.IconScale:0.##}" +
                     $"｜开机自启={(_appConfig.AutoStart ? "是" : "否")}｜配置目录={_configService.GetConfigFolderPath()}");
@@ -291,18 +287,7 @@ namespace NiceDockCad
             }
         }
 
-        /// <summary>
-        /// 读取程序集版本号（写入启动日志，便于区分不同构建产生的问题）
-        /// </summary>
-        private static string GetAppVersion()
-        {
-            try
-            {
-                var ver = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version;
-                return ver?.ToString() ?? "未知";
-            }
-            catch { return "未知"; }
-        }
+        // ★ 版本号读取已统一到 Core/Helpers/AppInfo.Version（csproj 的 <Version> 是唯一来源）
 
         /// <summary>
         /// 根据当前位置计算初始布局方向
@@ -423,8 +408,12 @@ namespace NiceDockCad
                 _appConfig.WindowLeft = Left;
                 _appConfig.WindowTop = Top;
 
-                // 保存位置到配置文件
-                await _configService.SaveAppConfigAsync(_appConfig);
+                // 若排列方向变化，下面会触发重排并在重排结束后再保存一次（保存的是锚点还原后的最终位置），
+                // 此处跳过首次保存，避免同一次拖拽动作连续写两遍盘。
+                // ★ 条件必须与下方的重排判断完全一致，否则会出现“两次都没保存”导致位置丢失。
+                bool willRebuild = orientationChanged && !_isLayoutUpdating;
+                if (!willRebuild)
+                    await _configService.SaveAppConfigAsync(_appConfig);
                 Debug.WriteLine($"[Drag] 拖拽结束：Mode={newMode}, Orientation={newOrientation}, Placement={newPlacement}, Pos=({Left:F0},{Top:F0})");
                 _loggerService.Action(LogCategory.Window,
                     $"移动主界面到 ({Left:F0},{Top:F0})｜布局={newMode}｜排列={newOrientation}" +
@@ -432,7 +421,7 @@ namespace NiceDockCad
 
                 // 如果排列方向变化（水平↔垂直），需要刷新界面。
                 // 刷新内部会先记锚点、后按锚点还原，因此宽高互换不会把窗口甩离原来的屏幕边。
-                if (orientationChanged && !_isLayoutUpdating)
+                if (willRebuild)
                 {
                     _isLayoutUpdating = true;
                     await RefreshMainContainerSeamlessAsync();
@@ -498,35 +487,12 @@ namespace NiceDockCad
             try
             {
                 Debug.WriteLine("[LayoutCache] 后台预读开始");
-                var iconCounts = new Dictionary<string, int>();
 
-                foreach (var pageId in _appConfig.PagesOrder)
-                {
-                    var cached = _layoutCache.GetPageSize(pageId);
-                    if (cached.HasValue) continue;
-
-                    var meta = await _configService.LoadPageMetaAsync(pageId);
-                    if (meta == null || string.IsNullOrEmpty(meta.FolderPath) || !Directory.Exists(meta.FolderPath))
-                    {
-                        iconCounts[pageId] = 0;
-                        continue;
-                    }
-
-                    try
-                    {
-                        var files = Directory.GetFiles(meta.FolderPath, "*.*")
-                            .Where(f => f.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                                        f.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase));
-                        iconCounts[pageId] = files.Count();
-                    }
-                    catch
-                    {
-                        iconCounts[pageId] = 0;
-                    }
-                }
-
-                await _layoutCache.RecalculateAllAsync(_appConfig, iconCounts);
-                Debug.WriteLine($"[LayoutCache] 后台预读完成，共计算 {iconCounts.Count} 个页面尺寸");
+                // 弹窗高度固定为 6 行、超出滚动，尺寸与页面内图标数无关，
+                // 因此不再遍历各页面目录统计 exe/lnk 数量——原统计结果从未被使用，
+                // 却让每次启动都要对每个页面目录做一次磁盘枚举。
+                await _layoutCache.RecalculateAllAsync(_appConfig);
+                Debug.WriteLine($"[LayoutCache] 后台预读完成，共 {_appConfig.PagesOrder.Count} 个页面");
             }
             catch (Exception ex)
             {
@@ -758,7 +724,7 @@ namespace NiceDockCad
         /// </summary>
         private void DisposeAllIconPages()
         {
-            foreach (var page in IconCacheManager.PageInstances.Values.ToList())
+            foreach (var page in IconPageRegistry.Shared.Values.ToList())
             {
                 try
                 {
@@ -771,7 +737,7 @@ namespace NiceDockCad
                     Debug.WriteLine($"[DisposeAllIconPages] 关闭IconPage失败: {ex.Message}");
                 }
             }
-            IconCacheManager.PageInstances.Clear();
+            IconPageRegistry.Shared.Clear();
         }
         #endregion
 

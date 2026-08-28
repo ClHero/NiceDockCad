@@ -26,10 +26,9 @@ namespace NiceDockCad.Config
         /// </summary>
         public string ConfigVersion { get; set; } = "1.0";
 
-        /// <summary>
-        /// 文件校验和（SHA256），用于检测配置损坏
-        /// </summary>
-        public string Checksum { get; set; } = string.Empty;
+        // 原 Checksum 字段已移除：保存时计算写入、读取时从未校验，属"只写不验"的死机制；
+        // 且序列化往返不保证字节级一致，真接上校验反而可能误判并回滚掉用户最新配置。
+        // 配置损坏的容错由 JsonConfigService 的「解析失败 → 回滚 .bak → PagesOrder 从磁盘恢复」承担。
 
         /// <summary>
         /// 主界面新增按钮（+号）是否显示（基础信息设置约定内容）

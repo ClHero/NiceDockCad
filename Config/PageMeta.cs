@@ -25,9 +25,8 @@
         /// </summary>
         public string FolderPath { get; set; } = string.Empty;
 
-        /// <summary>
-        /// 页面图标缓存文件路径（对应/config/pages/page_{id}_cache.bin，配置分层约定内容）
-        /// </summary>
-        public string CacheFilePath { get; set; } = string.Empty;
+        // 原 CacheFilePath 字段已移除：全项目零读取，实际缓存路径由
+        // JsonConfigService 统一解析为 %LOCALAPPDATA%\NiceDockCad\Config\Cache\page_{id}_cache.bin，
+        // 而该字段被赋的值是 "page_{id}_cache.bin"（缺 Cache 子目录），保留只会误导。
     }
 }

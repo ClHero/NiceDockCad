@@ -47,6 +47,13 @@ namespace NiceDockCad.Config
                 return defaultConfig;
             }
 
+            // ★ 仅在“确实发生了迁移/修复”时才回写磁盘。
+            //   此前无论配置是否已是最新的，Load 末尾都无条件 Save 一次，
+            //   使“读一次配置”实际变成 1 次读 + 1 次写（约 6 次文件操作），
+            //   而启动路径上会 Load 多次，纯属浪费。未变化时不写盘不影响正确性：
+            //   缺失字段由 System.Text.Json 在反序列化时补默认值，运行时读到的是完整对象。
+            bool needsWrite = false;
+
             // 2. 读取并合并：以出厂默认为基础，叠加磁盘上的已有值。
             //    System.Text.Json 反序列化会为缺失字段自动补默认值，因此即使 app.json
             //    被手动编辑或升级后新增了字段，旧配置也不会整体失效（新字段采用默认值）。
@@ -55,7 +62,7 @@ namespace NiceDockCad.Config
             {
                 string raw = await File.ReadAllTextAsync(filePath);
                 config = DeserializeOrDefault(raw);
-                if (config != null) MigrateLegacyFields(config, raw);
+                if (config != null && MigrateLegacyFields(config, raw)) needsWrite = true;
             }
             catch (Exception ex)
             {
@@ -69,9 +76,11 @@ namespace NiceDockCad.Config
                 {
                     string raw = await File.ReadAllTextAsync(filePath);
                     config = DeserializeOrDefault(raw);
-                    if (config != null) MigrateLegacyFields(config, raw);
+                    if (config != null && MigrateLegacyFields(config, raw)) needsWrite = true;
                 }
                 catch { config = null; }
+                // 已从备份恢复，磁盘内容需要固化一次
+                if (config != null) needsWrite = true;
             }
 
             // 4. 仍失败：返回出厂默认，但不覆盖磁盘原文件，避免破坏可能存在的用户数据
@@ -89,6 +98,7 @@ namespace NiceDockCad.Config
                 if (recovered.Count > 0)
                 {
                     config.PagesOrder = recovered;
+                    needsWrite = true;
                     Debug.WriteLine($"[Config] 从磁盘恢复 {recovered.Count} 个页面到 PagesOrder");
                 }
             }
@@ -97,11 +107,12 @@ namespace NiceDockCad.Config
             if (config.HotkeyMainToggle == "Win+Oem3")
             {
                 config.HotkeyMainToggle = "Shift+Oem3";
+                needsWrite = true;
             }
 
-            // 7. 回写合并后的配置：补全新增默认字段、重算校验和，
-            //    使旧 app.json 与新字段兼容（满足“新配置采用默认设置，添加到旧 app.json”）。
-            await SaveAppConfigAsync(config);
+            // 7. 仅在需要时回写：使旧 app.json 与新字段兼容（满足“新配置采用默认设置，添加到旧 app.json”）。
+            if (needsWrite)
+                await SaveAppConfigAsync(config);
             return config;
         }
 
@@ -147,13 +158,16 @@ namespace NiceDockCad.Config
         /// <summary>
         /// 字段迁移：将旧版本使用、现已重命名/改义的字段映射为新字段，保持用户既有设置不丢失。
         /// </summary>
-        private static void MigrateLegacyFields(AppConfig config, string raw)
+        /// <returns>是否实际发生了迁移（供调用方判断是否需要回写磁盘）</returns>
+        private static bool MigrateLegacyFields(AppConfig config, string raw)
         {
             // 旧字段 HideLogo（勾选隐藏）→ ShowLogo（勾选显示）
             if (TryGetJsonBool(raw, "HideLogo", out bool legacyHideLogo))
             {
                 config.ShowLogo = !legacyHideLogo;
+                return true;
             }
+            return false;
         }
 
         /// <summary>
@@ -176,6 +190,15 @@ namespace NiceDockCad.Config
             return false;
         }
 
+        /// <summary>
+        /// 保存应用配置（三步法：备份 → 写临时文件 → 校验后单步覆盖替换）。
+        /// <para>
+        /// 关于校验和：原先每次保存都会把 SHA256 写进 <c>AppConfig.Checksum</c>，但读取路径从未校验它，
+        /// 属于"只写不验"的死机制。且它无法可靠工作——校验需把对象再序列化一遍比对，
+        /// 而序列化往返不保证字节级一致（double 的 1.0/1 等），误判会把用户配置回滚成旧备份，
+        /// 代价远大于收益。故移除该字段，容错改由「解析失败 → 回滚 .bak → PagesOrder 从磁盘恢复」承担。
+        /// </para>
+        /// </summary>
         public async Task SaveAppConfigAsync(AppConfig config)
         {
             EnsureDirectoriesExist();
@@ -189,10 +212,8 @@ namespace NiceDockCad.Config
             {
                 try
                 {
-                    // 步骤1：计算新校验和
-                    config.Checksum = string.Empty; // 先清空，序列化后计算
-                    string json = JsonSerializer.Serialize(config, JsonOptions);
-                    config.Checksum = ComputeSha256(json);
+                    // 步骤1：序列化（不再计算 Checksum —— 见方法末注释）
+                    var finalJson = JsonSerializer.Serialize(config, JsonOptions);
 
                     // 步骤2：备份原文件
                     if (File.Exists(filePath))
@@ -201,20 +222,17 @@ namespace NiceDockCad.Config
                         File.Copy(filePath, backupPath);
                     }
 
-                    // 步骤3：写入临时文件（使用FileShare.None确保独占写入）
-                    var finalJson = JsonSerializer.Serialize(config, JsonOptions);
+                    // 步骤3：写入临时文件
                     await File.WriteAllTextAsync(tempPath, finalJson);
 
                     // 步骤4：校验临时文件
                     var verify = await DeserializeFromFile<AppConfig>(tempPath);
                     if (verify == null) throw new IOException("临时文件校验失败");
 
-                    // 步骤5：原子替换
-                    if (File.Exists(filePath)) File.Delete(filePath);
-                    File.Move(tempPath, filePath);
-
-                    // 步骤6：保留备份，删除临时文件
-                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                    // 步骤5：原子替换。
+                    // 用单步 overwrite 移动，取代原先的「先 Delete 再 Move」——
+                    // 那两步之间若进程被杀/断电，app.json 会被删掉而临时文件尚未就位，配置直接丢失。
+                    File.Move(tempPath, filePath, overwrite: true);
 
                     Debug.WriteLine("[Config] app.json 保存成功");
                     return; // 成功则退出重试循环
@@ -231,13 +249,12 @@ namespace NiceDockCad.Config
                 catch (Exception ex)
                 {
                     Debug.WriteLine($"[Config] 保存app.json失败：{ex.Message}，回滚中...");
-                    // 失败回滚
+                    // 失败回滚：单步覆盖，避免删除后移动失败导致两头空
                     if (File.Exists(backupPath))
                     {
                         try
                         {
-                            if (File.Exists(filePath)) File.Delete(filePath);
-                            File.Move(backupPath, filePath);
+                            File.Move(backupPath, filePath, overwrite: true);
                         }
                         catch { }
                     }
@@ -279,8 +296,8 @@ namespace NiceDockCad.Config
             try
             {
                 await File.WriteAllTextAsync(tempPath, JsonSerializer.Serialize(pageMeta, JsonOptions));
-                if (File.Exists(filePath)) File.Delete(filePath);
-                File.Move(tempPath, filePath);
+                // 单步覆盖替换：避免「先 Delete 再 Move」两步之间异常导致文件丢失
+                File.Move(tempPath, filePath, overwrite: true);
             }
             catch
             {
@@ -299,10 +316,41 @@ namespace NiceDockCad.Config
         #endregion
 
         #region 图标缓存读写
+        /// <summary>
+        /// 页面图标缓存文件名。扩展名用 <c>.json</c>：
+        /// 内容是 <c>List&lt;CachedIcon&gt;</c> 的 JSON（<c>IconPage</c> 写入），
+        /// 历史上叫 <c>.bin</c> 是沿用了早期二进制方案的命名，长期误导。
+        /// </summary>
+        private static string PageCachePath(string pageId)
+            => Path.Combine(CacheDir, $"page_{pageId}_cache.json");
+
+        /// <summary>历史遗留的同名 .bin 路径（内容与 .json 版一致，仅扩展名不同）</summary>
+        private static string LegacyPageCachePath(string pageId)
+            => Path.Combine(CacheDir, $"page_{pageId}_cache.bin");
+
         public async Task<byte[]> LoadPageCacheAsync(string pageId)
         {
             EnsureDirectoriesExist();
-            string filePath = Path.Combine(CacheDir, $"page_{pageId}_cache.bin");
+            string filePath = PageCachePath(pageId);
+
+            // 历史迁移：老版本写的是同名的 .bin（内容同为 JSON），读一次后搬到新路径
+            if (!File.Exists(filePath))
+            {
+                string legacy = LegacyPageCachePath(pageId);
+                if (File.Exists(legacy))
+                {
+                    try
+                    {
+                        File.Move(legacy, filePath, overwrite: true);
+                        Debug.WriteLine($"[Config] 已迁移历史缓存文件：{Path.GetFileName(legacy)} → {Path.GetFileName(filePath)}");
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[Config] 迁移历史缓存文件失败：{ex.Message}");
+                    }
+                }
+            }
+
             if (!File.Exists(filePath)) return [];
 
             try
@@ -319,14 +367,21 @@ namespace NiceDockCad.Config
         public async Task SavePageCacheAsync(string pageId, byte[] cacheData)
         {
             EnsureDirectoriesExist();
-            string filePath = Path.Combine(CacheDir, $"page_{pageId}_cache.bin");
+            string filePath = PageCachePath(pageId);
             string tempPath = filePath + ".tmp";
 
             try
             {
                 await File.WriteAllBytesAsync(tempPath, cacheData);
-                if (File.Exists(filePath)) File.Delete(filePath);
-                File.Move(tempPath, filePath);
+                // 单步覆盖替换：避免「先 Delete 再 Move」两步之间异常导致文件丢失
+                File.Move(tempPath, filePath, overwrite: true);
+
+                // 清理历史遗留的同名 .bin，避免同一份数据留两份
+                string legacy = LegacyPageCachePath(pageId);
+                if (File.Exists(legacy))
+                {
+                    try { File.Delete(legacy); } catch { }
+                }
             }
             catch
             {
@@ -337,9 +392,13 @@ namespace NiceDockCad.Config
 
         public void DeletePageCache(string pageId)
         {
-            string filePath = Path.Combine(CacheDir, $"page_{pageId}_cache.bin");
-            if (File.Exists(filePath))
-                File.Delete(filePath);
+            foreach (var path in new[] { PageCachePath(pageId), LegacyPageCachePath(pageId) })
+            {
+                if (File.Exists(path))
+                {
+                    try { File.Delete(path); } catch { }
+                }
+            }
         }
         #endregion
 
@@ -371,12 +430,6 @@ namespace NiceDockCad.Config
                 Debug.WriteLine($"[Config] 回滚备份失败：{ex.Message}");
                 return false;
             }
-        }
-
-        private static string ComputeSha256(string input)
-        {
-            var bytes = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(input));
-            return Convert.ToHexString(bytes).ToLowerInvariant();
         }
 
         #endregion

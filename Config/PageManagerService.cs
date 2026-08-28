@@ -1,5 +1,6 @@
 ﻿using NiceDockCad.Core.Helpers;
 using NiceDockCad.Core.Services;
+using NiceDockCad.Dialogs;
 using System.Diagnostics;
 using System.IO;
 using System.Security.Cryptography;
@@ -16,17 +17,23 @@ namespace NiceDockCad.Config
         private readonly IConfigService _configService;
         private readonly string _hashMapPath = Path.Combine(
             PathHelper.AppDataDir, "Config", "icon_hash_map.json");
-        private Dictionary<string, string> _iconHashMap = [];
+        private Dictionary<string, string>? _iconHashMap;
+
+        /// <summary>
+        /// 图标哈希映射表（惰性加载）。
+        /// 不在构造函数中读取：删除/编辑等路径并不使用该表，而本服务在各调用点是即用即 new，
+        /// 急切加载会让每次删除都白白多一次文件 IO。
+        /// </summary>
+        private Dictionary<string, string> IconHashMap => _iconHashMap ??= LoadHashMap();
 
         public PageManagerService(IConfigService configService)
         {
             _configService = configService;
-            LoadHashMap(); // 加载哈希映射表
         }
         /// <summary>
         /// 加载图标哈希映射表（明文JSON，符合数据独立可查）
         /// </summary>
-        private void LoadHashMap()
+        private Dictionary<string, string> LoadHashMap()
         {
             try
             {
@@ -34,30 +41,23 @@ namespace NiceDockCad.Config
                 {
                     string json = File.ReadAllText(_hashMapPath);
                     var loadedMap = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
-                    //_iconHashMap = JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? [];
                     if (loadedMap != null)
                     {
-                        _iconHashMap = loadedMap;
-                        Debug.WriteLine($"[PageManager] 加载哈希映射表成功，包含 {_iconHashMap.Count} 条记录");
+                        Debug.WriteLine($"[PageManager] 加载哈希映射表成功，包含 {loadedMap.Count} 条记录");
+                        return loadedMap;
                     }
-                    else
-                    {
-                        _iconHashMap = [];
-                        Debug.WriteLine($"[PageManager] 哈希映射表为空，创建新表");
-                    }
+                    Debug.WriteLine($"[PageManager] 哈希映射表为空，创建新表");
                 }
                 else
                 {
-                    _iconHashMap = [];
                     Debug.WriteLine($"[PageManager] 哈希映射表文件不存在，创建新表");
                 }
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[PageManager] 加载哈希映射表失败：{ex.Message}");
-                //_iconHashMap = new Dictionary<string, string>();
-                _iconHashMap = [];
             }
+            return [];
         }
         /// <summary>
         /// 保存图标哈希映射表
@@ -66,7 +66,7 @@ namespace NiceDockCad.Config
         {
             try
             {
-                string json = JsonSerializer.Serialize(_iconHashMap, JsonOptionsCache.Indented);
+                string json = JsonSerializer.Serialize(IconHashMap, JsonOptionsCache.Indented);
                 File.WriteAllText(_hashMapPath, json);
             }
             catch (Exception ex)
@@ -133,7 +133,11 @@ namespace NiceDockCad.Config
             byte[] hash = md5.ComputeHash(data);
             return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
         }
-        public async Task<string> CreatePageAsync(PageMeta meta, string? sourceIconPath = null, bool isBuiltin = false, BitmapSource? croppedIcon = null)
+        /// <summary>
+        /// 处理页面图标（内置 / 裁剪 / 外部文件）并保存页面元数据。
+        /// 新建与更新共用此逻辑；顺序表（<c>AppConfig.PagesOrder</c>）的登记由 <see cref="CreatePageAsync"/> 单独负责。
+        /// </summary>
+        private async Task SavePageCoreAsync(PageMeta meta, string? sourceIconPath = null, bool isBuiltin = false, BitmapSource? croppedIcon = null)
         {
             // 单文件自包含模式兼容：外部图标存入 %LOCALAPPDATA%\NiceDockCad\Icons\
             string targetIconsDir = Path.Combine(PathHelper.AppDataDir, "Icons");
@@ -154,7 +158,7 @@ namespace NiceDockCad.Config
                     string fileHash = ComputeMd5Bytes(pngBytes);
                     Debug.WriteLine($"[PageManager] 裁剪图标哈希: {fileHash}");
 
-                    if (_iconHashMap.TryGetValue(fileHash, out string? existingPath))
+                    if (IconHashMap.TryGetValue(fileHash, out string? existingPath))
                     {
                         meta.ButtonIconPath = existingPath;
                         Debug.WriteLine($"[PageManager] 裁剪图标去重命中：{existingPath}");
@@ -166,7 +170,7 @@ namespace NiceDockCad.Config
                         PathHelper.EnsureDirectoryExists(targetPath);
                         await File.WriteAllBytesAsync(targetPath, pngBytes);
                         meta.ButtonIconPath = PathHelper.GetRelativePath(targetPath);
-                        _iconHashMap[fileHash] = meta.ButtonIconPath;
+                        IconHashMap[fileHash] = meta.ButtonIconPath;
                         SaveHashMap();
                         Debug.WriteLine($"[PageManager] 裁剪图标保存成功：{targetPath}");
                     }
@@ -194,7 +198,7 @@ namespace NiceDockCad.Config
                 string fileHash = await CalculateFileHashAsync(sourceIconPath);
                 Debug.WriteLine($"[PageManager] 计算文件哈希: {fileHash} (源文件: {sourceIconPath})");
                 // 检查哈希表中是否已存在
-                if (_iconHashMap.TryGetValue(fileHash, out string? existingPath))
+                if (IconHashMap.TryGetValue(fileHash, out string? existingPath))
                 {
                     // 命中缓存，直接使用现有图标
                     meta.ButtonIconPath = existingPath;
@@ -211,7 +215,7 @@ namespace NiceDockCad.Config
                     File.Copy(sourceIconPath, targetPath, true);
                     meta.ButtonIconPath = PathHelper.GetRelativePath(targetPath);
                     // 立即更新哈希表并保存
-                    _iconHashMap[fileHash] = meta.ButtonIconPath;
+                    IconHashMap[fileHash] = meta.ButtonIconPath;
                     SaveHashMap(); // 持久化映射表
                     Debug.WriteLine($"[PageManager] 外部图标复制成功：{sourceIconPath} -> {targetPath}");
                 }
@@ -229,8 +233,16 @@ namespace NiceDockCad.Config
 
             // 3. 保存页面元数据
             await _configService.SavePageMetaAsync(meta);
+        }
 
-            // 4. 更新全局配置
+        /// <summary>
+        /// 新建页面：处理图标并落盘，然后把页面 ID 登记进 <c>AppConfig.PagesOrder</c>。
+        /// </summary>
+        public async Task<string> CreatePageAsync(PageMeta meta, string? sourceIconPath = null, bool isBuiltin = false, BitmapSource? croppedIcon = null)
+        {
+            await SavePageCoreAsync(meta, sourceIconPath, isBuiltin, croppedIcon);
+
+            // 登记到全局配置的页面顺序表
             AppConfig appConfig = await _configService.LoadAppConfigAsync();
             if (!appConfig.PagesOrder.Contains(meta.Id))
             {
@@ -243,10 +255,15 @@ namespace NiceDockCad.Config
             return meta.Id;
         }
 
+        /// <summary>
+        /// 更新已有页面。
+        /// 与 <see cref="CreatePageAsync"/> 的唯一区别是<b>不触碰 AppConfig.PagesOrder</b>：
+        /// 此前本方法直接委托 Create，等于让"编辑页面"附带了"可能把页面重新登记进顺序表"的副作用，
+        /// 语义不清。现两者共用图标处理与落盘逻辑，仅顺序表登记与否不同。
+        /// </summary>
         public async Task<bool> UpdatePageAsync(PageMeta meta, string? sourceIconPath = null, bool isBuiltin = false, BitmapSource? croppedIcon = null)
         {
-            // 逻辑与Create类似，但不需要更新AppConfig.PagesOrder
-            await CreatePageAsync(meta, sourceIconPath, isBuiltin, croppedIcon);
+            await SavePageCoreAsync(meta, sourceIconPath, isBuiltin, croppedIcon);
             return true;
         }
 
@@ -256,7 +273,7 @@ namespace NiceDockCad.Config
         /// </summary>
         public void RemoveIconHashMapping(string iconPath)
         {
-            var keysToRemove = _iconHashMap
+            var keysToRemove = IconHashMap
                 .Where(kv => kv.Value == iconPath ||
                              kv.Value == PathHelper.GetRelativePath(iconPath))
                 .Select(kv => kv.Key)
@@ -264,7 +281,7 @@ namespace NiceDockCad.Config
 
             foreach (var key in keysToRemove)
             {
-                _iconHashMap.Remove(key);
+                IconHashMap.Remove(key);
                 Debug.WriteLine($"[PageManager] 从 hash map 移除：{key}");
             }
 
@@ -272,6 +289,25 @@ namespace NiceDockCad.Config
             {
                 SaveHashMap();
             }
+        }
+
+        /// <summary>
+        /// 统一的「带确认的页面删除」入口，供主界面右键删除（ButtonBuilder）与
+        /// 管理页面对话框（ManagePagesDialog）共用，避免两处各写一遍确认 + 删除逻辑。
+        /// 确认提示会带上页面标题，让用户明确知道要删的是哪一个页面。
+        /// </summary>
+        /// <returns>true=已删除；false=用户取消或删除失败</returns>
+        public async Task<bool> DeletePageWithConfirmAsync(string pageId)
+        {
+            var meta = await _configService.LoadPageMetaAsync(pageId);
+            string title = meta?.Title ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(title)) title = pageId;
+
+            bool confirm = ConfirmDialog.Show(
+                "确认删除",
+                $"确定删除页面「{title}」吗？删除后无法恢复。");
+
+            return confirm && await DeletePageAsync(pageId);
         }
 
         public async Task<bool> DeletePageAsync(string pageId)
@@ -301,7 +337,7 @@ namespace NiceDockCad.Config
                 }
 
                 // 3. 清理内存缓存
-                IconCacheManager.PageInstances.TryRemove(pageId, out _);
+                IconPageRegistry.Shared.TryRemove(pageId, out _);
                 Debug.WriteLine($"[PageManager] 清理内存缓存：{pageId}");
 
                 // 4. 删除文件缓存 %LOCALAPPDATA%\NiceDockCad\Config\Cache\page_{pageId}_cache.bin

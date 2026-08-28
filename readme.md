@@ -1,11 +1,11 @@
 # NiceDockCad 说明
 
-> 当前版本：**v1.0.3**
+> 当前版本：**v1.0.4**
 > 前往 [Releases 页面](https://github.com/ClHero/NiceDockCad/releases/latest) 下载最新版本。
 > 本程序为个人开源项目，未做商业代码签名，Windows 可能提示安全警告，点击'仍要运行'即可，源码完全公开透明。
 > 一款基于 .NET 8 的 Windows 桌面停靠栏（Dock）应用：可在屏幕四边停靠，按页面（Page）组织图标，
 > 支持图标拖拽重排、文件夹扫描成页、多屏吸附、皮肤切换、全局热键与系统托盘。
-> 本文档基于源码（`bin/`、`obj/` 及 `bin_fix*`/`obj_fix*`/`bin_vfy*`/`obj_vfy*` 等临时构建目录已排除）整理。
+> 本文档基于源码整理（构建产物与临时目录不在此列）。
 
 ---
 
@@ -26,7 +26,7 @@ NiceDockCad/
 ├─ App.xaml / App.xaml.cs            # 应用入口：资源字典、皮肤初始化、启动
 ├─ MainWindow.xaml / MainWindow.xaml.cs  # 主窗口（停靠栏容器）：组装所有服务、事件路由、多屏定位入口
 ├─ AssemblyInfo.cs                   # WPF 主题资源定位程序集特性
-├─ NiceDockCad.csproj / .sln         # 工程与解决方案（含 <Version>1.0.3</Version>）
+├─ NiceDockCad.csproj / .sln         # 工程与解决方案（版本唯一来源：<Version>，当前 1.0.4）
 │
 ├─ Config/                           # 配置模型与数据访问
 │  ├─ AppConfig.cs                   # 应用配置模型（皮肤/缩放/多屏/热键/布局等）
@@ -36,11 +36,12 @@ NiceDockCad/
 │  ├─ BuiltInIconDefinition.cs       # 内置图标定义
 │  ├─ IConfigService.cs / JsonConfigService.cs   # 配置读写接口与 JSON 实现
 │  ├─ IPageManagerService.cs / PageManagerService.cs  # 页面管理接口与实现（CRUD/排序）
-│  ├─ IconCacheManager.cs            # IconPage 实例生命周期字典（PageInstances）
+│  ├─ IconCacheManager.cs            # 图标数据（IconData）与弹窗实例（PageInstances）的底层存储，
+│  │                                 #   业务代码统一经 IconDataStore / IconPageRegistry 访问
 │  ├─ IconLayoutStore.cs             # 图标布局存储
 │  ├─ DefaultPageProvider.cs         # 首次启动默认页面初始化
 │  ├─ Runtime/                       # 运行时配置占位目录（实际数据存 %LOCALAPPDATA%）
-│  ├─ o_app.json                     # 应用配置实际文件
+│  ├─ app.json                       # 应用配置实际文件（%LOCALAPPDATA%\NiceDockCad\Config\app.json）
 │  └─ Pages/page_test001.json        # 页面示例数据
 │
 ├─ Core/
@@ -48,7 +49,8 @@ NiceDockCad/
 │  │  ├─ ErrorCollector.cs           # 错误收集（汇总校验/导入错误）
 │  │  └─ ErrorPresenter.cs           # 错误呈现（弹窗展示收集到的错误）
 │  ├─ Helpers/                       # 通用辅助工具（无业务状态）
-│  │  ├─ NativeMethods.cs            # Win32 P/Invoke 声明集中地
+│  │  ├─ NativeMethods.cs            # Win32 P/Invoke 声明集中地（全项目唯一，勿在业务文件重复声明）
+│  │  ├─ AppInfo.cs                  # 程序版本唯一读取入口（csproj <Version> → 统一显示）
 │  │  ├─ PathHelper.cs               # 路径解析（GetFullPath 基于程序基目录）
 │  │  ├─ ButtonBuilder.cs            # 创建页面按钮/添加按钮/Logo 元素（毛玻璃圆角）
 │  │  ├─ UIRenderHelper.cs           # UI 渲染辅助（毛玻璃/模糊/圆角）
@@ -65,20 +67,23 @@ NiceDockCad/
 │     ├─ WindowPositionService.cs    # 窗口定位/吸附/钳制（SnapToEdgeIfNeeded, ClampToBounds）
 │     ├─ WindowDragService.cs        # 主窗口拖拽（WM_WINDOWPOSCHANGING 物理钳制）
 │     ├─ LayoutDecisionService.cs    # 停靠布局决策（横/竖排方向、滞回阈值）
-│     ├─ LayoutCacheService.cs       # 页面尺寸预计算/缓存（layout_cache.json）
+│     ├─ LayoutCacheService.cs       # 页面尺寸预计算/缓存（layout_cache.json，尺寸公式见 IconPageMetrics）
+│     ├─ IconPageMetrics.cs          # 弹窗网格常量与尺寸公式唯一来源（渲染与预计算共用）
 │     ├─ MainUiBuilderService.cs     # 主界面 StackPanel 构建（Logo+页面按钮+添加按钮）
 │     ├─ DockContextMenuService.cs   # 停靠栏右键菜单构建
 │     ├─ TrayIconService.cs          # 系统托盘（NotifyIcon，双击显隐/右键菜单）
 │     ├─ GlobalHotkeyService.cs      # 全局热键（RegisterHotKey + WndProc WM_HOTKEY）
 │     ├─ LogoService.cs              # Logo 元素创建（跟随皮肤）
 │     ├─ SkinService.cs / SkinThemeManager.cs  # 皮肤加载与主题配色画刷下发
-│     ├─ IconCacheService.cs         # 图标缓存（磁盘缓存 CachedIcon / PNG 字节）
+│     ├─ IconCacheService.cs         # 图标缓存清理（只负责清空磁盘+内存缓存；读写走 IConfigService + IconDataStore）
+│     ├─ IconDataStore.cs            # 页面图标数据的内存存储（取代直接操作 IconCacheManager.IconData）
+│     ├─ IconPageRegistry.cs         # 弹窗实例注册表（取代直接操作 IconCacheManager.PageInstances）
 │     ├─ IconExtractService.cs       # 图标提取（exe/lnk→PNG 字节）+ 占位图标
 │     ├─ IconDragService.cs          # 图标拖拽 + 槽位吸附重排（含跨页移动/拖出桌面）
 │     ├─ PageButtonDropRegistry.cs   # 页面按钮拖放目标注册表（跨页移动命中检测/高亮）
 │     ├─ ShellItemService.cs         # IShellItem 封装（图标含覆盖层、打开、属性、移动复制、Shell 拖拽数据）
 │     ├─ ShellContextMenuService.cs  # 图标上的系统右键菜单
-│     ├─ FolderScanService.cs        # 文件夹扫描（exe/lnk）+ 增量对比
+│     ├─ FolderScanService.cs        # 文件夹扫描（exe/lnk）+ 增量对比（当前保留，自动归类方向会用）
 │     ├─ CoordinateHelper.cs         # 坐标转换（DIP↔物理、屏幕点换算）
 │     ├─ AppLog.cs                   # 日志门面（分级、null-safe）
 │     └─ LoggerService.cs            # 日志底层实现（落盘）
@@ -96,7 +101,24 @@ NiceDockCad/
 │  └─ ToolTipHelper.cs               # ToolTip 设置辅助（Set 扩展方法）
 │
 ├─ UI/
-│  └─ IconPage.xaml / IconPage.xaml.cs  # 图标页面弹窗（继承 Popup：图标网格、尺寸计算、定位翻转、边界钳制、重命名编辑）
+│  ├─ IconPage.xaml(.cs)             # 图标页面弹窗主文件（Popup）：常量/字段/构造/生命周期、选中与打开、跨页移动、刷新
+│  └─ IconPage.*.cs                  # 按职责拆分的 partial class 分部：
+│     ├─ Rendering.cs                # 异步图标加载、Canvas 渲染、布局恢复、拖入拖出
+│     ├─ Rename.cs                   # 键盘快捷键、F2 内联重命名
+│     ├─ ContextMenu.cs              # 图标项/页面空白区右键菜单
+│     ├─ KeyboardHook.cs             # 低层全局键盘钩子、前台/焦点判定
+│     ├─ QuickLook.cs                # QuickLook 空格预览桥接（命名管道 + 置顶兜底）
+│     ├─ Positioning.cs              # 尺寸计算、四方向定位、智能翻转、边界钳制
+│     ├─ Clipboard.cs                # 剪切/复制/粘贴
+│     ├─ FileDrop.cs                 # Win32 WM_DROPFILES 文件拖放
+│     └─ RecycleBin.cs               # 删除到回收站
+│
+├─ NiceDockCad.Tests/                # 单元测试（xunit，已加入 sln）
+│  ├─ IconPageMetricsTests.cs        # 弹窗尺寸公式/缩放回退
+│  ├─ HotkeyHelperTests.cs           # 热键解析/生成/展示
+│  ├─ UniqueNameHelperTests.cs       # 唯一命名（真实临时目录）
+│  ├─ PathHelperTests.cs             # 路径正逆运算
+│  └─ PageValidatorTests.cs          # 页面校验规则
 │
 ├─ Resources/
 │  ├─ Main/                          # 主 Logo 与各皮肤 Logo 图片、logo.ico
@@ -122,9 +144,9 @@ NiceDockCad/
 ### 2. 配置与数据（`Config/`）
 - **`AppConfig.cs`**：唯一的应用配置模型——`ActiveSkinId`、`IconScale`、`PageButtonSize`、`MultiMonitorEnabled`、`IconPagePlacement`、`IconPageMaxHeightRatio`、热键、自启开关等，全部由 `JsonConfigService` 读写到 `o_app.json`。
 - **`PageMeta.cs` / `PageManagerService.cs`**：页面=一组图标的容器；模型含 Id/名称/目标路径/图标；服务负责 CRUD 与顺序（`PagesOrder`）。
-- **`LayoutCache.cs` / `LayoutCacheService.cs`**：页面宽高、按钮偏移的缓存模型与后台预计算（公式与 `IconPage.CalculateFixedSize` 平行存在，需注意两处同步）。
+- **`LayoutCache.cs` / `LayoutCacheService.cs`**：页面宽高、按钮偏移的缓存模型与后台预计算；**尺寸公式与常量统一来自 `IconPageMetrics`**（渲染与预计算共用一份，改网格规格只改一处，不再有"两处同步"问题）。
 - **`SkinDefinition.cs`**：皮肤定义 + `SkinCatalog` 内置皮肤库（默认 + 6 套换色皮肤，共 7 套 Logo：`logo.png`/`logo_cream.png`/`logo_cyan.png`/`logo_blue.png`/`logo_lavender.png`/`logo_strawberry.png`/`logo_midnight.png`），新增皮肤只需在此追加。
-- **`IconCacheManager.cs`**：持有存活的 `IconPage` 实例（`PageInstances`），负责生命周期。
+- **`IconCacheManager.cs`**：图标数据（`IconData`）与弹窗实例（`PageInstances`）的底层存储；业务代码不直接碰，统一经 `IconDataStore` / `IconPageRegistry` 访问。
 
 ### 3. 多屏与窗口定位（`Core/Services`）
 > 设计铁律：**DIP 族**（`Screen.AllScreens` + WPF 坐标）与**物理族**（Win32 `MonitorFromRect`/`GetMonitorInfo`/`WM_WINDOWPOSCHANGING.wp`）各自内部自洽，不在比较中交叉。
@@ -136,17 +158,17 @@ NiceDockCad/
 ### 4. 主界面与图标互动
 - **`MainUiBuilderService.cs`**：异步构建主 `StackPanel`（Logo + 各页面按钮 + 添加按钮），方向随 `IconOrientation`。
 - **`ButtonBuilder.cs`**：创建毛玻璃圆角页面按钮 / 添加按钮 / Logo 元素，并挂 `IconPage` 与拖拽行为。
-- **`IconPage.xaml(.cs)`**：图标页面弹窗（`Popup`），图标网格；`CalculateFixedSize` 计算尺寸、`UpdatePosition` 负责相对按钮的定位、智能翻转与按屏边界钳制。
+- **`IconPage.xaml(.cs)`（v1.0.4 起按职责拆分为 10 个 partial 文件，主文件约 1,100 行）**：图标页面弹窗（`Popup`）；主文件负责常量/字段/构造/生命周期、选中与打开、跨页移动、刷新；`Rendering`（图标渲染）/`Rename`（F2 重命名）/`ContextMenu`/`KeyboardHook`/`QuickLook`/`Positioning`（尺寸与定位）/`Clipboard`/`FileDrop`/`RecycleBin` 各司其职。尺寸计算、相对按钮定位、智能翻转与按屏边界钳制见 `Positioning.cs`。
   - **图标选中/重命名视觉（v1.0.2 强化）**：图标 `Button` 使用自定义 `ControlTemplate`，边框完全由代码控制（hover 与 selected 视觉连续，不再出现「选中后边框缩小」）；选中/未选中/编辑三态图标位置固定；重命名（`F2`）时编辑框随文件名行数增高、向下遮挡下方图标，整个弹窗边框不增长；编辑框内双击仅选中文本，不会误触发打开应用。
 - **`IconDragService.cs`**：图标拖拽 + 槽位吸附重排（腾讯桌面整理同款），含跨页面移动与拖出到桌面（`DoDragDrop` + `CFSTR_SHELLIDLIST`）；`RenderTransform` 位移、动画过渡、ESC 取消回弹、异常紧急回滚；编辑态经 `suppressDrag` 谓词跳过拖拽，使鼠标可在编辑框内选择文本。
 - **`PageButtonDropRegistry.cs`**：页面按钮拖放目标注册表，供 `IconDragService` 做跨页命中检测与高亮。
 
 ### 5. 图标与 Shell 集成
 - **`IconExtractService.cs`**：从 exe/lnk/文件夹提取系统图标 → PNG 字节；失败回退占位图标（`.lnk` 解析目标路径）。
-- **`IconCacheService.cs`**：图标磁盘缓存（`CachedIcon` 模型、PNG 字节），加速加载。
+- **`IconCacheService.cs`**：图标缓存清理服务——只负责「清空全部图标缓存」（磁盘 + 内存两层）；缓存的实际读写走 `IConfigService`（`Cache/page_{id}_cache.json`，内容为 JSON）+ `IconDataStore` 内存层。
 - **`ShellItemService.cs`**：封装 `IShellItem`——获取带覆盖层的图标、显示名称/路径、打开（`ShellExecuteEx`）、属性、移动/复制（`SHFileOperation`）、构建 Shell 拖拽数据。
 - **`ShellContextMenuService.cs`**：在图标上弹出系统右键菜单（打开/属性/删除等）。
-- **`FolderScanService.cs`**：扫描目录下的 exe/lnk，支持增量对比（新增/删除/修改）。
+- **`FolderScanService.cs`**：扫描目录下的 exe/lnk，支持增量对比（新增/删除/修改）；当前零引用保留，供"自动归类"功能方向复用。
 
 ### 6. 皮肤与外观
 - **`SkinThemeManager.cs`**：据 `ActiveSkinId` 计算对话框/右键菜单/输入控件的配色画刷，按背景亮度自动区分亮/暗策略，整体替换 `Application.Resources`，`DynamicResource` 自动跟随。
@@ -189,8 +211,10 @@ NiceDockCad/
 
 ## 五、构建说明
 
-- 工程为 `WinExe` + `net8.0-windows`，需 Windows 环境；程序集版本见 `NiceDockCad.csproj` 的 `<Version>`（当前 `1.0.3`）。
-- `NiceDockCad.csproj` 的 `<DefaultItemExcludes>` 已排除历史遗留的 `bin_fix*`/`obj_fix*`/`bin_vfy*`/`obj_vfy*`/`bin*`/`obj*` 等临时构建目录（避免其 `.g.cs` 被 `**/*.cs` 重复编译报 CS0102/CS0111）。**请勿手动删除这些目录**，删除会导致增量/二次构建在某些沙箱钩子下报 MC1000；如需清理，可整体移入新目录或保留现状。
+- 工程为 `WinExe` + `net8.0-windows`，需 Windows 环境；**版本号唯一来源是 `NiceDockCad.csproj` 的 `<Version>`（当前 `1.0.4`）**，`AssemblyVersion`/`FileVersion` 由 SDK 自动派生，运行时统一经 `Core/Helpers/AppInfo.Version` 读取（设置界面 / 反馈问卷 / 启动日志三处显示一致）。
+- 直接用标准目录构建即可：`dotnet build NiceDockCad.csproj -c Release`（产物 `bin\Release\net8.0-windows\win-x64\`），首次与增量构建均已验证通过。
+- **单元测试**：`dotnet test NiceDockCad.Tests/NiceDockCad.Tests.csproj -c Release`（57 个用例，覆盖尺寸公式 / 热键 / 唯一命名 / 路径 / 页面校验）。改上述纯函数前先跑测试。
+- `NiceDockCad.csproj` 的 `<DefaultItemExcludes>` 为 4 条通配 `obj_*\**`、`bin_*\**`、`publish_*\**`、`NiceDockCad.Tests\**`（末条用于排除同目录下的测试项目源码）。标准的 `obj\`/`bin\` 由 SDK 依 `BaseIntermediateOutputPath`/`BaseOutputPath` 自行排除。**无需新建临时构建目录**。
 - `Resources/**/*.png` 以 `EmbeddedResource` 嵌入程序集（单文件发布兼容），经 `Assembly.GetManifestResourceStream("NiceDockCad.Resources....")` 读取。
 - 调试期可开启 `Debug.WriteLine`（`[MainWindow]`/`[Drag]`/`[WindowPosition]`/`[Monitor]` 等标签）观察多屏决策屏/命中边/钳制边界。
 - 本地部署前请先关闭正在运行的 `NiceDockCad.exe` 再复制产物。
@@ -199,11 +223,25 @@ NiceDockCad/
 
 ## 六、版本与更新记录
 
+### v1.0.4
+- **架构与代码卫生（核心重构批次）**：
+  - **`IconPage` 3,863 行巨石文件拆分为 10 个 partial 文件**（主文件约 1,100 行）：`Rendering` / `Rename` / `ContextMenu` / `KeyboardHook` / `QuickLook` / `Positioning` / `Clipboard` / `FileDrop` / `RecycleBin`，按职责各司其职，纯物理移动、编译等价。
+  - **`IconCacheService` 285 → 49 行**：删除从未被调用的读写/增量/重建/闲置清理路径（二进制序列化全套），只保留"清空缓存"职责；真实读写链路本就经 `IConfigService`（JSON）+ 内存缓存。
+  - **静态全局状态收敛**：`IconCacheManager.IconData` 24 处、`PageInstances` 13 处直接访问全部收敛到 `IconDataStore` / `IconPageRegistry` 实例服务（底层同一数据源，行为不变）。
+  - **弹窗尺寸公式收敛**：新增 `IconPageMetrics` 作为网格常量与尺寸公式唯一来源，渲染与预计算共用；删除预计算中从未使用的 `iconCount` 参数（高度固定 6 行、超出滚动）。
+  - **P/Invoke 收拢**：`SHParseDisplayName`/`SHGetMalloc`/`IMalloc`/`SHFileOperation`/`SHFILEOPSTRUCT` 等重复声明全部并入 `NativeMethods.cs`（顺带修掉本地 `IMalloc` 用 `uint` 声明在 64 位下的截断隐患）。
+  - **配置 IO 优化**：`LoadAppConfigAsync` 改为仅在发生迁移/修复时回写（常规读 = 纯读）；拖拽结束时若将重排则跳过首次保存；三处「先删后移」改单步 `File.Move(..., overwrite: true)` 原子替换；移除从未校验的 `Checksum` 字段。
+  - **冗余清理**：删除 `PageMeta.CacheFilePath`（零读取且赋值缺 `Cache/` 前缀）；`UpdatePageAsync` 不再触碰 `PagesOrder`；缓存文件扩展名 `.bin` → `.json`（读取时自动迁移历史文件）；5 处 `async void` 补 try-catch。
+  - **删除逻辑统一**：新增 `PageManagerService.DeletePageWithConfirmAsync`，主界面右键与管理页面共用，确认框带页面标题。
+- **单元测试**：新增 `NiceDockCad.Tests`（xunit，已入 sln），57 个用例覆盖尺寸公式 / 热键 / 唯一命名 / 路径 / 页面校验。
+- **构建目录治理**：清理历史遗留 116 个 `bin_*`/`obj_*`/`publish_*` 临时目录（约 7.5 GB），`DefaultItemExcludes` 由 20 条手写规则精简为 4 条通配；标准 `dotnet build` 首次 + 增量构建均回归通过（0 警告 0 错误）。
+- **版本号单点管理**：`AssemblyVersion`/`FileVersion` 改为由 `<Version>` 自动派生；新增 `AppInfo.Version` 统一读取入口；设置界面新增「检查更新」按钮（打开 GitHub 项目主页）。
+
 ### v1.0.3
 - **页面按钮拖拽排序**：主界面页面按钮支持长按（按住约 1 秒，图标内从下往上蓝色进度条充满即「可拖拽」）后拖拽重排，拖拽时按钮图标直接跟随鼠标、半透明显示，并显示蓝色停放指示线；松手后重排 `AppConfig.PagesOrder` 并实时持久化、无感刷新主界面（仅页面数 > 3 且未锁定主界面时启用）。
   - 悬停高亮与拖拽选中态改用模板内专用 `SelectionRing` Border（画在按钮外围、不被裁切，且作为按钮子元素天然跟随变换、不参与命中测试），避免早期 Adorner 方案引发的窗口误拖拽与闪烁。
   - 修复重排落点偏移（向后移动时整体错后一格）与拖拽过程中指示线插拔导致的界面抖动。
-- **版本标记**：`NiceDockCad.csproj` 的 `<Version>` / `<AssemblyVersion>` / `<FileVersion>` 由 `1.0.2` 提升至 `1.0.3`。
+- **版本标记**：`NiceDockCad.csproj` 的 `<Version>` 由 `1.0.2` 提升至 `1.0.3`。
 
 ### v1.0.2
 - **图标选中视觉**：图标 `Button` 改用自定义 `ControlTemplate`，边框完全由代码控制；消除未选中 hover 有边框、选中后边框缩小的观感差异。

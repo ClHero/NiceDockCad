@@ -149,14 +149,13 @@ namespace NiceDockCad.Dialogs
 
             try
             {
-                // 构造更新后的PageMeta，保留原有Id和CacheFilePath
+                // 构造更新后的PageMeta，保留原有Id
                 var updatedMeta = new PageMeta
                 {
                     Id = _originalMeta.Id,
                     Title = InputTitle.Text,
                     ButtonIconPath = _iconState.SelectedIconPath,
-                    FolderPath = InputFolder.Text,
-                    CacheFilePath = _originalMeta.CacheFilePath
+                    FolderPath = InputFolder.Text
                 };
 
                 // 调用PageManagerService更新，复用现有去重/保存逻辑

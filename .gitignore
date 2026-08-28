@@ -7,6 +7,9 @@ obj_*/
 *.dll
 *.pdb
 
+# WPF 构建期临时项目（MarkupCompilePass 生成，构建结束通常自清理，残留时不应入库）
+*_wpftmp.csproj
+
 # VS
 .vs/
 .vscode/

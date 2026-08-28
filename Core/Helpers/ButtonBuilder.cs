@@ -417,17 +417,9 @@ namespace NiceDockCad.Core.Helpers
             IConfigService configService,
             Func<Task>? onDeleted)
         {
-            var meta = await configService.LoadPageMetaAsync(pageMeta.Id);
-            string title = meta?.Title ?? pageMeta.Id;
-
-            bool confirm = ConfirmDialog.Show(
-                "确认删除",
-                $"确定删除该页面吗？删除后无法恢复。");
-
-            if (!confirm) return;
-
+            // 统一走 PageManagerService 的带确认删除入口（与管理页面对话框共用，确认框会带上页面标题）
             var manager = new PageManagerService(configService);
-            bool success = await manager.DeletePageAsync(pageMeta.Id);
+            bool success = await manager.DeletePageWithConfirmAsync(pageMeta.Id);
 
             if (success && onDeleted != null)
             {
@@ -464,7 +456,7 @@ namespace NiceDockCad.Core.Helpers
                 PageButtonDropRegistry.SetHighlight(pageMeta.Id, true);
 
                 // 检查缓存
-                if (IconCacheManager.PageInstances.TryGetValue(pageMeta.Id, out currentIconPage))
+                if (IconPageRegistry.Shared.TryGetValue(pageMeta.Id, out currentIconPage))
                 {
                     if (currentIconPage.OwnerButton == btn && currentIconPage.OwnerButton.IsVisible)
                     {
@@ -475,7 +467,7 @@ namespace NiceDockCad.Core.Helpers
                         return;
                     }
                     // 缓存无效（按钮已更换或不可见）：释放旧实例
-                    if (IconCacheManager.PageInstances.TryRemove(pageMeta.Id, out var oldPage))
+                    if (IconPageRegistry.Shared.TryRemove(pageMeta.Id, out var oldPage))
                     {
                         oldPage.Dispose();
                         Debug.WriteLine($"[IconPage] 释放无效旧实例。PageId={pageMeta.Id}");
@@ -484,7 +476,7 @@ namespace NiceDockCad.Core.Helpers
 
                 // 缓存未命中：立即创建新实例并显示（零延迟，构造函数无IO）
                 currentIconPage = new IconPage(pageMeta, btn, btn, configService, appConfig, layoutCache);
-                IconCacheManager.PageInstances[pageMeta.Id] = currentIconPage;
+                IconPageRegistry.Shared.Set(pageMeta.Id, currentIconPage);
                 currentIconPage.IconPlacement = appConfig.IconPagePlacement;
                 currentIconPage.CancelCloseDelay();
                 currentIconPage.IsOpen = true;
@@ -503,7 +495,7 @@ namespace NiceDockCad.Core.Helpers
                     await currentIconPage.StartCloseDelay();
                     currentIconPage = null;
                 }
-                else if (IconCacheManager.PageInstances.TryGetValue(pageMeta.Id, out var cachedPage))
+                else if (IconPageRegistry.Shared.TryGetValue(pageMeta.Id, out var cachedPage))
                 {
                     await cachedPage.StartCloseDelay();
                 }
@@ -589,10 +581,10 @@ namespace NiceDockCad.Core.Helpers
                 string pageFolder = await EnsurePageFolderAsync(pageId, configService);
 
                 List<CachedIcon> existingList;
-                if (!IconCacheManager.IconData.TryGetValue(pageId, out var list))
+                if (!IconDataStore.Shared.TryGetValue(pageId, out var list))
                 {
                     list = new List<CachedIcon>();
-                    IconCacheManager.IconData[pageId] = list;
+                    IconDataStore.Shared[pageId] = list;
                 }
                 existingList = list;
 
@@ -697,7 +689,7 @@ namespace NiceDockCad.Core.Helpers
                     await configService.SavePageCacheAsync(pageId, cacheMs.ToArray());
 
                     // ★ 如果该页面 IconPage 存在（即使正在关闭延迟中），强制打开并刷新
-                    if (IconCacheManager.PageInstances.TryGetValue(pageId, out var page)
+                    if (IconPageRegistry.Shared.TryGetValue(pageId, out var page)
                         && !page.IsDisposed)
                     {
                         await page.Dispatcher.InvokeAsync(() =>
@@ -749,7 +741,7 @@ namespace NiceDockCad.Core.Helpers
                 Debug.WriteLine($"[ButtonBuilder] 页面 {pageId} 的 FolderPath 已更新为：{pagesRoot}");
 
                 // ★ 同步更新已打开的 IconPage 实例的 _pageMeta（否则其 Refresh 会读到旧的空 FolderPath）
-                if (IconCacheManager.PageInstances.TryGetValue(pageId, out var openPage)
+                if (IconPageRegistry.Shared.TryGetValue(pageId, out var openPage)
                     && openPage is UI.IconPage iconPage)
                 {
                     iconPage.UpdatePageFolderPath(pagesRoot);

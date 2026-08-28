@@ -18,8 +18,7 @@
                 Id = $"blank_{failedPageId}", // 保留原ID标识，便于日志排查
                 Title = "加载失败",
                 ButtonIconPath = DefaultIconPath, // 复用现有默认图标，不自行生成
-                FolderPath = string.Empty,
-                CacheFilePath = string.Empty
+                FolderPath = string.Empty
             };
         }
     }
