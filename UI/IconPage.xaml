@@ -101,6 +101,7 @@
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="Collapsed"/>
+
         </Grid>
     </Border>
 </Popup>

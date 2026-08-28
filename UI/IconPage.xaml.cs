@@ -5,7 +5,9 @@ using NiceDockCad.Dialogs;
 using NiceDockCad.Help;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -86,6 +88,17 @@ namespace NiceDockCad.UI
 
         /// <summary>当前选中的图标（单项选择，模拟桌面图标选中行为）</summary>
         private CachedIcon? _selectedIcon;
+
+        /// <summary>QuickLook 预览是否处于打开态（用本应用自身状态位管理开/关，避免 Toggle+选项无法关掉的坑）。</summary>
+        private bool _qlPreviewOpen;
+
+        /// <summary>QuickLook 预览开着期间抑制弹窗「鼠标离开自动隐藏」：允许鼠标移到预览窗上滚动/缩放，
+        /// 而 iconpage 不因 MouseLeave 消失（否则弹窗一隐藏，Closed 处理会顺手把预览也关掉）。
+        /// 由后台监视器盯 QL 预览窗，真正消失（用户在 QL 侧按 Esc/空格关闭）时解除抑制并恢复自动隐藏。</summary>
+        private volatile bool _qlHoldOpen;
+
+        /// <summary>QuickLook 持有监视代数：新一轮监视启动时自增，仍在跑的旧轮询循环检测到代数不符即自行退出（免锁防串台）。</summary>
+        private volatile int _qlHoldGeneration;
 
         /// <summary>关闭延迟定时器的Tick事件处理程序（保存引用以便正确取消订阅）</summary>
         private EventHandler? _closeDelayTickHandler;
@@ -269,6 +282,60 @@ namespace NiceDockCad.UI
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetFocus();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        // ── QuickLook 预览窗强制置顶（版本无关兜底）所需 Win32 ──
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_TOPMOST = 0x00000008;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_SHOWWINDOW = 0x0040;
+
+        /// <summary>当前进程 Id（用于判断前台/焦点窗口是否属于本应用）。</summary>
+        private static readonly int _currentProcessId = System.Diagnostics.Process.GetCurrentProcess().Id;
+
+        private static uint GetWindowProcessId(IntPtr hWnd)
+        {
+            GetWindowThreadProcessId(hWnd, out uint pid);
+            return pid;
+        }
+
         /// <summary>安装低层键盘钩子（Popup 打开时调用）。</summary>
         private void InstallKeyboardHook()
         {
@@ -305,14 +372,51 @@ namespace NiceDockCad.UI
                     if (handled)
                         return (IntPtr)1; // 拦截该按键，不再向下传递
                 }
+                else if (this.IsOpen)
+                {
+                    // 诊断：Popup 打开但本应用上下文判定失败 → 钩子未接管（空格预览不触发的主因）
+                    bool kb = false; try { kb = RootBorder.IsKeyboardFocusWithin; } catch { }
+                    QlDiag($"钩子回调：IsOpen=true 但 IsOurWindowForeground=false；键={key}；IsKeyboardFocusWithin={kb}");
+                }
             }
             return CallNextHookEx(_keyboardHookId, nCode, wParam, lParam);
         }
 
-        /// <summary>判断前台窗口是否属于本应用（Popup 或主窗口）。</summary>
+        /// <summary>临时诊断：把一行带时间戳的消息追加到 %LOCALAPPDATA%\NiceDockCad\Logs\qlook_diag.log。</summary>
+        private static readonly object _qlDiagLock = new object();
+        private static void QlDiag(string msg)
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NiceDockCad", "Logs");
+                Directory.CreateDirectory(dir);
+                lock (_qlDiagLock)
+                    File.AppendAllText(Path.Combine(dir, "qlook_diag.log"), $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n");
+            }
+            catch { /* 诊断失败不应影响正常逻辑 */ }
+        }
+
+        /// <summary>
+        /// 判断当前是否处于「本应用可响应快捷键」的上下文（Popup 打开且用户正与之交互）。
+        /// 关键：WPF Popup 为 WS_EX_NOACTIVATE，点击它不会成为 Win32 前台/物理焦点窗口，
+        /// 若用 GetForegroundWindow/GetFocus 判定会恒为 false，导致低层钩子从不命中（空格预览失效）。
+        /// 因此首选 WPF 自身的逻辑键盘焦点 <see cref="UIElement.IsKeyboardFocusWithin"/>，
+        /// 它对 NOACTIVATE 浮层同样有效；原 Win32 判定仅作为后备。
+        /// </summary>
         private bool IsOurWindowForeground()
         {
+            // 首选：WPF 逻辑键盘焦点是否落在 iconpage 内（对 NOACTIVATE Popup 有效）
+            bool kbWithin = false;
+            try { kbWithin = RootBorder.IsKeyboardFocusWithin; } catch { }
+            if (kbWithin) return true;
+
+            // 后备：传统 Win32 前台/焦点判定（兼容非浮层场景）
             IntPtr fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero && GetWindowProcessId(fg) == _currentProcessId)
+                return true;
+            IntPtr focused = GetFocus();
+            if (focused != IntPtr.Zero && GetWindowProcessId(focused) == _currentProcessId)
+                return true;
             IntPtr popupHwnd = GetPopupHwnd();
             if (popupHwnd != IntPtr.Zero && fg == popupHwnd) return true;
             var main = System.Windows.Application.Current?.MainWindow;
@@ -360,10 +464,311 @@ namespace NiceDockCad.UI
                 case Key.Escape:
                     if (_selectedIcon != null) { DeselectAll(); return true; }
                     return false;
+                case Key.Space:
+                    // 空格：静默预览（桥接 QuickLook 命名管道）。
+                    // 仅当选中「文件系统项」时接管：
+                    //   - 始终拦截该按键（return true），阻止聚焦的图标按钮被 Space 误激活（不打开文件），
+                    //     同时阻断 QuickLook 自身的全局空格热键，避免「管道指令 + 热键」双触发相互抵消；
+                    //   - 用本应用自身状态位 _qlPreviewOpen 管理开/关：
+                    //       打开 → 发 Toggle|路径|top（必须用 Toggle：Invoke 会丢弃 options，top 不生效、预览窗不置顶会被弹窗盖住；Toggle 才会真正置顶）；
+                    //       关闭 → 发 Close。
+                    //   - 若 QuickLook 未运行，管道连接超时失败被静默吞掉 → 无任何副作用、选中保持
+                    //     （即「按操作系统默认、不进行任何操作」的回退）。
+                    // 钩子能命中本分支的前提是 IsOurWindowForeground() 已能识别「键盘焦点落在本进程」
+                    // （WPF Popup 为 WS_EX_NOACTIVATE，不会成为前台窗口，故需改查焦点而非前台句柄）。
+                    // 重命名编辑中不会进入此分支（_renameBox 守卫已放行 Space 给 TextBox 正常输入）。
+                    if (_selectedIcon != null && _selectedIcon.IsFileSystemItem && !string.IsNullOrEmpty(_selectedIcon.FilePath))
+                    {
+                        string path = _selectedIcon.FilePath;
+                        QlDiag($"钩子命中空格：选中={_selectedIcon.Name}；FilePath={path}；预览态={_qlPreviewOpen}");
+                        // 管道连接在后台线程执行，避免未装 QuickLook 时阻塞 UI 线程（Connect 超时约 300ms）。
+                        if (_qlPreviewOpen)
+                        {
+                            System.Threading.Tasks.Task.Run(() => QuickLookPreview(path, false));
+                            _qlPreviewOpen = false;
+                            EndQlHold(); // 关预览 → 解除「保持弹窗打开」抑制，恢复鼠标离开自动隐藏
+                        }
+                        else
+                        {
+                            System.Threading.Tasks.Task.Run(() => QuickLookPreview(path, true));
+                            _qlPreviewOpen = true;
+                            BeginQlHold(); // 开预览 → 抑制自动隐藏 + 启动 QL 预览窗监视（消失时自动解除）
+                        }
+                        return true;
+                    }
+                    QlDiag($"钩子命中空格：但条件不满足（selected={( _selectedIcon == null ? "null" : _selectedIcon.Name )}；fs={_selectedIcon?.IsFileSystemItem}；pathEmpty={string.IsNullOrEmpty(_selectedIcon?.FilePath)}）→ 不发送");
+                    return false;
                 default:
                     return false;
             }
         }
+
+        #region QuickLook 空格预览桥接（命名管道）
+        /// <summary>已解析的 QuickLook 管道名缓存；连接失败置 null 以便下次重新探测。</summary>
+        private static string? _quickLookPipeNameCache;
+
+        /// <summary>
+        /// 解析 QuickLook 的命名管道名。
+        /// 优先枚举真实管道（\\.\pipe\ 下以 "QuickLook.App.Pipe." 开头的项），
+        /// 以兼容 QuickLook 以 Store/提权方式运行导致 SID 与当前进程不同的情形；
+        /// 枚举失败/无匹配再回退到按当前用户 SID 推导（与 QuickLook 源码同公式）。
+        /// 注意：探测管道名用「枚举目录」而非 File.Exists（后者会挂死 QuickLook 管道）。
+        /// </summary>
+        private static string ResolveQuickLookPipeName()
+        {
+            if (_quickLookPipeNameCache != null) return _quickLookPipeNameCache;
+            try
+            {
+                foreach (var p in Directory.EnumerateFiles(@"\\.\pipe\", "QuickLook.App.Pipe.*"))
+                {
+                    string? name = Path.GetFileName(p);
+                    if (!string.IsNullOrEmpty(name) && name.StartsWith("QuickLook.App.Pipe.", StringComparison.Ordinal))
+                    {
+                        _quickLookPipeNameCache = name;
+                        return name;
+                    }
+                }
+            }
+            catch { /* 枚举失败则回退 SID 推导 */ }
+
+            // 回退：按当前进程用户 SID 推导
+            string? sid = WindowsIdentity.GetCurrent().User?.Value;
+            _quickLookPipeNameCache = "QuickLook.App.Pipe." + (sid ?? string.Empty);
+            return _quickLookPipeNameCache;
+        }
+
+        /// <summary>
+        /// 通过 QuickLook 的命名管道发送预览指令（桥接 QuickLook 自带预览浮层）。
+        /// 协议（QuickLook PipeServerManager.cs）：单行 UTF-8，格式 "命令|路径|选项"，\r\n 结尾（WriteLine 自带）。
+        /// 关键点：QuickLook 的 Invoke 命令会**丢弃**第三个参数（options），即 Invoke|路径|top 的 top 不生效、
+        /// 预览窗不会置顶，会被本应用 Topmost 弹窗盖住（看似「发了却没预览」）。
+        /// 只有 Toggle 命令会把 options 传给 InvokePreviewWithOption，并在 cli.Has("top") 时设置
+        /// _viewerWindow.Topmost = true。因此「打开」必须用 Toggle|路径|top（而非 Invoke），预览窗才能浮到弹窗之上。
+        /// ⚠️ 但该 top 选项仅新版（GitHub master/较新 release）支持：**Microsoft Store 等旧版 QuickLook 不解析它**，
+        /// 预览窗仍以普通 z 序打开、被 Topmost 弹窗整窗盖住。故发送成功后还有 TryForceQuickLookTopmost()
+        /// 兜底：自行定位 QL 预览窗并 SetWindowPos 强制置顶（版本无关）。
+        ///   - open=true  ：发 Toggle|路径|top —— 唤起预览并强制置顶。
+        ///   - open=false ：发 Close —— 关闭预览（Close 命令忽略路径与 options，仅关当前预览窗）。
+        /// 命令字须为完整命名空间串（"QuickLook.App.PipeMessages.Toggle" / "...Close"）。
+        /// 若 QuickLook 未运行（找不到管道/连接超时），静默忽略——不打开文件、保持选中。
+        /// </summary>
+        private static void QuickLookPreview(string path, bool open)
+        {
+            string? pipeName = ResolveQuickLookPipeName();
+            if (string.IsNullOrEmpty(pipeName)) return;
+
+            // 打开必须用 Toggle（带 top 选项才置顶）；Invoke 会丢弃 options 导致不置顶被遮挡。
+            string command = open ? "QuickLook.App.PipeMessages.Toggle" : "QuickLook.App.PipeMessages.Close";
+            string options = open ? "top" : string.Empty; // 新版 QL 解析 top 直接置顶；旧版忽略（走下方兜底）
+            bool sent = false;
+            try
+            {
+                using (var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out))
+                {
+                    client.Connect(500); // 已运行则立即连上；未运行抛 TimeoutException，快速失败
+                    using (var writer = new StreamWriter(client) { AutoFlush = true })
+                    {
+                        writer.WriteLine($"{command}|{path}|{options}");
+                    }
+                }
+                sent = true;
+                QlDiag($"管道发送成功：pipe={pipeName}；msg={command}|{path}|{options}");
+            }
+            catch (Exception ex)
+            {
+                _quickLookPipeNameCache = null; // 连接失败，下次按键重新探测（兼容 QuickLook 后启动）
+                QlDiag($"管道发送失败：pipe={pipeName}；msg={command}|{path}|{options}；{ex.GetType().Name}: {ex.Message}");
+                // QuickLook 未运行或连接失败：静默放弃，空格无任何副作用。
+                return;
+            }
+
+            // ★ 版本无关兜底：旧版 QuickLook（如 Microsoft Store 版）不解析 top 选项，预览窗不置顶，
+            //   会被本应用 Topmost 弹窗整窗盖住（消息送达、预览已弹却完全看不见）。
+            //   自行定位 QuickLook 预览窗并 SetWindowPos 强制置顶；SWP_NOACTIVATE 不抢键盘焦点，
+            //   本应用的空格开关（低层钩子 + _qlPreviewOpen 状态机）继续生效。新版 QL 已靠 top 置顶，此步幂等无害。
+            if (open && sent)
+                TryForceQuickLookTopmost();
+        }
+
+        /// <summary>
+        /// 版本无关兜底：发送 Toggle 后轮询定位 QuickLook 进程的可见预览窗（WPF 顶层窗口，类名前缀 HwndWrapper[），
+        /// 用 SetWindowPos(HWND_TOPMOST) 强制置顶——旧版 QuickLook（如 Microsoft Store 版）不解析管道的 top 选项，
+        /// 预览窗不置顶会被本应用 Topmost 弹窗整窗盖住（管道消息送达、预览已弹出却完全看不见）。
+        /// SWP_NOACTIVATE 保证不抢键盘焦点 → 本应用的空格开关（低层钩子 + _qlPreviewOpen）继续生效。
+        /// 找到即置顶并返回；约 3 秒仍无可见窗口则记诊断日志（说明 QL 根本没开窗：路径被过滤/版本问题/插件失败）。
+        /// </summary>
+        private static void TryForceQuickLookTopmost()
+        {
+            System.Collections.Generic.List<int> pids = GetQuickLookPids();
+            if (pids.Count == 0)
+            {
+                QlDiag("强制置顶：未找到 QuickLook 进程（管道刚发送成功却无进程？）");
+                return;
+            }
+
+            // 阶段1：QL 在其 UI 线程异步开窗（管道消息 → BeginInvoke → 插件加载 → Show），
+            //        轮询等待其出现；首次加载插件可能较慢，最多约 3 秒（30×100ms）。
+            IntPtr hwnd = IntPtr.Zero;
+            for (int attempt = 0; attempt < 30 && hwnd == IntPtr.Zero; attempt++)
+            {
+                System.Threading.Thread.Sleep(100);
+                hwnd = FindQuickLookViewWindow(pids);
+            }
+            if (hwnd == IntPtr.Zero)
+            {
+                QlDiag("强制置顶：约 3 秒内未发现 QuickLook 可见预览窗（预览可能未被 QL 打开：路径被过滤/版本不支持/插件失败）");
+                return;
+            }
+
+            GetWindowRect(hwnd, out RECT rc);
+            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            bool wasTopmost = (exStyle & WS_EX_TOPMOST) != 0;
+            ForceQlWindowTopmost(hwnd);
+            QlDiag($"强制置顶 QuickLook 预览窗：hwnd=0x{hwnd.ToString("X")}；rect=({rc.Left},{rc.Top})-({rc.Right},{rc.Bottom})；原本已置顶={wasTopmost}");
+
+            // 阶段2：开窗后约 2 秒内每 200ms 重申置顶。只置顶一次会"时灵时不灵"：
+            //        QL 显示预览后仍有异步布局/尺寸调整（文本按内容二次排版、图片即开即定型），
+            //        其内部 SetWindowPos 或本应用弹窗的激活重排都可能把 QL 窗重新压回弹窗之下——
+            //        这正是「txt 预览偶尔被遮挡、图片一直正常」的根因。持续重申保证我们落在最后。
+            for (int i = 0; i < 10; i++)
+            {
+                System.Threading.Thread.Sleep(200);
+                IntPtr cur = FindQuickLookViewWindow(pids);
+                if (cur == IntPtr.Zero) return; // 预览已关闭
+                ForceQlWindowTopmost(cur);
+            }
+        }
+
+        /// <summary>把 QuickLook 预览窗强制置顶（不激活、不抢焦点、不改位置尺寸）。幂等，可反复调用。</summary>
+        private static void ForceQlWindowTopmost(IntPtr hwnd)
+        {
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+
+        /// <summary>枚举顶层窗口，找属于 QuickLook 进程且可见的 WPF 窗口（类名前缀 HwndWrapper[）。找到返回句柄，否则 IntPtr.Zero。</summary>
+        private static IntPtr FindQuickLookViewWindow(System.Collections.Generic.List<int> quickLookPids)
+        {
+            IntPtr found = IntPtr.Zero;
+            EnumWindows(delegate (IntPtr hWnd, IntPtr lParam)
+            {
+                GetWindowThreadProcessId(hWnd, out uint pid);
+                if (quickLookPids.Contains((int)pid) && IsWindowVisible(hWnd))
+                {
+                    var sb = new System.Text.StringBuilder(256);
+                    GetClassName(hWnd, sb, 256);
+                    if (sb.ToString().StartsWith("HwndWrapper[", System.StringComparison.Ordinal))
+                    {
+                        found = hWnd;
+                        return false; // 找到即停止枚举
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        /// <summary>取所有 QuickLook 进程的 Id（进程不存在返回空列表）。</summary>
+        private static System.Collections.Generic.List<int> GetQuickLookPids()
+        {
+            var pids = new System.Collections.Generic.List<int>();
+            try
+            {
+                foreach (var p in WinProcess.GetProcessesByName("QuickLook"))
+                {
+                    try { pids.Add(p.Id); } catch { }
+                }
+            }
+            catch { }
+            return pids;
+        }
+
+        /// <summary>
+        /// QuickLook 预览打开：抑制弹窗「鼠标离开自动隐藏」（鼠标可自由移到预览窗上滚动/缩放，iconpage 不消失），
+        /// 并启动后台监视——当 QL 预览窗真正消失（用户在 QL 侧按 Esc/空格关闭，本应用收不到通知）时，
+        /// 自动解除抑制并恢复正常的延迟自动隐藏。阶段1（100ms×30≈3s）等 QL 异步开窗出现；
+        /// 阶段2（400ms 轮询）连续 2 次无可见 QL 窗口（≈800ms）才判定关闭——防 QL「关旧窗→开新窗」间隙误判。
+        /// </summary>
+        private void BeginQlHold()
+        {
+            _qlHoldOpen = true;
+            CancelCloseDelay(); // 若正在延迟关闭倒计时，立即取消（与 MouseEnter 同语义）
+            int gen = ++_qlHoldGeneration;
+
+            System.Threading.Tasks.Task.Run(async () =>
+            {
+                try
+                {
+                    System.Collections.Generic.List<int> pids = GetQuickLookPids();
+                    if (pids.Count == 0)
+                    {
+                        QlDiag("QL持有监视：无 QuickLook 进程 → 解除抑制");
+                        ReleaseQlHold(gen);
+                        return;
+                    }
+
+                    // 阶段1：等待预览窗出现（QL 异步开窗，最多约 3 秒）
+                    bool appeared = false;
+                    for (int i = 0; i < 30 && gen == _qlHoldGeneration && _qlHoldOpen && !IsDisposed; i++)
+                    {
+                        if (FindQuickLookViewWindow(pids) != IntPtr.Zero) { appeared = true; break; }
+                        await System.Threading.Tasks.Task.Delay(100).ConfigureAwait(false);
+                    }
+                    if (!appeared)
+                    {
+                        QlDiag("QL持有监视：约 3 秒未见预览窗（QL 未开窗）→ 解除抑制");
+                        ReleaseQlHold(gen);
+                        return;
+                    }
+
+                    // 阶段2：监视预览窗消失（用户在 QL 侧关闭时本应用无感知，只能轮询）；
+                    //        窗口存活期间顺带每轮重申一次置顶——预览开着期间弹窗若被点击/重排
+                    //        （topmost 带内后激活者在上），QL 窗会被压回弹窗之下，这里 ≤400ms 内纠正。
+                    int goneCount = 0;
+                    while (gen == _qlHoldGeneration && _qlHoldOpen && !IsDisposed)
+                    {
+                        await System.Threading.Tasks.Task.Delay(400).ConfigureAwait(false);
+                        if (gen != _qlHoldGeneration || !_qlHoldOpen || IsDisposed) return;
+                        IntPtr live = FindQuickLookViewWindow(pids);
+                        if (live != IntPtr.Zero)
+                        {
+                            goneCount = 0;
+                            ForceQlWindowTopmost(live); // 持续保证预览浮于弹窗之上
+                            continue;
+                        }
+                        if (++goneCount >= 2)
+                        {
+                            QlDiag("QL持有监视：预览窗已关闭 → 解除抑制并恢复自动隐藏");
+                            ReleaseQlHold(gen);
+                            return;
+                        }
+                    }
+                }
+                catch { /* 监视异常不影响主流程 */ }
+            });
+        }
+
+        /// <summary>解除 QL 持有：切回 UI 线程执行 EndQlHold（代数不符说明已有新一轮监视，直接放弃）。</summary>
+        private void ReleaseQlHold(int gen)
+        {
+            if (gen != _qlHoldGeneration) return;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (gen != _qlHoldGeneration) return;
+                EndQlHold();
+            });
+        }
+
+        /// <summary>结束持有（UI 线程）：解除自动隐藏抑制并使旧监视循环退出；若鼠标已不在弹窗/停靠按钮上，恢复延迟自动隐藏。</summary>
+        private void EndQlHold()
+        {
+            if (!_qlHoldOpen) return;
+            _qlHoldOpen = false;
+            _qlHoldGeneration++; // 令仍在跑的旧监视循环退出
+            if (!_popupHasMouse && !_targetButton.IsMouseOver)
+                _ = StartCloseDelay();
+        }
+        #endregion
 
         /// <summary>将 Popup 窗口置为前台，确保 WPF Keyboard.Focus 能成功（输入/焦点相关操作前调用）。</summary>
         private void ActivatePopup()
@@ -575,6 +980,16 @@ namespace NiceDockCad.UI
                 //    原因：IconPage 仅隐藏不销毁，鼠标移出后再次打开时若文件夹无变化，SilentRefreshAsync 不会重建图标网格，
                 //    上一颗被 GrowSelectedButton 加高/置顶的按钮会被原样复用，处于不正常布局态导致该图标不可见，需刷新才重现。
                 //    在此复位可保证再次打开是干净状态。
+                if (_qlPreviewOpen)
+                {
+                    // 预览仍开着则先关闭，避免弹窗关闭后预览浮层残留在桌面上
+                    string? openPath = _selectedIcon?.FilePath;
+                    System.Threading.Tasks.Task.Run(() => QuickLookPreview(openPath ?? string.Empty, false));
+                    _qlPreviewOpen = false;
+                }
+                // 同步解除「QL 预览持有」抑制（弹窗已关，无需恢复延迟关闭），并使旧监视循环退出
+                _qlHoldOpen = false;
+                _qlHoldGeneration++;
                 if (_selectedIcon != null)
                     DeselectAll();
             };
@@ -1974,6 +2389,14 @@ namespace NiceDockCad.UI
                 return;
             }
 
+            // 切换选中到另一个图标时：若 QuickLook 预览正开着，先关闭它（避免停留在旧文件预览上）
+            if (_qlPreviewOpen)
+            {
+                string? prevPath = _selectedIcon?.FilePath;
+                System.Threading.Tasks.Task.Run(() => QuickLookPreview(prevPath ?? string.Empty, false));
+                _qlPreviewOpen = false;
+            }
+
             // 取消上一个选中
             if (_selectedIcon != null)
             {
@@ -2029,6 +2452,9 @@ namespace NiceDockCad.UI
                 }
                 _selectedIcon = null;
             }
+            // 选中态清除时，同步复位 QuickLook 预览态（Escape / 点击空白 / 取消选中均经此）。
+            // 注意：此处只复位状态位，不主动发 Close——若预览仍开着，由 Close 钩子或再次按空格关闭。
+            _qlPreviewOpen = false;
         }
 
         #region 键盘快捷键 + 内联重命名
@@ -2106,6 +2532,12 @@ namespace NiceDockCad.UI
                 e.Handled = true;
                 DeselectAll();
             }
+            // 空格（兜底）：低层钩子已对「文件系统项」接管并拦截（管道发送 Toggle + 阻止按钮打开），
+            // 此处仅作防御——若钩子因故未命中（如焦点判定边界），同样阻止聚焦按钮被 Space 误激活。
+            else if (e.Key == Key.Space && _selectedIcon != null)
+            {
+                e.Handled = true;
+            }
             // Ctrl + C：复制
             else if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control && _selectedIcon != null)
             {
@@ -2134,6 +2566,7 @@ namespace NiceDockCad.UI
                 }
             }
         }
+
 
         /// <summary>
         /// 对选中图标启动内联重命名（F2）。
@@ -3358,10 +3791,11 @@ namespace NiceDockCad.UI
 
         internal async Task StartCloseDelay()
         {
-            if (_isClosing || IsDisposed || _suppressAutoClose) return;
+            // QuickLook 预览开着期间不启动延迟关闭（鼠标正移到预览窗上交互）
+            if (_isClosing || IsDisposed || _suppressAutoClose || _qlHoldOpen) return;
             _isClosing = true;
             await Task.Delay(CloseDelayMs);
-            if (_isClosing && !_suppressAutoClose && !_popupHasMouse && !_targetButton.IsMouseOver)
+            if (_isClosing && !_suppressAutoClose && !_qlHoldOpen && !_popupHasMouse && !_targetButton.IsMouseOver)
                 IsOpen = false;
             _isClosing = false;
         }
@@ -3378,6 +3812,10 @@ namespace NiceDockCad.UI
         {
             if (_isClosing) return;
             _isClosing = true;
+
+            // 终止 QuickLook 持有监视循环（代数自增使后台轮询自行退出）
+            _qlHoldOpen = false;
+            _qlHoldGeneration++;
 
             if (disposing)
             {
