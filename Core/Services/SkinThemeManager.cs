@@ -25,70 +25,129 @@ namespace NiceDockCad.Core.Services
         {
             if (config == null) return;
 
-            var skin = SkinCatalog.FindById(config.ActiveSkinId);
-            // 全局自定义主题色优先：取色器设置的颜色覆盖皮肤内置背景色，整组画刷仍按同一套派生逻辑生成
-            var baseColor = TryParseCustomColor(config.CustomBackgroundColor) ?? skin.BackgroundColor;
+            // ★ 先应用 UI 主题（浅/深），再派生皮肤画刷。
+            //   顺序不能反：主题切换会整体替换 Application 的「主题字典」，
+            //   而下面这批 SetBrush 是写在 Application.Resources 直属层的（优先级高于合并字典），
+            //   若先写画刷再换主题字典，虽然最终结果一致，但会多一次无谓的资源失效广播。
+            //   更重要的是二者职责必须分开：皮肤色只管 dock 栏装饰，
+            //   UI 外壳的可读性由 ThemeManager 从设计系统令牌保证，不再从皮肤色派生。
+            ThemeManager.ApplyFromConfig(config);
 
-            // 根据背景亮度自动区分亮/暗两套配色策略：
-            // 暗色皮肤下若继续使用 Darken，派生色会比底色更深，导致边框、按钮、强调色几乎不可见。
-            bool isDark = IsDarkColor(baseColor);
+            // 全局自定义主题色优先：取色器设置的颜色覆盖皮肤内置背景色。
+            // ★ 跟随系统与皮肤是【同级互斥】：跟随系统时整套界面改用系统中性色，
+            //   皮肤与自定义色都不参与（见 ResolveDockBase）。
+            var baseColor = ResolveDockBase(config);
 
-            if (isDark)
+            // ① dock 栏本身（用户可任意取色的装饰色）
+            SetBrush("Skin.Base", baseColor);
+            SetBrush("Skin.Text", TextOn(baseColor));
+
+            // ② UI 外壳（对话框 / 菜单 / 弹窗 / 输入框 / 按钮）整套配色
+            //    ★ 集中派生：所有界面组件只引用语义令牌，不各自从皮肤色计算。
+            //      这样"换皮肤 → 整个 UI 一致跟随"，且配色规则只有这一处。
+            ApplyShellPalette(baseColor);
+
+            SkinChanged?.Invoke(null, config.ActiveSkinId);
+        }
+
+        /// <summary>
+        /// 解析当前应使用的皮肤装饰底色（dock / 弹窗 / 亚克力着色共用的取色入口）。
+        /// <para>
+        /// ★ <b>皮肤与主题模式是同级互斥的一组单选</b>（2026-08-30 与用户确认的模型）：
+        /// <list type="bullet">
+        /// <item><see cref="AppConfig.SkinThemeEnabled"/> == true → 返回 自定义色 ?? 皮肤原色，
+        ///       四款皮肤（或自定义取色）各自是独立外观；</item>
+        /// <item>== false → 皮肤不参与，整套界面使用<b>系统中性色</b>：
+        ///       深色 → <see cref="SystemDarkBase"/>；跟随系统 → 按系统当前值取浅/深；
+        ///       浅色（默认）→ <see cref="SystemLightBase"/>。</item>
+        /// </list>
+        /// 不读 <see cref="ThemeManager.Current"/>，而是用 <see cref="ThemeManager.ResolveTheme"/>
+        /// 独立判定 —— 因为 SkinService 的表面应用排在 SkinThemeManager.Apply 之前，
+        /// 此时 Current 可能还是上一次的值，依赖副作用顺序必然翻车。
+        /// </para>
+        /// </summary>
+        public static Color ResolveDockBase(AppConfig config)
+        {
+            if (config == null) return SystemLightBase;
+
+            // 主题模式激活：中性色，皮肤 / 自定义色都不参与
+            if (!config.SkinThemeEnabled)
             {
-                // 暗色模式：以底色为基准，向亮色方向派生，保证对比度。
-                SetBrush("SkinDialogBackground", baseColor);                         // 弹窗面板：皮肤原色
-                SetBrush("SkinDialogBorder", Lighten(baseColor, 0.35));              // 边框：适度提亮，可见但不刺眼
-                SetBrush("SkinDialogForeground", Colors.White);                      // 主文字：白色
-                SetBrush("SkinDialogMutedForeground", Color.FromRgb(0xAD, 0xB5, 0xC2)); // 次级文字：浅灰蓝
-
-                SetBrush("SkinInputBackground", Lighten(baseColor, 0.18));           // 输入框背景：比底色稍亮
-                SetBrush("SkinInputForeground", Colors.White);                       // 输入框文字：白色
-                SetBrush("SkinInputBorder", Lighten(baseColor, 0.45));               // 输入框边框：较明显
-
-                SetBrush("SkinButtonBackground", Lighten(baseColor, 0.12));          // 普通按钮：略亮于底色
-                SetBrush("SkinButtonForeground", Colors.White);                      // 普通按钮文字：白色
-                SetBrush("SkinButtonBorder", Lighten(baseColor, 0.25));              // 普通按钮边框：比按钮稍亮，可见但不突兀
-
-                var accent = Lighten(baseColor, 0.70);                               // 强调色：大幅提亮，形成焦点
-                SetBrush("SkinAccent", accent);
-                SetBrush("SkinAccentForeground", TextOn(accent));                    // 强调色文字自动适配
-                SetBrush("SkinAccentBorder", Lighten(baseColor, 0.80));
-            }
-            else
-            {
-                // 前景文字：皮肤足够亮时用深色文字，否则用白色（保证对比度）
-                var textColor = TextOn(baseColor);
-
-                // 由皮肤派生的同色系画刷（越往后越深）
-                SetBrush("SkinDialogBackground", baseColor);                 // 弹窗面板：皮肤原色（不透明）
-                SetBrush("SkinDialogBorder", Darken(baseColor, 0.62));       // 边框：较深
-                SetBrush("SkinDialogForeground", textColor);                 // 主文字
-                SetBrush("SkinDialogMutedForeground", Color.FromRgb(0x55, 0x55, 0x55)); // 次级文字（标签）
-
-                SetBrush("SkinInputBackground", Colors.White);              // 输入框背景：白
-                SetBrush("SkinInputForeground", textColor);                  // 输入框文字
-                SetBrush("SkinInputBorder", Darken(baseColor, 0.70));        // 输入框边框
-
-                SetBrush("SkinButtonBackground", Darken(baseColor, 0.82));   // 普通按钮：略深
-                SetBrush("SkinButtonForeground", textColor);                 // 普通按钮文字
-                SetBrush("SkinButtonBorder", Darken(baseColor, 0.60));       // 普通按钮边框
-
-                SetBrush("SkinAccent", Darken(baseColor, 0.50));             // 强调色：明显更深（同色系）
-                SetBrush("SkinAccentForeground", TextOn(Darken(baseColor, 0.50))); // 强调色文字
-                SetBrush("SkinAccentBorder", Darken(baseColor, 0.40));       // 强调色边框
+                return config.CurrentTheme switch
+                {
+                    AppTheme.Dark => SystemDarkBase,
+                    AppTheme.System => ThemeManager.IsSystemLightTheme() ? SystemLightBase : SystemDarkBase,
+                    _ => SystemLightBase
+                };
             }
 
-            // 语义色（与皮肤无关，保持协调；危险色在暗色模式下保持醒目）
-            SetBrush("SkinDanger", Color.FromRgb(0xD9, 0x30, 0x25));
-            SetBrush("SkinDangerButton", Color.FromRgb(0xC0, 0x39, 0x2B));
-            SetBrush("SkinDangerButtonForeground", Colors.White);
-            SetBrush("SkinDisabledForeground", isDark ? Color.FromRgb(0x70, 0x78, 0x88) : Color.FromRgb(0x99, 0x99, 0x99));
-            SetBrush("SkinDisabledBackground", isDark ? Lighten(baseColor, 0.10) : Color.FromRgb(0xE8, 0xE8, 0xE8));
-            SetBrush("SkinDisabledBorder", isDark ? Lighten(baseColor, 0.25) : Color.FromRgb(0xD5, 0xD5, 0xD5));
-            SetBrush("SkinDangerButtonDisabledBackground", isDark ? Color.FromRgb(0x5A, 0x2A, 0x2A) : Color.FromRgb(0xE6, 0xB0, 0xA8));
-            SetBrush("SkinDangerButtonDisabledForeground", isDark ? Color.FromRgb(0x99, 0x88, 0x88) : Color.FromRgb(0x88, 0x88, 0x88));
+            if (TryParseCustomColor(config.CustomBackgroundColor) is { } custom)
+                return custom;
+            return SkinCatalog.FindById(config.ActiveSkinId).BackgroundColor;
+        }
 
-            SkinChanged?.Invoke(null, skin.Id);
+        /// <summary>
+        /// 从皮肤底色派生整套 UI 外壳配色，并覆盖写入 Application 资源字典。
+        /// <para>
+        /// 这是皮肤配色的<b>唯一集中派生点</b>。覆盖范围：
+        /// <c>Surface.*</c>（底色/浮层/凹陷/悬停/按下）、<c>Text.*</c>（主/次/三级/禁用文字）、
+        /// <c>Border.*</c>（三级描边）。
+        /// </para>
+        /// <para>
+        /// <b>刻意不覆盖</b> <c>Accent.*</c> / <c>Danger.*</c> / <c>Success.*</c> / <c>Warning.*</c>：
+        /// 强调色与语义色需要独立于皮肤的可辨识度（若皮肤是米色，强调色也变米色就失去"强调"的意义），
+        /// 继续由 Theme.Light / Theme.Dark 提供。
+        /// </para>
+        /// </summary>
+        /// <remarks>
+        /// <b>与历史实现的关键差异</b>（避免重蹈"深色皮肤下边框按钮看不见"的覆辙）：
+        /// 历史做法是对皮肤色无脑乘系数（Darken / Lighten），深色皮肤派生的边框比底色更深 → 不可见。
+        /// 本实现的<b>所有派生色一律"朝对比增强的方向"混合</b>——
+        /// 文字朝远离底色的方向取色，描边/悬停朝文字色方向按比例混合。
+        /// 因此无论底色明暗，派生色与底色的对比只会增强、不会消失。
+        /// </remarks>
+        private static void ApplyShellPalette(Color skin)
+        {
+            // 外壳底色：明显保留皮肤色相（浅色皮肤直接用，深色皮肤适度提亮）
+            Color surface = ShellSurfaceFrom(skin);
+            // 主文字：按底色亮度自动取深或浅，保证对比度
+            Color text = TextOn(surface);
+            // 亮/暗模式判定：文字是深色 → 亮底；文字是浅色 → 暗底
+            bool lightSurface = Luminance(text) < 0.5;
+
+            // ---- 表面层次 ----
+            // 浮层朝"更亮"方向，凹陷朝"更暗"方向 —— 两种模式下层次关系一致
+            SetBrush("Surface.Dialog", surface);
+            SetBrush("Surface.Base", surface);
+            SetBrush("Surface.Raised", Mix(surface, lightSurface ? Colors.White : Colors.White, 0.05));
+            SetBrush("Surface.Sunken", Mix(surface, Colors.Black, lightSurface ? 0.04 : 0.12));
+            SetBrush("Surface.Disabled", Mix(surface, Colors.Black, lightSurface ? 0.06 : 0.16));
+
+            // ---- 文字层级 ----
+            // 由主文字向底色按比例回退，得到次级 / 三级 / 禁用（越低越弱，但仍可辨）
+            SetBrush("Text.Primary", text);
+            SetBrush("Text.Secondary", Mix(surface, text, 0.80));
+            // 三级文字（Caption 等辅助信息）：0.68 是实测下限 —— 再低在浅色皮肤上会跌破 4.5:1
+            SetBrush("Text.Tertiary", Mix(surface, text, 0.68));
+            SetBrush("Text.Disabled", Mix(surface, text, 0.40));
+            SetBrush("Text.Inverse", surface);
+
+            // ---- 描边 ----
+            // 朝文字色方向混合 → 底色越深描边越亮，底色越浅描边越深，恒可辨。
+            // 比例经实测校准（见 tools/verify_skin_palette.py）：
+            //   Subtle 0.16 ≈ 1.4:1（柔和分隔，用于列表项之间）
+            //   Default 0.30 ≈ 1.9:1（常规边框，兼顾美观与可辨）
+            //   Strong  0.55 ≈ 3.4:1（满足 WCAG 1.4.11 对 UI 组件边界的 3:1 要求，用于输入框/焦点态）
+            SetBrush("Border.Subtle", Mix(surface, text, 0.16));
+            SetBrush("Border.Default", Mix(surface, text, 0.30));
+            SetBrush("Border.Strong", Mix(surface, text, 0.55));
+            SetBrush("Border.Disabled", Mix(surface, text, 0.18));
+
+            // ---- 悬停 / 按下叠加态 ----
+            // 保持半透明（要叠加在按钮等已有底色之上），取文字色的低透明度版本：
+            // 亮底 → 深色半透明叠加（变暗）；暗底 → 浅色半透明叠加（变亮）。
+            SetBrush("Surface.Hover", Color.FromArgb(0x14, text.R, text.G, text.B));
+            SetBrush("Surface.Pressed", Color.FromArgb(0x22, text.R, text.G, text.B));
         }
 
         /// <summary>
@@ -101,25 +160,54 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 将皮肤画刷应用到右键菜单：面板背景/边框与对话框一致，文字颜色随皮肤深浅自动取深/浅。
-        /// 采用<b>资源引用</b>（DynamicResource 语义，SetResourceReference）而非画刷快照赋值：
-        /// <see cref="Apply"/> 会整体替换 Application.Resources 中的画刷对象，若此处把快照赋给菜单，
-        /// 已创建的菜单会持有旧画刷实例而不跟随皮肤/全局颜色变化；改为引用资源键后，
-        /// 资源被替换时菜单自动重新解析，主界面 / IconPage / 按钮右键菜单无需重建即可实时跟随。
+        /// 将设计系统的菜单样式应用到右键菜单（代码创建的菜单用不上 XAML 里的隐式样式，必须手动套）。
         /// </summary>
+        /// <remarks>
+        /// <para>原实现只是把 <c>SkinDialogBackground / Border / Foreground</c> 三个画刷引用挂到菜单上，
+        /// 那样只能换颜色，拿不到圆角、投影和悬停态，而且颜色仍是从皮肤色派生。</para>
+        ///
+        /// <para>现在改为套用 <c>ND.ContextMenu</c> / <c>ND.MenuItem</c> / <c>ND.MenuSeparator</c> 样式：
+        /// 菜单与菜单项因此获得圆角、Elevation.E2 投影、悬停高亮与主题感知配色。
+        /// 这些样式内部一律用 <c>DynamicResource</c> 引用语义令牌，所以主题切换时
+        /// 已打开的菜单会自动变色，无需重建。</para>
+        ///
+        /// <para>资源查找失败（字典未加载）时静默跳过，菜单保持系统默认外观，不抛异常。</para>
+        /// </remarks>
         public static void ApplyToContextMenu(ContextMenu menu)
         {
             if (menu == null) return;
 
-            menu.SetResourceReference(Control.BackgroundProperty, "SkinDialogBackground");
-            menu.SetResourceReference(Control.BorderBrushProperty, "SkinDialogBorder");
-            menu.SetResourceReference(Control.ForegroundProperty, "SkinDialogForeground");
+            var app = Application.Current;
+            if (app == null) return;
 
-            // ★ 显式给每个菜单项设置文字颜色资源引用，覆盖系统默认菜单文字画刷
-            foreach (var item in menu.Items)
+            if (app.TryFindResource("ND.ContextMenu") is Style menuStyle)
+                menu.Style = menuStyle;
+
+            var itemStyle = app.TryFindResource("ND.MenuItem") as Style;
+            var separatorStyle = app.TryFindResource("ND.MenuSeparator") as Style;
+            ApplyMenuItemStyles(menu.Items, itemStyle, separatorStyle);
+        }
+
+        /// <summary>
+        /// 递归为菜单项套用样式。必须递归 —— 否则二级子菜单仍是系统默认外观，
+        /// 与一级菜单混在一起会非常割裂。
+        /// </summary>
+        private static void ApplyMenuItemStyles(ItemCollection items, Style? itemStyle, Style? separatorStyle)
+        {
+            if (items == null) return;
+
+            foreach (var item in items)
             {
-                if (item is MenuItem mi)
-                    mi.SetResourceReference(Control.ForegroundProperty, "SkinDialogForeground");
+                switch (item)
+                {
+                    case MenuItem mi:
+                        if (itemStyle != null) mi.Style = itemStyle;
+                        ApplyMenuItemStyles(mi.Items, itemStyle, separatorStyle);
+                        break;
+                    case Separator sep when separatorStyle != null:
+                        sep.Style = separatorStyle;
+                        break;
+                }
             }
         }
 
@@ -133,18 +221,6 @@ namespace NiceDockCad.Core.Services
             {
                 // 标记为未冻结，便于后续整体替换
             };
-        }
-
-        /// <summary>
-        /// 按系数变暗颜色（f 越小越暗，范围 0~1）。
-        /// </summary>
-        private static Color Darken(Color c, double f)
-        {
-            f = Math.Clamp(f, 0.0, 1.0);
-            return Color.FromRgb(
-                (byte)(c.R * f),
-                (byte)(c.G * f),
-                (byte)(c.B * f));
         }
 
         /// <summary>
@@ -174,34 +250,92 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 根据背景亮度决定文字颜色：亮底用深色文字，暗底用白色。
+        /// 根据背景亮度决定文字颜色：亮底用深色文字，暗底用浅色文字。
+        /// 阈值取 0.55（而非 0.5）：在中间灰区域略偏向使用浅色文字，
+        /// 因为人眼对"浅字压深底"的边界更敏感，对比度冗余更大。
         /// </summary>
         private static Color TextOn(Color bg)
         {
-            // 感知亮度（Rec. 601）
-            double luminance = (0.299 * bg.R + 0.587 * bg.G + 0.114 * bg.B) / 255.0;
-            return luminance > 0.6 ? Color.FromRgb(0x1F, 0x1F, 0x1F) : Colors.White;
+            return Luminance(bg) > 0.55
+                ? Color.FromRgb(0x16, 0x1A, 0x20)   // 近黑，非纯黑（纯黑在浅底上过于生硬）
+                : Color.FromRgb(0xF2, 0xF5, 0xF9);  // 近白，非纯白
+        }
+
+        /// <summary>深色收敛基准色：深色主题下自定义色 / 外壳底色朝它混合，保留皮肤色相的同时压到深底。</summary>
+        private static readonly Color DarkSkinBase = Color.FromRgb(0x1A, 0x1F, 0x26);
+
+        /// <summary>
+        /// 「跟随系统」模式的中性配色（与四款皮肤互斥，独立成一套外观）。
+        /// <para>
+        /// 刻意<b>不带皮肤色相</b>：跟随系统的语义就是"和 Windows 长得一样"，
+        /// 中性灰底在任何壁纸上都不突兀，深浅切换时对比关系也最稳定。
+        /// 亮度分别落在 0.94 / 0.14，保证 TextOn 派生出的文字对比度充裕。
+        /// </para>
+        /// </summary>
+        public static readonly Color SystemLightBase = Color.FromRgb(0xF1, 0xF2, 0xF4);
+        public static readonly Color SystemDarkBase = Color.FromRgb(0x1F, 0x22, 0x27);
+
+        /// <summary>
+        /// 从皮肤底色派生 UI 外壳底色。
+        /// <para>
+        /// 设计目标：让对话框<b>明显呈现皮肤色调</b>（用户能一眼看出"这是我的皮肤"），
+        /// 同时保证 <see cref="TextOn"/> 派生的文字在其上有足够对比度。
+        /// </para>
+        /// <list type="bullet">
+        ///   <item><b>浅色皮肤</b>（luminance ≥ 0.55，内置 4 款皮肤均在此列）：
+        ///     直接以皮肤色为基调、仅向白提亮 12%（保留浮层感）。
+        ///     内置皮肤 luminance 0.80~0.89，深色文字在其上对比度 12:1 以上，完全可读。</item>
+        ///   <item><b>深色皮肤</b>（luminance &lt; 0.55，用户自定义可能取到）：
+        ///     向深灰收敛但<b>保留 45% 皮肤色相</b>，结果仍是明显偏色的深底，
+        ///     浅色文字对比度 ≥ 7:1。</item>
+        /// </list>
+        /// </summary>
+        /// <remarks>
+        /// 历史教训：上一版曾把底色强制收敛到近白（luminance 0.94），
+        /// 结果所有皮肤下对话框都长得一样 —— "变跟没变一样"。
+        /// 可读性问题应该由<b>文字色跟随派生</b>来解决，而不是把底色锁死。
+        /// </remarks>
+        private static Color ShellSurfaceFrom(Color skin)
+        {
+            if (Luminance(skin) >= 0.55)
+            {
+                // 浅色皮肤：以皮肤色为主（88%），向白提亮 12% 制造浮层感
+                return Mix(skin, Colors.White, 0.12);
+            }
+            else
+            {
+                // 深色皮肤：保留 78% 皮肤色相、仅向深灰微调 22%。
+                // 深色皮肤（内置深色变体 / 用户自定义压暗后）本身已是合适的深底，
+                // 之前的 0.55 比例会把过半色相冲掉，四款皮肤的深色变体几乎看不出差别。
+                return Mix(skin, Mix(DarkSkinBase, Colors.White, 0.10), 0.22);
+            }
         }
 
         /// <summary>
-        /// 判断颜色是否属于暗色：亮度阈值与 TextOn 保持一致，≤0.6 视为暗底。
+        /// 感知亮度（Rec. 601），返回 0.0（黑）～ 1.0（白）。
         /// </summary>
-        private static bool IsDarkColor(Color c)
+        private static double Luminance(Color c)
         {
-            double luminance = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
-            return luminance <= 0.6;
+            return (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
         }
 
         /// <summary>
-        /// 按系数提亮颜色（f 越大越接近白色，范围 0~1）。
+        /// 线性混合两色。<paramref name="t"/> 为 <paramref name="b"/> 的占比
+        /// （0 = 完全 a，1 = 完全 b）。用于所有派生计算，取代历史实现的乘法系数，
+        /// 因为混合天然有边界（不会溢出也不会褪成纯黑/纯白）。
         /// </summary>
-        private static Color Lighten(Color c, double f)
+        private static Color Mix(Color a, Color b, double t)
         {
-            f = Math.Clamp(f, 0.0, 1.0);
+            t = Math.Clamp(t, 0.0, 1.0);
             return Color.FromRgb(
-                (byte)(c.R + (255 - c.R) * f),
-                (byte)(c.G + (255 - c.G) * f),
-                (byte)(c.B + (255 - c.B) * f));
+                (byte)(a.R + (b.R - a.R) * t),
+                (byte)(a.G + (b.G - a.G) * t),
+                (byte)(a.B + (b.B - a.B) * t));
         }
+
+        // ★ Darken / Lighten / IsDarkColor 已删除。
+        //   它们对皮肤色无脑乘系数，深色皮肤派生的边框比底色更深 → 不可见，
+        //   正是历史上"换深色皮肤后 UI 看不见"的根因。
+        //   现统一改用 Mix() 朝"对比增强方向"混合 —— 派生色与底色的差异只会增大、不会消失。
     }
 }

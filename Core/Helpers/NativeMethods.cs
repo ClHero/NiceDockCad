@@ -260,6 +260,128 @@ namespace NiceDockCad.Core.Helpers
 
         #endregion
 
+        #region 窗口消息（主题 / 设置变更广播）
+
+        /// <summary>系统设置发生变更（切换浅色/深色主题时会带 "ImmersiveColorSet" 参数广播）。</summary>
+        public const int WM_SETTINGCHANGE = 0x001A;
+
+        /// <summary>视觉样式主题已更换。</summary>
+        public const int WM_THEMECHANGED = 0x031A;
+
+        /// <summary>DWM 配色（强调色）已变更。</summary>
+        public const int WM_DWMCOLORIZATIONCOLORCHANGED = 0x0320;
+
+        #endregion
+
+        #region 亚克力 / 云母背景（窗口合成与 DWM）
+
+        /// <summary>Accent 状态：SetWindowCompositionAttribute 的 WCA_ACCENT_POLICY 取值。</summary>
+        public enum AccentState
+        {
+            ACCENT_DISABLED = 0,
+            ACCENT_ENABLE_GRADIENT = 1,
+            ACCENT_ENABLE_TRANSPARENTGRADIENT = 2,
+            ACCENT_ENABLE_BLURBEHIND = 3,
+            /// <summary>
+            /// 亚克力（磨砂玻璃）：DWM 对窗口背后的桌面内容做实时模糊并叠加 GradientColor 着色。
+            /// ★ 这是唯一能用在分层窗口（AllowsTransparency=True）上的实时模糊方案 ——
+            ///   Windows 11 的 Mica（DWMWA_SYSTEMBACKDROP_TYPE）在分层窗口上不生效。
+            /// </summary>
+            ACCENT_ENABLE_ACRYLICBLURBEHIND = 4,
+            ACCENT_INVALID_STATE = 5
+        }
+
+        public enum WindowCompositionAttribute
+        {
+            WCA_UNDEFINED = 0,
+            WCA_NCRENDERING_ENABLED = 1,
+            WCA_NCRENDERING_POLICY = 2,
+            WCA_TRANSITIONS_FORCEDISABLED = 3,
+            WCA_ALLOW_NCPAINT = 4,
+            WCA_CAPTION_BUTTON_BOUNDS = 5,
+            WCA_NONCLIENT_RTL_LAYOUT = 6,
+            WCA_FORCE_ICONIC_REPRESENTATION = 7,
+            WCA_EXTENDED_FRAME_BOUNDS = 8,
+            WCA_HAS_ICONIC_BITMAP = 9,
+            WCA_THEME_ATTRIBUTES = 10,
+            WCA_NCRENDERING_EXILED = 11,
+            WCA_NCADORNMENTINFO = 12,
+            WCA_EXCLUDED_FROM_LIVEPREVIEW = 13,
+            WCA_VIDEO_OVERLAY_ACTIVE = 14,
+            WCA_FORCE_ACTIVEWINDOW_APPEARANCE = 15,
+            WCA_DISALLOW_PEEK = 16,
+            WCA_CLOAK = 17,
+            WCA_CLOAKED = 18,
+            WCA_ACCENT_POLICY = 19,
+            WCA_FREEZE_REPRESENTATION = 20,
+            WCA_EVER_UNCLOAKED = 21,
+            WCA_VISUAL_OWNER = 22,
+            WCA_LAST = 23
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ACCENT_POLICY
+        {
+            public AccentState AccentState;
+            /// <summary>
+            /// 位标志。亚克力下传 2：让着色覆盖整个窗口客户区
+            /// （传 0 时部分系统版本只在边框附近着色，中间是纯模糊）。
+            /// </summary>
+            public uint AccentFlags;
+            /// <summary>着色颜色，格式为 <c>0xAABBGGRR</c>（注意是 BGRA，与 WPF 的 RGB 顺序相反）。</summary>
+            public uint GradientColor;
+            public uint AnimationId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WINCOMPATTRDATA
+        {
+            public WindowCompositionAttribute Attribute;
+            public IntPtr Data;
+            public int SizeOfData;
+        }
+
+        /// <summary>
+        /// 设置窗口合成属性（未公开 API，但自 Win10 起稳定可用）。
+        /// 失败时返回 0（BOOL FALSE），不会抛异常。
+        /// </summary>
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetWindowCompositionAttribute(IntPtr hwnd, ref WINCOMPATTRDATA data);
+
+        // ---- DWM：Windows 11 的云母 / 系统亚克力 ----
+        // 当前未启用（见 AcrylicService 说明：分层窗口上不生效），保留以便后续给非分层窗口使用。
+        public const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        public const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+
+        public enum DWM_SYSTEMBACKDROP_TYPE
+        {
+            DWMSBT_AUTO = 0,
+            DWMSBT_NONE = 1,
+            DWMSBT_MAINWINDOW = 2,      // Mica
+            DWMSBT_TRANSIENTWINDOW = 3, // Acrylic
+            DWMSBT_TABBEDWINDOW = 4     // Mica Alt
+        }
+
+        [DllImport("dwmapi.dll", PreserveSig = true)]
+        public static extern int DwmSetWindowAttribute(
+            IntPtr hwnd, int attribute, ref int value, int valueSize);
+
+        // ---- 窗口圆角区域（WinForms 菜单用；WPF 分层窗口走 CornerRadius）----
+
+        [DllImport("gdi32.dll")]
+        public static extern IntPtr CreateRoundRectRgn(int x1, int y1, int x2, int y2, int cx, int cy);
+
+        /// <summary>
+        /// 设置窗口区域。成功后 <b>hRgn 的所有权归系统</b>，不要手动 DeleteObject；
+        /// 再次调用时旧区域由系统自动释放。
+        /// </summary>
+        [DllImport("user32.dll")]
+        public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+
+        #endregion
+
         #region 全局热键 API (user32.dll)
 
         /// <summary>

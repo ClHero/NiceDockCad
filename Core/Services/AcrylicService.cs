@@ -1,0 +1,302 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
+using NiceDockCad.Core.Helpers;
+
+namespace NiceDockCad.Core.Services
+{
+    /// <summary>
+    /// 亚克力（磨砂玻璃）服务：为窗口启用系统级背景实时模糊，并用皮肤色着色。
+    /// </summary>
+    /// <remarks>
+    /// <para><b>为什么用 SetWindowCompositionAttribute 而不是 Mica</b>：
+    /// 主界面（<c>MainWindow</c>）与弹出页（<c>IconPage</c>）都是
+    /// <c>AllowsTransparency=True</c> 的<b>分层窗口</b>（WS_EX_LAYERED）——
+    /// 圆角、阴影、以及 IconPage 在 Win32 层注册的文件拖放都依赖它。
+    /// Windows 11 的 Mica（<c>DWMWA_SYSTEMBACKDROP_TYPE</c>）在分层窗口上<b>不渲染</b>；
+    /// 而 <c>ACCENT_ENABLE_ACRYLICBLURBEHIND</c> 正是为分层窗口设计的，
+    /// 且自 Windows 10 1803 起一直到 Windows 11 都可用。因此这是本项目唯一可行的实时模糊方案。</para>
+    ///
+    /// <para><b>分层结构（缺一不可）</b>：
+    /// <list type="number">
+    /// <item><b>DWM 层</b>：对窗口背后的桌面内容做高斯模糊，再叠加 <c>GradientColor</c> 着色。
+    ///       着色 alpha 由不透明度换算（见 <see cref="TintAlphaFrom"/>）。</item>
+    /// <item><b>WPF 层</b>：玻璃高光 + 皮肤色渐变（<see cref="CreateGlassSurface"/>），
+    ///       皮肤色 alpha 由不透明度滑块直接驱动 —— 不再刷实色（否则盖掉模糊），
+    ///       也不把滑块映射进 DWM（DWM 的 alpha 启用后更新不刷新，会调不动）。</item>
+    /// <item><b>边框层</b>：亚克力下换成更亮的高光描边（<see cref="GlassEdgeBrush"/>），
+    ///       玻璃边缘的这道亮边是"高级感"的关键，没有它看起来就是一块糊掉的色块。</item>
+    /// </list>
+    /// </para>
+    ///
+    /// <para><b>降级</b>：系统不支持、用户关闭、或 DWM 调用失败时，
+    /// <see cref="PaintSurface"/> 自动退回原来的「皮肤实色 + alpha」，
+    /// 行为与本次改造前完全一致，不会留下半透明的窟窿。</para>
+    /// </remarks>
+    public static class AcrylicService
+    {
+        /// <summary>亚克力所需的最低系统版本：Windows 10 1803 = build 17134。</summary>
+        private const int MinSupportedBuild = 17134;
+
+        /// <summary>当前系统是否支持亚克力实时模糊。</summary>
+        public static bool IsSupported { get; } = Environment.OSVersion.Version.Build >= MinSupportedBuild;
+
+        /// <summary>人类可读的支持情况（用于设置界面的提示文案）。</summary>
+        public static string SupportSummary => IsSupported
+            ? $"当前系统支持（Windows build {Environment.OSVersion.Version.Build}）"
+            : $"当前系统不支持（需要 Windows 10 1803 / build {MinSupportedBuild} 及以上，当前为 {Environment.OSVersion.Version.Build}）";
+
+        /// <summary>
+        /// 亚克力下的玻璃高光描边。比 XAML 里普通状态的 <c>#30FFFFFF</c> 更亮一档：
+        /// 玻璃靠边缘这道亮线才"立"起来，纯色块没有它就会显得糊。
+        /// </summary>
+        public static SolidColorBrush GlassEdgeBrush { get; } =
+            new(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+
+        /// <summary>非亚克力下的原始描边（与 MainWindow.xaml 中 GlassBorder 的默认值保持一致）。</summary>
+        public static SolidColorBrush PlainEdgeBrush { get; } =
+            new(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+
+        /// <summary>
+        /// DWM 着色层的固定 alpha（约 0.28）。
+        /// <para>
+        /// ★ 只承担"保底玻璃色相"，<b>不承担透明度调节</b>。
+        /// 上一版把滑块值映射进 DWM 的 GradientColor alpha，实测
+        /// <c>ACCENT_ENABLE_ACRYLICBLURBEHIND</c> 启用后再更新该值经常不刷新
+        /// （要等窗口重绘甚至重新开关亚克力才生效）——
+        /// 表现就是「启用亚克力后拖不透明度滑块没反应」。
+        /// 因此透明度全部改由 WPF 层承担（<see cref="CreateGlassSurface"/>，
+        /// WPF 画刷每次赋值立即重绘，拖动即时可见），DWM 只给固定底色。
+        /// </para>
+        /// </summary>
+        private const byte BaseTintAlpha = 0x47;
+
+        static AcrylicService()
+        {
+            // 两个描边画刷是常量，冻结后可跨线程共享、且不再参与资源失效计算
+            GlassEdgeBrush.Freeze();
+            PlainEdgeBrush.Freeze();
+        }
+
+        /// <summary>取 WPF 窗口的原生句柄；未创建或取不到时返回 null。</summary>
+        public static IntPtr? GetHandle(Window window)
+        {
+            if (window == null) return null;
+            try
+            {
+                var handle = new WindowInteropHelper(window).Handle;
+                return handle == IntPtr.Zero ? null : handle;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 取任意可视元素所在窗口的原生句柄（<c>Popup</c> 用的是这一路：
+        /// Popup 不是 Window，只能通过 <c>PresentationSource</c> 拿 HwndSource）。
+        /// </summary>
+        public static IntPtr? GetHandle(Visual visual)
+        {
+            if (visual == null) return null;
+            try
+            {
+                var handle = (PresentationSource.FromVisual(visual) as HwndSource)?.Handle;
+                if (handle == null || handle.Value == IntPtr.Zero) return null;
+                return handle;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 由「界面不透明度」换算 WPF 玻璃层的皮肤色 alpha。
+        /// <para>
+        /// 映射为 <c>0.10 + 0.72 × opacity</c>（上限 0.85）：
+        /// 滑到 1.0 是接近实色的深玻璃，滑到 0.2 是通透的磨砂 ——
+        /// 全程都在 WPF 层生效，拖动即时可见（DWM 的 alpha 不参与调节，见 <see cref="BaseTintAlpha"/>）。
+        /// </para>
+        /// </summary>
+        public static byte TintAlphaFrom(double opacity)
+        {
+            double alpha = 0.10 + 0.72 * (double.IsFinite(opacity) ? Math.Clamp(opacity, 0.0, 1.0) : 1.0);
+            return (byte)Math.Round(Math.Clamp(alpha, 0.0, 0.85) * 255);
+        }
+
+        /// <summary>
+        /// 对指定句柄启用亚克力：实时背景模糊 + 皮肤色着色。
+        /// </summary>
+        /// <returns>是否真的启用成功（失败时调用方应退回实色底）。</returns>
+        public static bool TryEnable(IntPtr hwnd, Color tint)
+        {
+            if (!IsSupported || hwnd == IntPtr.Zero) return false;
+
+            try
+            {
+                var accent = new NativeMethods.ACCENT_POLICY
+                {
+                    AccentState = NativeMethods.AccentState.ACCENT_ENABLE_ACRYLICBLURBEHIND,
+                    // 传 2：让着色铺满整个客户区（传 0 时部分系统版本只在边框附近着色）
+                    AccentFlags = 2,
+                    // ★ DWM 要求 0xAABBGGRR（BGRA 字节序），与 WPF Color 的 AARRGGBB 相反，别写反
+                    GradientColor = ((uint)BaseTintAlpha << 24)
+                                  | ((uint)tint.B << 16)
+                                  | ((uint)tint.G << 8)
+                                  | tint.R,
+                    AnimationId = 0
+                };
+
+                int size = Marshal.SizeOf<NativeMethods.ACCENT_POLICY>();
+                IntPtr buffer = Marshal.AllocHGlobal(size);
+                try
+                {
+                    Marshal.StructureToPtr(accent, buffer, false);
+                    var data = new NativeMethods.WINCOMPATTRDATA
+                    {
+                        Attribute = NativeMethods.WindowCompositionAttribute.WCA_ACCENT_POLICY,
+                        Data = buffer,
+                        SizeOfData = size
+                    };
+
+                    bool ok = NativeMethods.SetWindowCompositionAttribute(hwnd, ref data);
+                    if (!ok)
+                    {
+                        Debug.WriteLine($"[AcrylicService] SetWindowCompositionAttribute 失败（hwnd={hwnd}）");
+                        AppLog.Warn(LogCategory.Skin, "亚克力启用失败，已退回实色背景");
+                        return false;
+                    }
+
+                    Debug.WriteLine($"[AcrylicService] 亚克力已启用（hwnd={hwnd}, tint=#{tint.R:X2}{tint.G:X2}{tint.B:X2}, alpha={BaseTintAlpha}）");
+                    return true;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[AcrylicService] 启用亚克力异常：{ex.Message}");
+                AppLog.Warn(LogCategory.Skin, $"亚克力启用异常，已退回实色背景｜{ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>关闭指定句柄的亚克力，恢复普通分层窗口。</summary>
+        public static void Disable(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+
+            try
+            {
+                var accent = new NativeMethods.ACCENT_POLICY
+                {
+                    AccentState = NativeMethods.AccentState.ACCENT_DISABLED,
+                    AccentFlags = 0,
+                    GradientColor = 0,
+                    AnimationId = 0
+                };
+
+                int size = Marshal.SizeOf<NativeMethods.ACCENT_POLICY>();
+                IntPtr buffer = Marshal.AllocHGlobal(size);
+                try
+                {
+                    Marshal.StructureToPtr(accent, buffer, false);
+                    var data = new NativeMethods.WINCOMPATTRDATA
+                    {
+                        Attribute = NativeMethods.WindowCompositionAttribute.WCA_ACCENT_POLICY,
+                        Data = buffer,
+                        SizeOfData = size
+                    };
+                    NativeMethods.SetWindowCompositionAttribute(hwnd, ref data);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[AcrylicService] 关闭亚克力异常：{ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// 亚克力下的 WPF 玻璃层：<b>均匀</b>皮肤色（alpha 随不透明度变化）。
+        /// <para>
+        /// ★ 刻意不做渐变。上一版是"顶部白色高光 + 皮肤色 alpha 渐变"，
+        /// 实测在高饱和皮肤色（如玫红）上会读成<b>上下两截颜色分层</b>，
+        /// 且 DWM 模糊采样的是每块窗口背后的真实壁纸，两块窗口各糊各的，
+        /// WPF 层再叠渐变会把这种分层进一步放大。
+        /// 玻璃的"高级感"交给三件事承担：DWM 实时模糊、均匀皮肤着色、更亮的高光描边 ——
+        /// 大面积渐变一概不要（Fluent 规范里 luminosity 层也是近乎均匀的）。
+        /// </para>
+        /// </summary>
+        public static Brush CreateGlassSurface(Color tint, double opacity)
+        {
+            var brush = new SolidColorBrush(
+                Color.FromArgb(TintAlphaFrom(opacity), tint.R, tint.G, tint.B));
+            brush.Freeze();
+            return brush;
+        }
+
+        /// <summary>
+        /// 按「是否真的启用了亚克力」为目标容器上底色，并同步切换边框。
+        /// <list type="bullet">
+        /// <item>亚克力生效 → 玻璃层（高光 + 皮肤色，alpha 随滑块）+ 亮边；</item>
+        /// <item>否则 → 退回「皮肤实色 + alpha」+ 原始边。</item>
+        /// </list>
+        /// </summary>
+        /// <param name="target">目标容器（MainWindow 的 GlassBorder / IconPage 的 RootBorder）。</param>
+        /// <param name="tint">皮肤底色（亚克力下为玻璃层的着色，降级时直接铺实色）。</param>
+        /// <param name="opacity">界面不透明度。</param>
+        /// <param name="acrylicActive">DWM 亚克力是否已启用成功。</param>
+        public static void PaintSurface(Border target, Color tint, double opacity, bool acrylicActive)
+        {
+            if (target == null) return;
+
+            if (acrylicActive)
+            {
+                target.Background = CreateGlassSurface(tint, opacity);
+                target.BorderBrush = GlassEdgeBrush;
+            }
+            else
+            {
+                double safe = double.IsFinite(opacity) ? Math.Clamp(opacity, 0.0, 1.0) : 1.0;
+                target.Background = new SolidColorBrush(
+                    Color.FromArgb((byte)Math.Round(safe * 255), tint.R, tint.G, tint.B));
+                target.BorderBrush = PlainEdgeBrush;
+            }
+        }
+
+        /// <summary>
+        /// 尝试让 DWM 把窗口四角修圆（Windows 11 的 <c>DWMWA_WINDOW_CORNER_PREFERENCE</c>）。
+        /// <para>
+        /// ★ 这是<b>尽力而为</b>：官方文档未承诺对分层窗口（AllowsTransparency=True）生效，
+        /// 部分系统版本会静默忽略。失败不影响任何功能 —— 亚克力本身照常工作，
+        /// 只是四角仍是方角（分层窗口无法用 SetWindowRgn 裁剪，这是系统限制，见交付说明）。
+        /// </para>
+        /// </summary>
+        public static bool TryRoundCorners(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            try
+            {
+                int preference = 2;   // DWMWCP_ROUND
+                int hr = NativeMethods.DwmSetWindowAttribute(
+                    hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
+                return hr == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+}

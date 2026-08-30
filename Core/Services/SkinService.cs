@@ -1,60 +1,68 @@
-using NiceDockCad.Config;
 using System.Diagnostics;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using NiceDockCad.Config;
 
 namespace NiceDockCad.Core.Services
 {
     /// <summary>
-    /// 皮肤管理服务
-    /// 负责应用皮肤背景色到UI元素，支持从配置读取透明度
+    /// 皮肤管理服务：把「皮肤底色 + 不透明度」应用到主界面 / 弹出页面的表面容器上。
     /// </summary>
+    /// <remarks>
+    /// <para><b>取色单一入口</b>：底色一律来自 <see cref="SkinThemeManager.ResolveDockBase"/>，
+    /// 浅色主题用皮肤原色（自定义色优先），深色主题自动切到皮肤深色变体 ——
+    /// 「跟随系统」入夜后 dock、弹窗、对话框、菜单会整体翻深。</para>
+    ///
+    /// <para><b>亚克力分层</b>：启用且系统支持时，DWM 负责实时模糊 + 皮肤色着色，
+    /// WPF 层只上玻璃高光渐变（模糊必须看得见，不能再刷实色底）；
+    /// 关闭 / 不支持 / 失败时自动退回「实色 + alpha」的旧表现。</para>
+    /// </remarks>
     public class SkinService
     {
+        /// <summary>应用主界面表面（GlassBorder）。句柄未就绪时自动退回实色底。</summary>
+        public void ApplyMainSurface(Border border, Window window, AppConfig config)
+            => ApplySurface(border, AcrylicService.GetHandle(window), config, config.MainWindowOpacity);
+
         /// <summary>
-        /// 将皮肤背景应用到指定的Border元素
+        /// 应用弹出页表面（IconPage 的 RootBorder）。
+        /// <para>Popup 的原生句柄要等 <c>Opened</c> 之后才存在 ——
+        /// 构造期调用会退回实色底，Opened 时再调一次即可启用亚克力。</para>
         /// </summary>
-        /// <param name="border">目标Border</param>
-        /// <param name="skinId">皮肤ID</param>
-        /// <param name="opacity">不透明度（0-1）</param>
-        /// <param name="config">应用配置（可选）：传入后若存在全局自定义主题色（CustomBackgroundColor），
-        /// 优先使用自定义色而非皮肤内置背景色，使主界面/弹窗背景与全局颜色设置保持一致。</param>
-        public void ApplySkinToBorder(Border border, string skinId, double opacity = 1.0, AppConfig? config = null)
+        public void ApplyPopupSurface(Border border, Visual visual, AppConfig config)
+            => ApplySurface(border, AcrylicService.GetHandle(visual), config, config.PopupOpacity);
+
+        private void ApplySurface(Border border, IntPtr? hwnd, AppConfig config, double opacity)
         {
             if (border == null)
                 throw new ArgumentNullException(nameof(border));
+            if (config == null)
+                throw new ArgumentNullException(nameof(config));
 
-            // 钳制透明度在有效范围
-            opacity = Math.Clamp(opacity, 0.0, 1.0);
+            opacity = double.IsFinite(opacity) ? Math.Clamp(opacity, 0.0, 1.0) : 1.0;
+            Color tint = SkinThemeManager.ResolveDockBase(config);
 
-            var skin = SkinCatalog.FindById(skinId);
-            // 全局自定义主题色优先（与 SkinThemeManager.Apply 的派生基准一致）
-            Color bgColor = skin.BackgroundColor;
-            if (config != null && SkinThemeManager.TryParseCustomColor(config.CustomBackgroundColor) is { } custom)
-                bgColor = custom;
-            byte alpha = (byte)(opacity * 255);
+            bool acrylicActive = false;
+            if (hwnd is { } handle)
+            {
+                if (config.AcrylicEnabled)
+                {
+                    // DWM 只管模糊 + 固定底色着色（不承担透明度，见 BaseTintAlpha 注释）
+                    acrylicActive = AcrylicService.TryEnable(handle, tint);
+                    if (acrylicActive)
+                        AcrylicService.TryRoundCorners(handle);   // 尽力修圆四角，失败不影响功能
+                }
+                else
+                {
+                    AcrylicService.Disable(handle);   // 实时关闭：设置里取消勾选后立即退回实色
+                }
+            }
 
-            border.Background = new SolidColorBrush(
-                Color.FromArgb(alpha, bgColor.R, bgColor.G, bgColor.B));
+            // 透明度由 WPF 玻璃层承担（亚克力）或实色 alpha 承担（降级），拖滑块即时可见
+            AcrylicService.PaintSurface(border, tint, opacity, acrylicActive);
 
-            Debug.WriteLine($"[SkinService] 皮肤已应用：{skin.Name} " +
-                $"(#{bgColor.R:X2}{bgColor.G:X2}{bgColor.B:X2} @ {opacity:P0})");
-        }
-
-        /// <summary>
-        /// 应用主界面背景（使用配置中的主界面不透明度，并考虑全局自定义主题色）
-        /// </summary>
-        public void ApplyMainBackground(Border border, AppConfig config)
-        {
-            ApplySkinToBorder(border, config.ActiveSkinId, config.MainWindowOpacity, config);
-        }
-
-        /// <summary>
-        /// 应用弹出页面背景（使用配置中的弹出页不透明度，并考虑全局自定义主题色）
-        /// </summary>
-        public void ApplyPopupBackground(Border border, AppConfig config)
-        {
-            ApplySkinToBorder(border, config.ActiveSkinId, config.PopupOpacity, config);
+            Debug.WriteLine($"[SkinService] 表面已应用｜皮肤={SkinCatalog.FindById(config.ActiveSkinId).Name} " +
+                $"(#{tint.R:X2}{tint.G:X2}{tint.B:X2} @ {opacity:P0})｜亚克力={(acrylicActive ? "开" : "关")}");
         }
     }
 }

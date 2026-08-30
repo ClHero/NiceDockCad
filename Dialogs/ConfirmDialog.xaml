@@ -4,50 +4,69 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:help="clr-namespace:NiceDockCad.Help"
         Title="确认"
-        Width="360"
+        Width="400"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
-        Background="{DynamicResource SkinDialogBackground}"
         WindowStyle="None"
-        AllowsTransparency="True">
-    <Border BorderBrush="{DynamicResource SkinDialogBorder}" BorderThickness="1" CornerRadius="4" Padding="20"
-            Background="{DynamicResource SkinDialogBackground}">
-        <StackPanel>
-            <!-- 标题 -->
-            <TextBlock x:Name="TxtTitle" 
-                       Foreground="{DynamicResource SkinDialogForeground}" 
-                       FontSize="14" 
-                       FontWeight="Bold"
-                       Margin="0,0,0,10"/>
-            <!-- 内容 -->
-            <TextBlock x:Name="TxtMessage" 
-                       Foreground="{DynamicResource SkinDialogMutedForeground}" 
-                       FontSize="12"
-                       TextWrapping="Wrap"
-                       Margin="0,0,0,20"/>
-            <!-- 按钮区 -->
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="BtnConfirm" 
-                        Width="70" 
-                        Height="26" 
-                        Margin="0,0,10,0"
-                        Content="确认"
-                        Click="BtnConfirm_Click"
-                        ToolTip="{x:Static help:HelpContent+Confirm.Yes}"
-                        Background="{DynamicResource SkinAccent}"
-                        Foreground="{DynamicResource SkinAccentForeground}"
-                        BorderBrush="{DynamicResource SkinAccentBorder}"/>
-                <Button x:Name="BtnCancel" 
-                        Width="70" 
-                        Height="26"
-                        Content="取消"
-                        Click="BtnCancel_Click"
-                        ToolTip="{x:Static help:HelpContent+Confirm.No}"
-                        Background="{DynamicResource SkinButtonBackground}"
-                        Foreground="{DynamicResource SkinButtonForeground}"
-                        BorderBrush="{DynamicResource SkinButtonBorder}"/>
+        AllowsTransparency="True"
+        Background="Transparent"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+    <!--
+        迁移说明（NDDS 第一屏）：
+        1. Window.Background 由 SkinDialogBackground 改为 Transparent。
+           原写法会给窗口铺一层【方形】不透明底，而内层 Border 是圆角的 ——
+           四个角外会露出方形的窗口底色（两者同色所以平时看不出来，但一旦加阴影就会露馅）。
+           改透明后圆角才真正生效，Elevation.E3 投影也才有地方渲染。
+        2. 外层 Grid 留 16px 边距，是给投影留的渲染空间；
+           不留的话窗口尺寸正好等于内容，投影会被裁掉。
+        3. 按钮尺寸 70x26 → MinWidth 72 + 样式自带 28px 高，回到 4px 网格。
+        4. 标题 Bold(700) → SemiBold(600)、字号/前景色全部改走文本样式令牌。
+    -->
+    <Grid Margin="16">
+        <Border Background="{DynamicResource Surface.Dialog}"
+                BorderBrush="{DynamicResource Border.Default}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource CornerRadius.LG}"
+                Padding="{StaticResource Padding.Dialog}"
+                Effect="{DynamicResource Elevation.E3}"
+                SnapsToDevicePixels="True">
+            <StackPanel>
+                <!-- 标题 -->
+                <TextBlock x:Name="TxtTitle"
+                           Style="{StaticResource ND.Text.Subtitle}"
+                           Margin="{StaticResource Margin.Stack}"/>
+                <!-- 内容 -->
+                <TextBlock x:Name="TxtMessage"
+                           Style="{StaticResource ND.Text.BodySecondary}"
+                           Margin="0,0,0,20"/>
+
+                <!-- 按钮区：Windows 惯例为"确认在左、取消在右"，保持不变 -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="BtnConfirm"
+                            Content="确认"
+                            MinWidth="72"
+                            Margin="0,0,8,0"
+                            Style="{StaticResource ND.Button.Primary}"
+                            Click="BtnConfirm_Click"
+                            ToolTip="{x:Static help:HelpContent+Confirm.Yes}"/>
+                    <!--
+                        只给"取消"挂 IsCancel（Esc 关闭）。
+                        ★ 刻意【不】给"确认"挂 IsDefault：本对话框被删除页面等
+                        【不可逆操作】复用（PageManagerService.DeletePageWithConfirmAsync），
+                        若回车即确认，用户习惯性敲回车会导致误删。取消才是安全默认。
+                    -->
+                    <Button x:Name="BtnCancel"
+                            Content="取消"
+                            MinWidth="72"
+                            IsCancel="True"
+                            Style="{StaticResource ND.Button.Secondary}"
+                            Click="BtnCancel_Click"
+                            ToolTip="{x:Static help:HelpContent+Confirm.No}"/>
+                </StackPanel>
             </StackPanel>
-        </StackPanel>
-    </Border>
+        </Border>
+    </Grid>
 </Window>

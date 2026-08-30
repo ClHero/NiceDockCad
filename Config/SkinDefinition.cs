@@ -17,11 +17,14 @@ namespace NiceDockCad.Config
         /// <summary>Logo 图片相对路径</summary>
         public string LogoRelativePath { get; init; } = string.Empty;
 
-        /// <summary>主界面背景色</summary>
+        /// <summary>主界面背景色（浅色主题 / 强制浅色时使用）</summary>
         public Color BackgroundColor { get; init; }
 
-        /// <summary>主界面背景不透明度（0.0～1.0）</summary>
-        public double BackgroundOpacity { get; init; } = 0.20;
+        /// <summary>
+        /// 深色变体背景色。★ 当前<b>不参与派生</b>（跟随系统与皮肤已定为同级互斥，
+        /// 见 SkinThemeManager.ResolveDockBase），保留作为将来推出「独立深色皮肤」时的数据储备。
+        /// </summary>
+        public Color DarkBackgroundColor { get; init; } = Color.FromRgb(0x1A, 0x1F, 0x26);
     }
 
     /// <summary>
@@ -38,6 +41,7 @@ namespace NiceDockCad.Config
                 Name = "默认",
                 LogoRelativePath = "Resources/Main/logo.png",
                 BackgroundColor = Color.FromRgb(0xC5, 0xDC, 0xEF),
+                DarkBackgroundColor = Color.FromRgb(0x1E, 0x2C, 0x3C),   // 深蓝灰
                 //BackgroundOpacity = 0.20
             },
             new()
@@ -46,6 +50,7 @@ namespace NiceDockCad.Config
                 Name = "奶油蜜糖",
                 LogoRelativePath = "Resources/Main/logo_cream.png",
                 BackgroundColor = Color.FromRgb(0xF5, 0xE3, 0xCD),
+                DarkBackgroundColor = Color.FromRgb(0x33, 0x29, 0x1D),   // 深暖棕
                 //BackgroundOpacity = 0.2
             },
             new()
@@ -54,6 +59,7 @@ namespace NiceDockCad.Config
                 Name = "薄荷黑巧",
                 LogoRelativePath = "Resources/Main/logo_cyan.png",
                 BackgroundColor = Color.FromRgb(0xCC, 0xDC, 0xC9),
+                DarkBackgroundColor = Color.FromRgb(0x24, 0x30, 0x26),   // 深墨绿
                 //BackgroundOpacity = 0.2
             },
             new()
@@ -61,7 +67,8 @@ namespace NiceDockCad.Config
                 Id = "logo_lavender",
                 Name = "薰衣草日出",
                 LogoRelativePath = "Resources/Main/logo_lavender.png",
-                BackgroundColor = Color.FromRgb(0xE2, 0xC8, 0xE2)
+                BackgroundColor = Color.FromRgb(0xE2, 0xC8, 0xE2),
+                DarkBackgroundColor = Color.FromRgb(0x2E, 0x24, 0x34)    // 深紫
             },
         };
 

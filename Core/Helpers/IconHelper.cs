@@ -27,6 +27,12 @@ namespace NiceDockCad.Core.Helpers
             if (string.IsNullOrWhiteSpace(relativePath))
                 return null;
 
+            // ★ 绝对路径（如外部图标 C:\...\Icons\external_xxx.png）不是程序集内嵌资源，
+            //   直接走文件系统 —— 否则会把路径改造成假资源名（NiceDockCad.C:.Users...）
+            //   查一次内嵌资源并打一条误导性的"内嵌资源不存在"警告（纯噪音，功能本来就正常）。
+            if (Path.IsPathRooted(relativePath))
+                return LoadBitmapFromFile(relativePath);
+
             // 1) 嵌入程序集资源优先
             try
             {

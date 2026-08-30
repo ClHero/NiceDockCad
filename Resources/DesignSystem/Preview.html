@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDDS 设计系统预览 · NiceDockCad</title>
+<style>
+/* ============================================================
+   本预览的令牌结构与 XAML 完全一致：
+   :root = Theme.Light.xaml，[data-theme="dark"] = Theme.Dark.xaml
+   键名一一对应，便于两侧同步维护。
+   ============================================================ */
+:root{
+  --surface-canvas:#F8F9FB; --surface-base:#FFFFFF; --surface-raised:#FFFFFF; --surface-sunken:#F2F4F7;
+  --surface-hover:rgba(21,26,32,.06); --surface-pressed:rgba(21,26,32,.08); --surface-selected:#EFF6FF;
+  --text-primary:#151A20; --text-secondary:#38424E; --text-tertiary:#4E5A68; --text-onaccent:#FFFFFF;
+  --border-subtle:#EBEEF2; --border-default:#D4DAE2; --border-strong:#B9C1CC; --border-focus:#2563EB;
+  --accent-default:#2563EB; --accent-hover:#1D4ED8; --accent-text:#1D4ED8; --accent-subtle:#EFF6FF;
+  --danger-default:#DC2626; --danger-text:#B91C1C; --danger-subtle:#FEF2F2;
+  --success-default:#059669; --warning-default:#D97706;
+  --e1:0 1px 2px rgba(0,0,0,.10); --e2:0 2px 8px rgba(0,0,0,.12); --e3:0 8px 24px rgba(0,0,0,.16);
+}
+[data-theme="dark"]{
+  --surface-canvas:#0C0F13; --surface-base:#151A20; --surface-raised:#1C222A; --surface-sunken:#0C0F13;
+  --surface-hover:rgba(255,255,255,.08); --surface-pressed:rgba(255,255,255,.12); --surface-selected:#1D314F;
+  --text-primary:#EDF0F4; --text-secondary:#B9C1CC; --text-tertiary:#91A0AF; --text-onaccent:#0C0F13;
+  --border-subtle:#232A33; --border-default:#38424E; --border-strong:#4E5A68; --border-focus:#60A5FA;
+  --accent-default:#60A5FA; --accent-hover:#93C5FD; --accent-text:#60A5FA; --accent-subtle:#16283F;
+  --danger-default:#EF4444; --danger-text:#F87171; --danger-subtle:#2E1618;
+  --success-default:#10B981; --warning-default:#F59E0B;
+  --e1:0 1px 2px rgba(0,0,0,.40); --e2:0 2px 8px rgba(0,0,0,.50); --e3:0 8px 24px rgba(0,0,0,.60);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  font-size:12px; line-height:1.6; background:var(--surface-canvas); color:var(--text-primary);
+  padding:32px; transition:background .2s,color .2s;
+}
+.wrap{max-width:1080px;margin:0 auto}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:8px;flex-wrap:wrap}
+h1{font-size:20px;font-weight:600;letter-spacing:-.01em}
+.sub{color:var(--text-tertiary);font-size:12px;margin-top:2px}
+h2{font-size:14px;font-weight:600;margin:32px 0 12px;padding-bottom:6px;border-bottom:1px solid var(--border-subtle)}
+h3{font-size:12px;font-weight:500;color:var(--text-tertiary);margin:16px 0 8px}
+.toggle{display:inline-flex;background:var(--surface-sunken);border:1px solid var(--border-default);border-radius:6px;padding:2px}
+.toggle button{
+  font:inherit;font-size:12px;padding:5px 14px;border:0;background:transparent;color:var(--text-secondary);
+  border-radius:4px;cursor:pointer;
+}
+.toggle button[aria-pressed="true"]{background:var(--surface-base);color:var(--text-primary);box-shadow:var(--e1)}
+
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.panel{background:var(--surface-base);border:1px solid var(--border-subtle);border-radius:8px;padding:16px}
+
+/* 按钮：与 ND.Button.* 五态一致 */
+.btn{
+  font:inherit;font-size:12px;min-height:28px;min-width:64px;padding:0 12px;
+  border-radius:4px;border:1px solid var(--border-default);background:var(--surface-base);
+  color:var(--text-primary);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;
+  transition:background .12s,border-color .12s;
+}
+.btn:hover{background:var(--surface-hover)}
+.btn:active{background:var(--surface-pressed)}
+.btn:focus-visible{outline:2px solid var(--border-focus);outline-offset:2px}
+.btn-primary{background:var(--accent-default);border-color:var(--accent-default);color:var(--text-onaccent);font-weight:500}
+.btn-primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn-subtle{background:transparent;border-color:transparent;color:var(--text-secondary);min-width:0;padding:0 8px}
+.btn-danger{background:var(--danger-default);border-color:var(--danger-default);color:#fff;font-weight:500}
+.btn:disabled{background:var(--surface-sunken);border-color:var(--border-subtle);color:var(--text-tertiary);cursor:not-allowed;opacity:1}
+.btn-icon{width:28px;height:28px;min-width:28px;padding:0;border-color:transparent;background:transparent}
+.btn-icon:hover{background:var(--surface-hover)}
+
+/* 输入 */
+.input{
+  font:inherit;font-size:12px;min-height:28px;padding:0 8px;border-radius:4px;
+  border:1px solid var(--border-default);background:var(--surface-base);color:var(--text-primary);width:200px;
+}
+.input:hover{border-color:var(--border-strong)}
+.input:focus{outline:none;border-color:var(--accent-default);box-shadow:0 0 0 2px var(--border-focus);}
+::placeholder{color:var(--text-tertiary)}
+label.chk{display:inline-flex;align-items:center;gap:8px;cursor:pointer;color:var(--text-primary)}
+.chk input{width:16px;height:16px;accent-color:var(--accent-default)}
+
+/* 菜单 / 气泡 */
+.menu{background:var(--surface-raised);border:1px solid var(--border-default);border-radius:6px;padding:4px;box-shadow:var(--e2);min-width:180px}
+.menu-item{padding:0 10px;height:24px;display:flex;align-items:center;gap:10px;border-radius:3px;color:var(--text-primary)}
+.menu-item:hover{background:var(--surface-hover)}
+.menu-sep{height:1px;background:var(--border-subtle);margin:4px 6px}
+.tip{background:var(--surface-raised);border:1px solid var(--border-default);border-radius:4px;padding:5px 8px;box-shadow:var(--e2);font-size:11px;display:inline-block;color:var(--text-primary)}
+
+/* 图标瓦片：与 ND.IconTile 一致 —— 悬停只在图标之上叠极淡遮罩，不替换背景图 */
+.tiles{display:flex;gap:4px;flex-wrap:wrap}
+.tile{
+  width:40px;height:40px;border-radius:6px;border:2px solid transparent;background:var(--surface-sunken);
+  display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative;
+}
+.tile::after{content:"";position:absolute;inset:0;border-radius:6px;background:transparent;transition:background .12s}
+.tile:hover::after{background:var(--surface-hover)}
+.tile.sel{border-color:var(--accent-default)}
+.tile:disabled{opacity:.4}
+.tile .plus{color:var(--text-secondary);font-size:20px;line-height:1}
+.tile .x{color:var(--danger-text);font-size:16px;line-height:1}
+
+/* 前后对比 */
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:760px){.cmp{grid-template-columns:1fr}}
+.cmp-col{border:1px solid var(--border-subtle);border-radius:8px;overflow:hidden}
+.cmp-head{padding:8px 12px;font-size:11px;color:var(--text-tertiary);background:var(--surface-sunken);border-bottom:1px solid var(--border-subtle)}
+.cmp-body{padding:20px;background:var(--surface-canvas);display:flex;justify-content:center;align-items:center;min-height:150px}
+.cmp-head.bad::before{content:"● ";color:var(--danger-text)}
+.cmp-head.good::before{content:"● ";color:var(--success-default)}
+
+/* 对话框外观还原 */
+.dlg{background:var(--surface-base);border:1px solid var(--border-default);border-radius:8px;padding:20px;width:340px;box-shadow:var(--e3)}
+.dlg.old{border-radius:4px;box-shadow:none;border-color:#798894;background:#C5DCFF}
+.dlg h4{font-size:14px;font-weight:700;margin-bottom:8px}
+.dlg.old h4{color:#1F1F1F}
+.dlg p{font-size:12px;margin-bottom:20px}
+.dlg.old p{color:#555}
+.dlg-btns{display:flex;justify-content:flex-end;gap:10px}
+.dlg.old .obtn{width:70px;height:26px;font:inherit;font-size:12px;border:1px solid #4F585F;background:#626E77;color:#fff;border-radius:0}
+.dlg.old .obtn.sec{background:#A2B6C4;border-color:#76858F;color:#1F1F1F}
+
+/* 图标页头部（旧） */
+.ip-old{background:#C5DCFF;border-radius:8px;padding:20px;width:340px}
+.ip-old .hd{display:flex;justify-content:flex-end;gap:6px}
+.ip-old .hb{width:80px;height:24px;font:inherit;font-size:12px;background:#33555555;color:#fff;border:1px solid #66555555}
+.ip-old .hb.sm{width:60px}
+.ip-old .tip2{margin-top:16px;text-align:center;color:#555;font-size:12px}
+/* 图标页头部（新） */
+.ip-new{background:var(--surface-base);border:1px solid var(--border-default);border-radius:8px;padding:20px;width:340px;box-shadow:var(--e2)}
+.ip-new .hd{display:flex;justify-content:flex-end;gap:6px}
+
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--border-subtle)}
+th{color:var(--text-tertiary);font-weight:500}
+code{font-family:Consolas,monospace;font-size:11px;background:var(--surface-sunken);padding:1px 5px;border-radius:3px;color:var(--text-secondary)}
+.note{color:var(--text-tertiary);font-size:11px;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <h1>NDDS 设计系统预览</h1>
+    <div class="sub">NiceDockCad Design System v1.0 · 令牌值与 XAML 资源字典逐条对应</div>
+  </div>
+  <div class="toggle" role="group" aria-label="主题切换">
+    <button id="btnLight" aria-pressed="true">浅色</button>
+    <button id="btnDark" aria-pressed="false">深色</button>
+  </div>
+</header>
+
+<h2>已迁移界面的前后对比</h2>
+
+<h3>ConfirmDialog · 删除页面等确认框</h3>
+<div class="cmp">
+  <div class="cmp-col">
+    <div class="cmp-head bad">迁移前：76×26 硬编码尺寸、Bold 字重、方角底、无投影</div>
+    <div class="cmp-body">
+      <div class="dlg old">
+        <h4>删除页面</h4>
+        <p>确定要删除页面「工具箱」吗？此操作不可撤销。</p>
+        <div class="dlg-btns">
+          <button class="obtn" type="button">确认</button>
+          <button class="obtn sec" type="button">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="cmp-col">
+    <div class="cmp-head good">迁移后：令牌间距、SemiBold、8px 圆角、Elevation.E3 投影</div>
+    <div class="cmp-body">
+      <div class="dlg">
+        <h4 style="font-weight:600;color:var(--text-primary)">删除页面</h4>
+        <p style="color:var(--text-secondary)">确定要删除页面「工具箱」吗？此操作不可撤销。</p>
+        <div class="dlg-btns" style="gap:8px">
+          <button class="btn btn-primary" type="button" style="min-width:72px">确认</button>
+          <button class="btn" type="button" style="min-width:72px">取消</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h3>IconPage 头部 · 每次点开图标页都看得见</h3>
+<div class="cmp">
+  <div class="cmp-col">
+    <div class="cmp-head bad">迁移前：硬编码 #33555555 底 + 纯白字，完全不随主题变化</div>
+    <div class="cmp-body">
+      <div class="ip-old">
+        <div class="hd">
+          <button class="hb" type="button">打开文件夹</button>
+          <button class="hb sm" type="button">整理</button>
+          <button class="hb sm" type="button">刷新</button>
+        </div>
+        <div class="tip2">加载中...</div>
+      </div>
+    </div>
+  </div>
+  <div class="cmp-col">
+    <div class="cmp-head good">迁移后：底色/文字跟随 Surface.Base 与 Text.Primary</div>
+    <div class="cmp-body">
+      <div class="ip-new">
+        <div class="hd">
+          <button class="btn" type="button" style="min-width:80px;min-height:24px">打开文件夹</button>
+          <button class="btn" type="button" style="min-width:60px;min-height:24px">整理</button>
+          <button class="btn" type="button" style="min-width:60px;min-height:24px">刷新</button>
+        </div>
+        <div style="margin-top:16px;text-align:center;color:var(--text-secondary);font-size:14px;font-weight:500">加载中...</div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="note">切换右上角的深浅主题，注意「迁移后」两列的按钮与文字会整体反转，而「迁移前」两列纹丝不动 —— 这就是硬编码色与语义令牌的区别。</p>
+
+<h2>组件库</h2>
+
+<h3>按钮 · 五态</h3>
+<div class="panel">
+  <div class="row">
+    <button class="btn btn-primary">主要 Primary</button>
+    <button class="btn">次要 Secondary</button>
+    <button class="btn btn-subtle">无框 Subtle</button>
+    <button class="btn btn-danger">危险 Danger</button>
+    <button class="btn btn-icon" title="图标按钮">✕</button>
+    <button class="btn" disabled>禁用 Disabled</button>
+  </div>
+  <p class="note">悬停 / 按下 / 键盘聚焦（Tab 后可见焦点环）/ 禁用 —— 四态齐备，且全部跟随主题。</p>
+</div>
+
+<h3>输入控件</h3>
+<div class="panel">
+  <div class="row">
+    <input class="input" placeholder="页面标题">
+    <input class="input" value="有内容的输入框">
+    <label class="chk"><input type="checkbox" checked> 显示 Logo</label>
+    <label class="chk"><input type="radio" name="r" checked> 底部</label>
+    <label class="chk"><input type="radio" name="r"> 左侧</label>
+  </div>
+</div>
+
+<h3>菜单与提示气泡</h3>
+<div class="panel">
+  <div class="row" style="align-items:flex-start">
+    <div class="menu">
+      <div class="menu-item">打开</div>
+      <div class="menu-item">重命名</div>
+      <div class="menu-sep"></div>
+      <div class="menu-item" style="color:var(--danger-text)">删除</div>
+    </div>
+    <span class="tip">这是 ToolTip 的样式，最大宽度 320px</span>
+  </div>
+</div>
+
+<h3>图标瓦片 · 选中 / 悬停 / 禁用</h3>
+<div class="panel">
+  <div class="tiles">
+    <div class="tile"><span class="plus">+</span></div>
+    <div class="tile sel" title="已选中：2px Accent 描边"><span style="color:var(--text-tertiary);font-size:11px">选中</span></div>
+    <div class="tile" disabled><span class="x">✕</span></div>
+    <div class="tile"><span style="font-size:11px;color:var(--text-tertiary)">悬停我</span></div>
+  </div>
+  <p class="note">悬停只在图标之上叠一层极淡遮罩，<b>不会替换背景图</b>。因为图标是用 ImageBrush 赋给 Background 的，一旦替换鼠标移上去图标就消失 —— 这是旧 IconTileButton 踩过的坑，已在 ND.IconTile 的模板注释里写明。</p>
+</div>
+
+<h2>语义令牌（当前主题取值）</h2>
+<div class="panel">
+  <table>
+    <tr><th>令牌</th><th>浅色</th><th>深色</th><th>用途</th></tr>
+    <tr><td><code>Surface.Base</code></td><td>#FFFFFF</td><td>#151A20</td><td>面板 / 对话框 / 卡片</td></tr>
+    <tr><td><code>Surface.Raised</code></td><td>#FFFFFF</td><td>#1C222A</td><td>菜单 / 气泡 / 下拉</td></tr>
+    <tr><td><code>Surface.Sunken</code></td><td>#F2F4F7</td><td>#0C0F13</td><td>输入框 / 只读区</td></tr>
+    <tr><td><code>Text.Primary</code></td><td>#151A20</td><td>#EDF0F4</td><td>正文（对比度 17.5:1 / 15.3:1）</td></tr>
+    <tr><td><code>Text.Secondary</code></td><td>#38424E</td><td>#B9C1CC</td><td>次级文字（10.2:1 / 9.6:1）</td></tr>
+    <tr><td><code>Accent.Default</code></td><td>#2563EB</td><td>#60A5FA</td><td>主按钮 / 选中高亮</td></tr>
+    <tr><td><code>Text.OnAccent</code></td><td>#FFFFFF</td><td>#0C0F13</td><td>强调色上的文字（深色下必须翻深色）</td></tr>
+    <tr><td><code>Border.Default</code></td><td>#D4DAE2</td><td>#38424E</td><td>常规描边</td></tr>
+  </table>
+  <p class="note">全部前景/背景组合已按 WCAG 2.1 复核，正文最低 4.83:1，满足 AA。</p>
+</div>
+
+</div>
+
+<script>
+const root=document.documentElement;
+const bl=document.getElementById('btnLight'), bd=document.getElementById('btnDark');
+function setTheme(t){
+  root.setAttribute('data-theme',t);
+  bl.setAttribute('aria-pressed', t==='light');
+  bd.setAttribute('aria-pressed', t==='dark');
+}
+bl.addEventListener('click',()=>setTheme('light'));
+bd.addEventListener('click',()=>setTheme('dark'));
+</script>
+</body>
+</html>

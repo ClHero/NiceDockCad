@@ -11,10 +11,22 @@
        Focusable="False">
     <!-- 固定尺寸边框：默认 6×6 视口，内容可滚动，滚动条完全隐藏；
          实际视口在定位时按「按钮↔屏幕边缘」的可用空间自适应（防覆盖/防超屏） -->
+    <!--
+        迁移说明（NDDS）：
+        · 头部三个按钮原先硬编码 #33555555 底 / White 字 / #66555555 边，
+          【完全不随主题变化】——深色皮肤下按钮发灰、浅色皮肤下白字发虚。
+          改用 ND.Button.Secondary 后，底色与文字自动跟随 Surface.Base / Text.Primary。
+        · 按钮高度保持 24（ControlHeight.SM）不动：IconPageMetrics 的 HeaderAreaHeight=34
+          是按 24 算的，改高会连带改变整个弹窗的高度计算。宽度同理保留原值并显式设 MinWidth，
+          因为样式默认 MinWidth=64，会把 60px 的"整理/刷新"撑宽。
+        · 背景仍由代码（SkinService.ApplyPopupBackground）按皮肤 + PopupOpacity 设置，
+          此处不写 Background，避免覆盖。
+    -->
     <Border x:Name="RootBorder"
-            CornerRadius="8"
+            CornerRadius="{StaticResource CornerRadius.LG}"
             Padding="20"
-            Focusable="True">
+            Focusable="True"
+            SnapsToDevicePixels="True">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
@@ -31,40 +43,36 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0"
                            Text=" "
-                           Foreground="{DynamicResource SkinDialogMutedForeground}"
-                           FontSize="12"
+                           Foreground="{DynamicResource Text.Tertiary}"
                            VerticalAlignment="Center"/>
                 <Button x:Name="OpenFolderBtn"
                         Grid.Column="1"
                         Content="打开文件夹"
-                        Width="80"
-                        Height="24"
+                        Width="100"
+                        MinWidth="100"
+                        MinHeight="{StaticResource ControlHeight.SM}"
                         Margin="0,0,6,0"
-                        Background="#33555555"
-                        Foreground="White"
-                        BorderBrush="#66555555"
                         Cursor="Hand"
+                        Style="{StaticResource ND.Button.Secondary}"
                         ToolTip="{x:Static help:HelpContent+IconPage.OpenFolder}"/>
                 <Button x:Name="OrganizeBtn"
                         Grid.Column="2"
                         Content="整理"
                         Width="60"
-                        Height="24"
+                        MinWidth="60"
+                        MinHeight="{StaticResource ControlHeight.SM}"
                         Margin="0,0,6,0"
-                        Background="#33555555"
-                        Foreground="White"
-                        BorderBrush="#66555555"
                         Cursor="Hand"
+                        Style="{StaticResource ND.Button.Secondary}"
                         ToolTip="{x:Static help:HelpContent+IconPage.Organize}"/>
                 <Button x:Name="RefreshBtn"
                         Grid.Column="3"
                         Content="刷新"
                         Width="60"
-                        Height="24"
-                        Background="#33555555"
-                        Foreground="White"
-                        BorderBrush="#66555555"
+                        MinWidth="60"
+                        MinHeight="{StaticResource ControlHeight.SM}"
                         Cursor="Hand"
+                        Style="{StaticResource ND.Button.Secondary}"
                         ToolTip="{x:Static help:HelpContent+IconPage.Refresh}"/>
             </Grid>
 
@@ -86,18 +94,19 @@
             <TextBlock x:Name="LoadingTip"
                        Grid.Row="1"
                        Text="加载中..."
-                       Foreground="{DynamicResource SkinDialogMutedForeground}"
-                       FontSize="14"
+                       Style="{StaticResource ND.Text.Subtitle}"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="Visible"/>
 
-            <!-- 空状态提示（仅当无图标时显示） -->
+            <!-- 空状态提示（仅当无图标时显示）
+                 注意：本弹窗背景是「皮肤色 + PopupOpacity(默认 0.20)」的高透明底，
+                 文字直接压在近乎透明的面板上。若日后反馈看不清，正确解法是
+                 给提示文字加一层半透明底板，而不是继续加深文字颜色。 -->
             <TextBlock x:Name="EmptyTip"
                        Grid.Row="1"
                        Text="文件夹为空，点击刷新或添加程序"
-                       Foreground="{DynamicResource SkinDialogMutedForeground}"
-                       FontSize="12"
+                       Style="{StaticResource ND.Text.BodySecondary}"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="Collapsed"/>

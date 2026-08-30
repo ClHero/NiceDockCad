@@ -255,6 +255,10 @@ namespace NiceDockCad.UI
 
                 // 3. ★ 注册 Win32 文件拖放（解决 AllowsTransparency=True 不支持 OLE 拖放）
                 SetupFileDropSupport();
+
+                // 4. ★ 句柄此时已就绪，重新应用表面以启用亚克力（构造期只能先上实色底）
+                //    必须放在 SetupFileDropSupport 之后：两者取的是同一个 HwndSource
+                ApplySkinBackground();
             };
 
             // Closed事件：清理 Win32 文件拖放注册 + 取消重命名 + 卸载键盘钩子
@@ -300,10 +304,14 @@ namespace NiceDockCad.UI
         /// 应用皮肤背景到弹出页面
         /// 使用配置中的不透明度设置
         /// </summary>
+        /// <remarks>
+        /// Popup 的原生句柄要等 <c>Opened</c> 之后才存在：
+        /// 构造期调用走实色底（可立即显示、无闪烁），Opened 时再调一次即可启用亚克力模糊。
+        /// </remarks>
         private void ApplySkinBackground()
         {
             var skinService = new SkinService();
-            skinService.ApplyPopupBackground(RootBorder, _appConfig);
+            skinService.ApplyPopupSurface(RootBorder, RootBorder, _appConfig);
         }
 
         /// <summary>
@@ -328,7 +336,7 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
-        /// 创建图标名称标签：Foreground 动态引用皮肤前景色（SkinDialogForeground），
+        /// 创建图标名称标签：Foreground 动态引用皮肤前景色（Skin.Text），
         /// 随背景深浅自动取深/浅色文字，不再硬编码白色（避免浅色皮肤下看不清）。
         /// selected=true 时完整显示文件名（不换行不截断）；否则模拟 Windows 桌面图标
         /// 按图标格尺寸换行（约两行），显示长度随图标大小变化。
@@ -344,8 +352,11 @@ namespace NiceDockCad.UI
                 Margin = new Thickness(0, 2, 0, 0),
             };
             ConfigureNameLabel(label, selected);
-            // 资源引用（DynamicResource 语义）：皮肤/全局颜色变化时文字颜色自动跟随
-            label.SetResourceReference(TextBlock.ForegroundProperty, "SkinDialogForeground");
+            // 资源引用（DynamicResource 语义）：皮肤/全局颜色变化时文字颜色自动跟随。
+            // 用 Skin.Text 而非 Text.Primary：图标名称压在 IconPage 弹窗上，
+            // 而弹窗底色是「皮肤色 + PopupOpacity」，不是主题背景色，
+            // 因此文字必须按皮肤色亮度取值才保证可读。
+            label.SetResourceReference(TextBlock.ForegroundProperty, "Skin.Text");
             return label;
         }
 

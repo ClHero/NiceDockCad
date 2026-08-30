@@ -102,8 +102,9 @@ namespace NiceDockCad.Core.Helpers
                         Cursor = Cursors.Hand
                     };
                     LoadBuiltinIcon(dynamicBtn, relativePath);
-                    // ★ 使用 IconTileButton 样式，避免鼠标悬停时默认模板用高亮背景覆盖图标图片
-                    dynamicBtn.Style = (Style?)Application.Current?.TryFindResource("IconTileButton");
+                    // ★ 使用 ND.IconTile 样式（设计系统图标瓦片）：悬停只加极淡叠加，
+                    //   不会像 WPF 默认模板那样用高亮底色盖住图标图片导致图标"发灰"
+                    dynamicBtn.Style = (Style?)Application.Current?.TryFindResource("ND.IconTile");
                     // ★ 工具提示：选择一个内置图标作为页面图标
                     ToolTipHelper.Set(dynamicBtn, HelpContent.PageDialog.BuiltinIcon);
                     dynamicBtn.Click += clickHandler;
@@ -183,7 +184,7 @@ namespace NiceDockCad.Core.Helpers
             if (bitmap.CanFreeze) bitmap.Freeze();
             externalBtn.Background = new ImageBrush(bitmap);
             // ★ 使用 IconTileButton 样式，避免鼠标悬停时默认模板用高亮背景覆盖图标图片
-            externalBtn.Style = (Style?)Application.Current?.TryFindResource("IconTileButton");
+            externalBtn.Style = (Style?)Application.Current?.TryFindResource("ND.IconTile");
             // ★ 工具提示：选择一个已保存的外部图标作为页面图标
             ToolTipHelper.Set(externalBtn, HelpContent.PageDialog.ExternalIcon);
 
@@ -207,7 +208,10 @@ namespace NiceDockCad.Core.Helpers
             // 设置新高亮
             selectedBtn = btn;
             isExternalSelected = isExternal;
-            btn.BorderBrush = new SolidColorBrush(Color.FromRgb(0x2A, 0x82, 0xDA));
+            // 选中高亮改走语义令牌 Accent.Default（原为硬编码 #2A82DA）。
+            // 用资源引用而非画刷快照：主题切换（浅→深）时已选中的图标会跟着变，
+            // 否则深色主题下仍是浅蓝高亮，在深底上对比度不足。
+            btn.SetResourceReference(Control.BorderBrushProperty, "Accent.Default");
             btn.BorderThickness = new Thickness(2);
             deleteBtn.IsEnabled = isExternal;
         }

@@ -25,6 +25,19 @@ namespace NiceDockCad.Config
             PropertyNameCaseInsensitive = true
         };
 
+        /// <summary>
+        /// 写盘串行锁：同一时刻只允许一个「备份 → 写临时 → 原子替换」序列在跑。
+        /// <para>
+        /// ★ 为什么必须：拖不透明度滑块等高频操作会触发多路并发保存（防抖定时器 + 其它事件路径），
+        /// 旧实现各保存共享同一个 <c>app.json.tmp</c> / <c>.bak</c> 路径 —— 一路的清理/回滚会删掉
+        /// 另一路刚写好的临时文件，最终抛出 "Could not find file '...app.json.tmp'"
+        /// 且异常从 async void 冒到 Dispatcher 导致崩溃（正是用户遇到的报错）。
+        /// 用 static（而非实例）锁，因为各处 new 出的 JsonConfigService 是不同实例，
+        /// 实例锁管不住它们之间的并发。
+        /// </para>
+        /// </summary>
+        private static readonly SemaphoreSlim WriteLock = new(1, 1);
+
         private static void EnsureDirectoriesExist()
         {
             Directory.CreateDirectory(ConfigDir);
@@ -203,65 +216,77 @@ namespace NiceDockCad.Config
         {
             EnsureDirectoriesExist();
             string filePath = Path.Combine(ConfigDir, "app.json");
-            string tempPath = filePath + ".tmp";
             string backupPath = filePath + ".bak";
 
-            // 重试机制：遇到文件锁时最多重试3次，每次间隔100ms
-            const int maxRetries = 3;
-            for (int attempt = 0; attempt < maxRetries; attempt++)
+            // 写盘串行化：防并发保存互相删除 tmp/backup（见 WriteLock 注释）
+            await WriteLock.WaitAsync();
+            try
             {
-                try
-                {
-                    // 步骤1：序列化（不再计算 Checksum —— 见方法末注释）
-                    var finalJson = JsonSerializer.Serialize(config, JsonOptions);
+                // ★ 每个调用使用独立的临时文件名：即使将来出现绕过锁的并发
+                //   （例如两个进程同时跑本应用），也不会误删另一路的临时文件。
+                string tempPath = filePath + $".{Guid.NewGuid():N}.tmp";
 
-                    // 步骤2：备份原文件
-                    if (File.Exists(filePath))
+                // 重试机制：遇到文件锁时最多重试3次，每次间隔100ms
+                const int maxRetries = 3;
+                for (int attempt = 0; attempt < maxRetries; attempt++)
+                {
+                    try
                     {
-                        if (File.Exists(backupPath)) File.Delete(backupPath);
-                        File.Copy(filePath, backupPath);
-                    }
+                        // 步骤1：序列化（不再计算 Checksum —— 见方法末注释）
+                        var finalJson = JsonSerializer.Serialize(config, JsonOptions);
 
-                    // 步骤3：写入临时文件
-                    await File.WriteAllTextAsync(tempPath, finalJson);
-
-                    // 步骤4：校验临时文件
-                    var verify = await DeserializeFromFile<AppConfig>(tempPath);
-                    if (verify == null) throw new IOException("临时文件校验失败");
-
-                    // 步骤5：原子替换。
-                    // 用单步 overwrite 移动，取代原先的「先 Delete 再 Move」——
-                    // 那两步之间若进程被杀/断电，app.json 会被删掉而临时文件尚未就位，配置直接丢失。
-                    File.Move(tempPath, filePath, overwrite: true);
-
-                    Debug.WriteLine("[Config] app.json 保存成功");
-                    return; // 成功则退出重试循环
-                }
-                catch (IOException) when (attempt < maxRetries - 1)
-                {
-                    // 文件被占用，等待后重试
-                    Debug.WriteLine($"[Config] 保存app.json遇到文件锁，第{attempt + 1}次重试...");
-                    await Task.Delay(100 * (attempt + 1));
-
-                    // 清理可能残留的临时文件
-                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[Config] 保存app.json失败：{ex.Message}，回滚中...");
-                    // 失败回滚：单步覆盖，避免删除后移动失败导致两头空
-                    if (File.Exists(backupPath))
-                    {
-                        try
+                        // 步骤2：备份原文件
+                        if (File.Exists(filePath))
                         {
-                            File.Move(backupPath, filePath, overwrite: true);
+                            if (File.Exists(backupPath)) File.Delete(backupPath);
+                            File.Copy(filePath, backupPath);
                         }
-                        catch { }
+
+                        // 步骤3：写入临时文件
+                        await File.WriteAllTextAsync(tempPath, finalJson);
+
+                        // 步骤4：校验临时文件
+                        var verify = await DeserializeFromFile<AppConfig>(tempPath);
+                        if (verify == null) throw new IOException("临时文件校验失败");
+
+                        // 步骤5：原子替换。
+                        // 用单步 overwrite 移动，取代原先的「先 Delete 再 Move」——
+                        // 那两步之间若进程被杀/断电，app.json 会被删掉而临时文件尚未就位，配置直接丢失。
+                        File.Move(tempPath, filePath, overwrite: true);
+
+                        Debug.WriteLine("[Config] app.json 保存成功");
+                        return; // 成功则退出重试循环
                     }
-                    // 清理临时文件
-                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                    throw;
+                    catch (IOException) when (attempt < maxRetries - 1)
+                    {
+                        // 文件被占用，等待后重试
+                        Debug.WriteLine($"[Config] 保存app.json遇到文件锁，第{attempt + 1}次重试...");
+                        await Task.Delay(100 * (attempt + 1));
+
+                        // 只清理本次调用自己的临时文件（路径唯一，不会误删其它保存的）
+                        try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[Config] 保存app.json失败：{ex.Message}，回滚中...");
+                        // 清理本次临时文件（路径唯一）
+                        try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                        // 失败回滚：单步覆盖，避免删除后移动失败导致两头空
+                        if (File.Exists(backupPath))
+                        {
+                            try
+                            {
+                                File.Move(backupPath, filePath, overwrite: true);
+                            }
+                            catch { }
+                        }
+                        throw;
+                    }
                 }
+            }
+            finally
+            {
+                WriteLock.Release();
             }
         }
         #endregion
@@ -291,8 +316,10 @@ namespace NiceDockCad.Config
         {
             EnsureDirectoriesExist();
             string filePath = Path.Combine(PagesDir, $"page_{pageMeta.Id}.json");
-            string tempPath = filePath + ".tmp";
+            string tempPath = filePath + $".{Guid.NewGuid():N}.tmp";
 
+            // 与 app.json 共用写锁：同页并发保存时不再互相删除临时文件
+            await WriteLock.WaitAsync();
             try
             {
                 await File.WriteAllTextAsync(tempPath, JsonSerializer.Serialize(pageMeta, JsonOptions));
@@ -303,6 +330,10 @@ namespace NiceDockCad.Config
             {
                 if (File.Exists(tempPath)) File.Delete(tempPath);
                 throw;
+            }
+            finally
+            {
+                WriteLock.Release();
             }
         }
 
@@ -368,8 +399,10 @@ namespace NiceDockCad.Config
         {
             EnsureDirectoriesExist();
             string filePath = PageCachePath(pageId);
-            string tempPath = filePath + ".tmp";
+            string tempPath = filePath + $".{Guid.NewGuid():N}.tmp";
 
+            // 与 app.json 共用写锁：同页并发保存时不再互相删除临时文件
+            await WriteLock.WaitAsync();
             try
             {
                 await File.WriteAllBytesAsync(tempPath, cacheData);
@@ -387,6 +420,10 @@ namespace NiceDockCad.Config
             {
                 if (File.Exists(tempPath)) File.Delete(tempPath);
                 throw;
+            }
+            finally
+            {
+                WriteLock.Release();
             }
         }
 

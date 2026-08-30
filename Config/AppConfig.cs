@@ -2,10 +2,16 @@ using System.Text.Json.Serialization;
 
 namespace NiceDockCad.Config
 {
+    /// <summary>
+    /// 应用主题。
+    /// ★ 序列化兼容性：本枚举以【数字】持久化（CurrentTheme 未加 JsonStringEnumConverter），
+    /// 因此只能在末尾追加新值，禁止重排或插入，否则旧配置会被解读成别的主题。
+    /// </summary>
     public enum AppTheme
     {
-        Light,  // 亮色主题
-        Dark    // 暗色主题
+        Light,  // 亮色主题（默认，值 0）
+        Dark,   // 暗色主题（值 1）
+        System  // 跟随 Windows 系统主题（值 2）：SystemThemeWatcher 监听 WM_SETTINGCHANGE，浅深切换时实时跟随
     }
     /// <summary>
     /// 布局模式（独立于WPF，存为字符串）
@@ -69,10 +75,20 @@ namespace NiceDockCad.Config
         /// </summary>
         public double IconPageMaxHeightRatio { get; set; } = 0.6;
         /// <summary>
-        /// 主题相关
+        /// 主题相关。
         /// </summary>
         [JsonPropertyName("current_theme")]
         public AppTheme CurrentTheme { get; set; } = AppTheme.Light;
+
+        /// <summary>
+        /// 是否启用皮肤配色（★ 与主题模式互斥，二者组成一组单选）。
+        /// <para>
+        /// true（默认）→ 停靠栏 / 弹窗 / 对话框配色由 <see cref="ActiveSkinId"/>（或自定义色）决定，
+        /// 旧配置升级后外观不变（该字段缺省即为 true）；
+        /// false → 整套界面使用系统中性配色（浅色 / 深色 / 跟随系统由 CurrentTheme 决定），皮肤不参与。
+        /// </para>
+        /// </summary>
+        public bool SkinThemeEnabled { get; set; } = true;
         //窗口位置（用double?，避免首次运行无值）
         public double? WindowLeft { get; set; }
         public double? WindowTop { get; set; }
@@ -131,6 +147,15 @@ namespace NiceDockCad.Config
         /// 弹出页面（IconPage）背景不透明度（0.0~1.0，默认0.20）
         /// </summary>
         public double PopupOpacity { get; set; } = 0.20;
+
+        /// <summary>
+        /// 是否启用亚克力毛玻璃效果（DWM 实时背景模糊 + 皮肤色着色）。
+        /// <para>
+        /// 默认开启；系统不支持（低于 Windows 10 1803）或 DWM 调用失败时自动退回
+        /// 「皮肤实色 + 透明度」的旧表现，不会留半透明窟窿。
+        /// </para>
+        /// </summary>
+        public bool AcrylicEnabled { get; set; } = true;
     }
     // ✅ 必须：定义Orientation和PlacementMode（否则AppConfig不认识）
     public enum Orientation

@@ -1,0 +1,85 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ResourceDictionary.MergedDictionaries>
+        <!-- 自包含合并：确保本字典被 ThemeManager 在运行时单独加载时，
+             内部对 Neutral.* / Accent.* 的 StaticResource 引用依然能解析。 -->
+        <ResourceDictionary Source="pack://application:,,,/Resources/DesignSystem/DesignTokens.xaml"/>
+    </ResourceDictionary.MergedDictionaries>
+
+    <!--
+    ================================================================================
+     NDDS · 第 2 层：语义令牌【浅色主题】
+    ================================================================================
+     与 Theme.Dark.xaml【键名严格一一对应、仅值不同】，整体替换即可切换主题。
+     新增语义令牌时【必须两个文件同时加】，否则切换主题时该键会解析失败。
+
+     对比度已按 WCAG 2.1 校验（正文 4.5:1 / 大字 3:1），数值见设计系统规范文档。
+     修改任一前景色后，请同步复核对应行的对比度。
+    ================================================================================
+    -->
+
+    <!-- ========== 表面（Surface）==========
+         Canvas 底板 → Base 面板 → Raised 浮层 → Sunken 凹陷，四级层次。
+         Dialog：对话框专用表面，默认与 Base 相同；
+         运行时由 SkinThemeManager 从皮肤色派生浅色调覆盖，实现"换皮肤→对话框底色跟随"。 -->
+    <SolidColorBrush x:Key="Surface.Canvas" Color="{StaticResource Neutral.50}"/>
+    <SolidColorBrush x:Key="Surface.Base" Color="{StaticResource Neutral.0}"/>
+    <SolidColorBrush x:Key="Surface.Raised" Color="{StaticResource Neutral.0}"/>
+    <SolidColorBrush x:Key="Surface.Sunken" Color="{StaticResource Neutral.75}"/>
+    <SolidColorBrush x:Key="Surface.Disabled" Color="{StaticResource Neutral.100}"/>
+    <SolidColorBrush x:Key="Surface.Dialog" Color="{StaticResource Neutral.0}"/>
+
+    <!-- 叠加态：半透明覆盖层，用于在任何底色上表达悬停 / 按下 / 选中 -->
+    <SolidColorBrush x:Key="Surface.Hover" Color="#0F151A20"/>
+    <SolidColorBrush x:Key="Surface.Pressed" Color="#14151A20"/>
+    <SolidColorBrush x:Key="Surface.Selected" Color="{StaticResource Accent.50}"/>
+
+    <!-- ========== 文字（Text）========== -->
+    <SolidColorBrush x:Key="Text.Primary" Color="{StaticResource Neutral.900}"/>
+    <SolidColorBrush x:Key="Text.Secondary" Color="{StaticResource Neutral.700}"/>
+    <SolidColorBrush x:Key="Text.Tertiary" Color="{StaticResource Neutral.600}"/>
+    <SolidColorBrush x:Key="Text.Disabled" Color="{StaticResource Neutral.400}"/>
+    <SolidColorBrush x:Key="Text.OnAccent" Color="{StaticResource Neutral.0}"/>
+    <SolidColorBrush x:Key="Text.OnDanger" Color="{StaticResource Neutral.0}"/>
+    <SolidColorBrush x:Key="Text.Inverse" Color="{StaticResource Neutral.0}"/>
+
+    <!-- ========== 描边（Border）========== -->
+    <SolidColorBrush x:Key="Border.Subtle" Color="{StaticResource Neutral.100}"/>
+    <SolidColorBrush x:Key="Border.Default" Color="{StaticResource Neutral.200}"/>
+    <SolidColorBrush x:Key="Border.Strong" Color="{StaticResource Neutral.300}"/>
+    <SolidColorBrush x:Key="Border.Focus" Color="{StaticResource Accent.600}"/>
+    <SolidColorBrush x:Key="Border.Disabled" Color="{StaticResource Neutral.100}"/>
+
+    <!-- ========== 强调色（Accent）==========
+         浅色下用 600 级：白底对比度 5.17:1，白字反白 5.17:1，双向达标。 -->
+    <SolidColorBrush x:Key="Accent.Default" Color="{StaticResource Accent.600}"/>
+    <SolidColorBrush x:Key="Accent.Hover" Color="{StaticResource Accent.700}"/>
+    <SolidColorBrush x:Key="Accent.Pressed" Color="{StaticResource Accent.800}"/>
+    <SolidColorBrush x:Key="Accent.Subtle" Color="{StaticResource Accent.50}"/>
+    <SolidColorBrush x:Key="Accent.SubtleHover" Color="{StaticResource Accent.100}"/>
+    <SolidColorBrush x:Key="Accent.Text" Color="{StaticResource Accent.700}"/>
+    <SolidColorBrush x:Key="Accent.Border" Color="{StaticResource Accent.600}"/>
+
+    <!-- ========== 语义状态色 ========== -->
+    <SolidColorBrush x:Key="Success.Default" Color="{StaticResource Success.600}"/>
+    <SolidColorBrush x:Key="Success.Subtle" Color="{StaticResource Success.50}"/>
+    <SolidColorBrush x:Key="Success.Text" Color="{StaticResource Success.700}"/>
+
+    <SolidColorBrush x:Key="Warning.Default" Color="{StaticResource Warning.600}"/>
+    <SolidColorBrush x:Key="Warning.Subtle" Color="{StaticResource Warning.50}"/>
+    <SolidColorBrush x:Key="Warning.Text" Color="{StaticResource Warning.700}"/>
+
+    <SolidColorBrush x:Key="Danger.Default" Color="{StaticResource Danger.600}"/>
+    <SolidColorBrush x:Key="Danger.Hover" Color="{StaticResource Danger.700}"/>
+    <SolidColorBrush x:Key="Danger.Pressed" Color="{StaticResource Danger.800}"/>
+    <SolidColorBrush x:Key="Danger.Subtle" Color="{StaticResource Danger.50}"/>
+    <SolidColorBrush x:Key="Danger.Text" Color="{StaticResource Danger.700}"/>
+
+    <!-- ========== 高度（Elevation）==========
+         浅色下阴影柔和、低透明度；硬边框由 Border.Subtle 承担主要分界。 -->
+    <DropShadowEffect x:Key="Elevation.E1" Color="#1A151A20" BlurRadius="2" ShadowDepth="1" Direction="270" Opacity="0.10"/>
+    <DropShadowEffect x:Key="Elevation.E2" Color="#24151A20" BlurRadius="8" ShadowDepth="2" Direction="270" Opacity="0.12"/>
+    <DropShadowEffect x:Key="Elevation.E3" Color="#2E151A20" BlurRadius="24" ShadowDepth="8" Direction="270" Opacity="0.16"/>
+
+</ResourceDictionary>

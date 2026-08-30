@@ -36,6 +36,9 @@ namespace NiceDockCad
         private readonly DockContextMenuService _menuService;
         private readonly MainUiBuilderService _uiBuilder;
         private readonly GlobalHotkeyService _hotkeyService = new();
+
+        /// <summary>监听 Windows 浅色 / 深色切换，「跟随系统」模式下实时重应用外观。</summary>
+        private readonly SystemThemeWatcher _themeWatcher = new();
         #endregion
 
         #region 状态字段
@@ -196,6 +199,7 @@ namespace NiceDockCad
         {
             try
             {
+                _themeWatcher.Dispose();
                 _dragService.Detach();
                 _trayService.Dispose();
                 _hotkeyService.Dispose();
@@ -235,9 +239,14 @@ namespace NiceDockCad
                 // 同步开机自启注册表状态与配置一致（保证重启后勾选状态与实际行为一致）
                 NiceDockCad.Core.Helpers.AutoStartHelper.SyncRegistryWithConfig(_appConfig.AutoStart);
 
-                // 应用外观设置（主界面皮肤 + 全局对话框/菜单画刷）
-                _skinService.ApplyMainBackground(GlassBorder, _appConfig);
-                SkinThemeManager.Apply(_appConfig);
+                // 应用外观设置（主界面表面 + 全局对话框/菜单画刷 + 亚克力）
+                // 启动路径不重建右键菜单：下方 Dispatcher.InvokeAsync 里会统一创建一次
+                ApplyAppearance(rebuildContextMenu: false);
+
+                // 「跟随系统」：监听 Windows 浅色/深色切换，实时重应用外观。
+                // 其余主题模式下事件回调内部会自检（无变化不触发），挂载本身零成本。
+                _themeWatcher.SystemThemeChanged += OnSystemThemeChanged;
+                _themeWatcher.Attach(this);
                 _dragService.IsEnabled = !_appConfig.IsLocked;
 
                 // 挂接并注册主界面“显示/隐藏”全局热键（Shift+` 默认，可在设置中重绑）
@@ -288,6 +297,53 @@ namespace NiceDockCad
         }
 
         // ★ 版本号读取已统一到 Core/Helpers/AppInfo.Version（csproj 的 <Version> 是唯一来源）
+
+        /// <summary>
+        /// 应用整套外观：主界面表面（亚克力 / 实色）→ 全局对话框与菜单画刷（→ UI 主题）。
+        /// 启动、设置保存、系统主题切换三条路径统一走这里，避免三处实现漂移。
+        /// </summary>
+        /// <param name="rebuildContextMenu">
+        /// 是否重建停靠栏右键菜单。启动路径传 false（Loaded 后半段会统一创建一次），
+        /// 皮肤 / 主题变化路径传 true 使已创建的菜单立即换色。
+        /// </param>
+        private void ApplyAppearance(bool rebuildContextMenu = true)
+        {
+            // ① 主界面表面：SkinService 内部判定亚克力（支持且开启 → DWM 模糊+皮肤色着色，玻璃高光；否则实色底）
+            _skinService.ApplyMainSurface(GlassBorder, this, _appConfig);
+
+            // ② 全局画刷：SkinThemeManager.Apply 内部先应用 UI 主题（浅/深）再派生皮肤画刷，顺序不能反
+            SkinThemeManager.Apply(_appConfig);
+
+            if (rebuildContextMenu)
+            {
+                // ③ 重建停靠栏右键菜单，使其立即应用新皮肤（菜单在加载时创建一次）
+                GlassBorder.ContextMenu = _menuService.CreateMainContextMenu(_appConfig.IsLocked);
+            }
+        }
+
+        /// <summary>
+        /// 系统浅色 / 深色切换回调（仅「跟随系统」模式且浅深真正翻转时才会到达）。
+        /// 必须回到 UI 线程：事件由 WndProc 经 Dispatcher 派发，但 SkinThemeManager.Apply
+        /// 会整体替换 Application 资源字典，须与布局重算同线程串行。
+        /// </summary>
+        private void OnSystemThemeChanged(object? sender, bool isLight)
+        {
+            try
+            {
+                // 只有「跟随系统」模式（且皮肤未启用）时才响应系统浅深切换；
+                // 皮肤配色 / 手动浅色 / 手动深色模式下系统切换与本应用外观无关
+                if (_appConfig.SkinThemeEnabled || _appConfig.CurrentTheme != AppTheme.System)
+                    return;
+
+                _loggerService.Action(LogCategory.Skin,
+                    $"跟随系统主题切换（系统现为{(isLight ? "浅色" : "深色")}），已重应用外观");
+                ApplyAppearance();
+            }
+            catch (Exception ex)
+            {
+                _loggerService.Error("跟随系统主题切换失败", ex);
+            }
+        }
 
         /// <summary>
         /// 根据当前位置计算初始布局方向
@@ -825,11 +881,9 @@ namespace NiceDockCad
                 var dialog = new SettingsDialog(_appConfig, _configService, _iconCacheService, _loggerService, openRewardTab: openRewardTab) { Owner = this };
                 dialog.SettingsChanged += async () =>
                 {
-                    _skinService.ApplyMainBackground(GlassBorder, _appConfig);
-                    // ★ 皮肤变化时同步刷新对话框/菜单画刷，使所有弹出窗口跟随主界面皮肤
-                    SkinThemeManager.Apply(_appConfig);
-                    // ★ 重建停靠栏右键菜单，使其立即应用新皮肤（菜单在加载时创建一次）
-                    GlassBorder.ContextMenu = _menuService.CreateMainContextMenu(_appConfig.IsLocked);
+                    // ★ 外观三件套统一入口：主界面表面（含亚克力开关实时生效）
+                    //   + 全局对话框/菜单画刷 + 停靠栏右键菜单重建
+                    ApplyAppearance();
                     // ★ 全局热键组合若被修改，立即重新注册使之生效
                     RegisterMainHotkey();
                     await _layoutCache.InvalidateAllSizesAsync();

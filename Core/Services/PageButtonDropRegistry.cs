@@ -38,13 +38,45 @@ namespace NiceDockCad.Core.Services
         private static readonly List<Entry> _entries = new();
         private static readonly object _lock = new object();
 
-        /// <summary>拖拽悬停时的高亮画刷</summary>
-        private static readonly SolidColorBrush HighlightBg =
-            new SolidColorBrush(Color.FromArgb(0x50, 0x40, 0xA0, 0xFF));
+        /// <summary>拖拽悬停高亮的叠加不透明度（约 31%）</summary>
+        private const byte HighlightAlpha = 0x50;
         /// <summary>外围选中环线宽（像素）</summary>
         private const double RingThickness = 2.5;
-        /// <summary>外围选中环颜色（蓝色，与拖拽指示线/进度条一致）</summary>
-        private static readonly Color RingColor = Color.FromRgb(0x33, 0x99, 0xFF);
+        /// <summary>资源解析失败时的回退色（原硬编码值，保证任何情况下都看得见反馈）</summary>
+        private static readonly Color FallbackAccent = Color.FromRgb(0x33, 0x99, 0xFF);
+
+        /// <summary>
+        /// 解析当前主题的强调色 <c>Accent.Default</c>（浅色 #2563EB / 深色 #60A5FA）。
+        /// </summary>
+        /// <remarks>
+        /// ★ 每次调用都重新解析，不缓存：主题切换时 ThemeManager 会整体替换 Application 资源里的
+        /// 画刷对象，若这里把画刷缓存成 static readonly，切换主题后高亮与选中环会一直停在旧颜色上。
+        /// 解析失败（资源缺失 / 类型不符 / Application 已关闭）时回退固定蓝，保证反馈始终可见。
+        ///
+        /// 背景：原先 RingColor 硬编码 #3399FF、HighlightBg 硬编码 #5040A0FF，
+        /// 与对话框里刚迁移过去的 Accent.Default 是两个不同的蓝 —— 全应用强调色不统一，
+        /// 这正是设计系统要消灭的问题。
+        /// </remarks>
+        private static Color ResolveAccentColor()
+        {
+            try
+            {
+                if (Application.Current?.TryFindResource("Accent.Default") is SolidColorBrush brush)
+                    return brush.Color;
+            }
+            catch
+            {
+                // 资源查找异常时静默回退
+            }
+            return FallbackAccent;
+        }
+
+        /// <summary>拖拽悬停高亮画刷：强调色 + 固定不透明度，叠加在玻璃按钮上</summary>
+        private static SolidColorBrush CreateHighlightBrush()
+        {
+            var c = ResolveAccentColor();
+            return new SolidColorBrush(Color.FromArgb(HighlightAlpha, c.R, c.G, c.B));
+        }
 
         /// <summary>
         /// 注册一个页面按钮为拖放目标。
@@ -170,7 +202,7 @@ namespace NiceDockCad.Core.Services
                 {
                     if (highlight)
                     {
-                        entry.Button.Background = HighlightBg;
+                        entry.Button.Background = CreateHighlightBrush();
                         // 放大10%（以按钮中心为原点）；选中环由 SetRingVisual 在外围 Border 绘制，不会被 ClipToBounds 裁切
                         entry.Button.RenderTransformOrigin = new Point(0.5, 0.5);
                         entry.Button.RenderTransform = new ScaleTransform(1.1, 1.1);
@@ -226,7 +258,7 @@ namespace NiceDockCad.Core.Services
             if (ring == null) return;
             if (show)
             {
-                ring.BorderBrush = new SolidColorBrush(RingColor);
+                ring.BorderBrush = new SolidColorBrush(ResolveAccentColor());
                 ring.BorderThickness = new Thickness(RingThickness);
             }
             else

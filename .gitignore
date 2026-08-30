@@ -29,3 +29,6 @@ Thumbs.db
 
 .workbuddy/
 publish_*/
+
+*.md
+!readme.md

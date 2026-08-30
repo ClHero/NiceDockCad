@@ -26,11 +26,17 @@ namespace NiceDockCad.Core.Helpers
         public static string DefaultIconPath => BuiltInIconCatalog.Default.ImagePath;
 
         // 毛玻璃按钮画刷
+        // ★ 刻意【不】改用 Surface.Base 等不透明语义令牌：dock 栏是半透明玻璃质感，直接压在
+        //   用户壁纸上，换成不透明底色就会变成一排实心方块，玻璃感全失；且壁纸颜色不可控，
+        //   任何单一实色都无法保证可读。白色半透明在任意壁纸、任意主题下都读作"玻璃"，
+        //   因此这两支画刷与主题无关是【正确设计】，不要"顺手"改成令牌。
+        //   真正需要跟随主题的是交互色（悬停高亮 / 选中环），已在 PageButtonDropRegistry
+        //   改走 Accent.Default，与全应用强调色统一。
         private static readonly SolidColorBrush GlassButtonBackground =
             new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
         private static readonly SolidColorBrush GlassButtonBorder =
             new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-        private static readonly CornerRadius GlassButtonCorner = new CornerRadius(8);
+        // 原 GlassButtonCorner（固定 8）已删除：全项目从未使用（页面按钮圆角是按尺寸 15% 动态算的）。
 
         // 缓存按钮样式（性能优化）
         private static readonly Thickness ButtonMargin = new Thickness(0, 0, 20, 0);
@@ -69,8 +75,11 @@ namespace NiceDockCad.Core.Helpers
                     Tag = "AddButton",
                     Padding = new Thickness(0)
                 };
-                // 文字颜色动态引用皮肤前景色（随背景深浅自动取深/浅），不再硬编码白色
-                addButton.SetResourceReference(Control.ForegroundProperty, "SkinDialogForeground");
+                // 文字颜色引用 Skin.Text（按 dock 底色亮度自动取深/浅），不再硬编码白色。
+                // ★ 这里必须用皮肤体系的键而非 Text.Primary：
+                //   "+" 按钮压在 dock 栏上，而 dock 底色是【用户任选的皮肤色】，不是主题背景色。
+                //   用 Text.Primary 的话，用户选深色皮肤 + 浅色主题时就会得到深底深字。
+                addButton.SetResourceReference(Control.ForegroundProperty, "Skin.Text");
 
                 // 圆形毛玻璃模板
                 var addTemplate = new ControlTemplate(typeof(Button));

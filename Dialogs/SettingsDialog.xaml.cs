@@ -147,6 +147,37 @@ namespace NiceDockCad.Dialogs
             PopupOpacitySlider.Value = _config.PopupOpacity;
             UpdateOpacityDisplay();
 
+            // ===== 主题模式（浅色 / 深色 / 跟随系统 —— 与上方皮肤互斥的一组单选）=====
+            // 先赋值再订阅：避免 Load 阶段 Checked 触发一次无谓的保存。
+            // 皮肤启用时三个单选都不选（皮肤卡片高亮代表当前外观）；主题模式启用时才勾选对应项。
+            if (!_config.SkinThemeEnabled)
+            {
+                switch (_config.CurrentTheme)
+                {
+                    case AppTheme.Dark: ThemeDarkRadio.IsChecked = true; break;
+                    case AppTheme.System: ThemeSystemRadio.IsChecked = true; break;
+                    default: ThemeLightRadio.IsChecked = true; break;
+                }
+            }
+            UpdateThemeModeHint();
+
+            ThemeLightRadio.Checked += (_, _) => SaveThemeMode(AppTheme.Light);
+            ThemeDarkRadio.Checked += (_, _) => SaveThemeMode(AppTheme.Dark);
+            ThemeSystemRadio.Checked += (_, _) => SaveThemeMode(AppTheme.System);
+
+            // ===== 亚克力效果 =====
+            // 说明文字只在系统不支持时出现（正常情况一行勾选框，不占空间）
+            AcrylicCheck.IsChecked = _config.AcrylicEnabled;
+            AcrylicCheck.IsEnabled = AcrylicService.IsSupported;
+            if (!AcrylicService.IsSupported)
+            {
+                AcrylicHint.Text = $"{AcrylicService.SupportSummary}。已自动退回实色背景。";
+                AcrylicHint.Visibility = Visibility.Visible;
+            }
+
+            AcrylicCheck.Checked += (_, _) => SaveAcrylic(true);
+            AcrylicCheck.Unchecked += (_, _) => SaveAcrylic(false);
+
             Scale1.Checked += (_, _) => SaveScale(1.0);
             Scale15.Checked += (_, _) => SaveScale(1.5);
             Scale2.Checked += (_, _) => SaveScale(2.0);
@@ -387,12 +418,13 @@ namespace NiceDockCad.Dialogs
         {
             _selectedSkin = SkinCatalog.FindById(_config.ActiveSkinId);
 
-            // 使用显式 ViewModel，确保 Id/Name/IsSelected/Preview 绑定稳定
+            // 使用显式 ViewModel，确保 Id/Name/IsSelected/Preview 绑定稳定。
+            // ★ 高亮只在皮肤配色启用时出现（主题模式激活时全部不高亮 —— 互斥语义）
             var items = SkinCatalog.BuiltInSkins.Select(skin => new SkinItemViewModel
             {
                 Id = skin.Id,
                 Name = skin.Name,
-                IsSelected = skin.Id == _selectedSkin.Id,
+                IsSelected = _config.SkinThemeEnabled && skin.Id == _selectedSkin.Id,
                 Preview = LoadSkinPreview(skin.LogoRelativePath)
             }).ToList();
 
@@ -495,8 +527,10 @@ namespace NiceDockCad.Dialogs
             var skin = SkinCatalog.FindById(skinId);
             bool hasCustomColor = !string.IsNullOrEmpty(_config.CustomBackgroundColor);
             // 点当前已选皮肤且没有自定义全局颜色 → 无操作；
-            // 有自定义全局颜色时允许“重选当前皮肤”以弹出确认并清除自定义色（恢复该皮肤默认配色）
-            if (skin.Id == _selectedSkin?.Id && !hasCustomColor) return;
+            // 有自定义全局颜色时允许“重选当前皮肤”以弹出确认并清除自定义色（恢复该皮肤默认配色）。
+            // ★ 守卫必须带上 SkinThemeEnabled：用户先选皮肤 → 切到跟随系统/深浅 → 再点回同一款皮肤时，
+            //   皮肤主题是未激活的，必须放行让它重新生效（否则点击无反应，只能先点别的皮肤再点回来）。
+            if (_config.SkinThemeEnabled && skin.Id == _selectedSkin?.Id && !hasCustomColor) return;
 
             // 选择内置皮肤前弹确认窗口；若当前存在全局自定义颜色，一并提示会被覆盖清除
             string msg = string.IsNullOrEmpty(_config.CustomBackgroundColor)
@@ -509,6 +543,14 @@ namespace NiceDockCad.Dialogs
             _config.ActiveSkinId = skin.Id;
             // 选择内置皮肤 → 覆盖（清除）自定义全局颜色，使用皮肤自身主题色
             _config.CustomBackgroundColor = null;
+            // ★ 互斥：选皮肤 = 退出主题模式（中性色），恢复皮肤配色
+            _config.SkinThemeEnabled = true;
+            _config.CurrentTheme = AppTheme.Light;
+            // 三个主题单选取消勾选（无 Unchecked 订阅，不会触发保存循环）
+            ThemeLightRadio.IsChecked = false;
+            ThemeDarkRadio.IsChecked = false;
+            ThemeSystemRadio.IsChecked = false;
+            UpdateThemeModeHint();
             SaveAndNotify();
             _logger.Action(LogCategory.Skin,
                 $"切换主题：{oldSkinName} → {skin.Name}（已清除自定义全局颜色）");
@@ -517,6 +559,59 @@ namespace NiceDockCad.Dialogs
             LoadSkinList();
         }
         #endregion
+
+        /// <summary>主题模式的日志/界面用名称。</summary>
+        private static string ThemeName(AppTheme theme) => theme switch
+        {
+            AppTheme.Light => "浅色",
+            AppTheme.Dark => "深色",
+            _ => "跟随系统"
+        };
+
+        /// <summary>保存主题模式并通知主界面重应用外观（SkinThemeManager.Apply 整体替换画刷）。
+        /// 主题模式与皮肤互斥：选中任一项即退出皮肤配色，皮肤卡片高亮随之清除。</summary>
+        private void SaveThemeMode(AppTheme theme)
+        {
+            if (!_config.SkinThemeEnabled && _config.CurrentTheme == theme) return;
+
+            _config.CurrentTheme = theme;
+            _config.SkinThemeEnabled = false;   // 退出皮肤配色
+            UpdateThemeModeHint();
+            LoadSkinList();                      // 清除皮肤卡片高亮（IsSelected 依赖 SkinThemeEnabled）
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"切换主题模式：{ThemeName(theme)}");
+        }
+
+        /// <summary>保存亚克力开关并通知主界面立即生效（开启/关闭都不需要重启）。</summary>
+        private void SaveAcrylic(bool enabled)
+        {
+            if (_config.AcrylicEnabled == enabled) return;
+
+            _config.AcrylicEnabled = enabled;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"亚克力毛玻璃：{(enabled ? "开" : "关")}");
+        }
+
+        /// <summary>
+        /// 刷新主题模式说明。跟随系统时附带系统当前实际值，
+        /// 让用户能立刻验证「跟随」是否真的生效，而不是等入夜才发现没变。
+        /// </summary>
+        private void UpdateThemeModeHint()
+        {
+            if (!_config.SkinThemeEnabled)
+            {
+                ThemeModeHint.Text = _config.CurrentTheme switch
+                {
+                    AppTheme.Dark => "深色：整套界面（含停靠栏）使用深色中性配色，皮肤与自定义色不参与。",
+                    AppTheme.System => $"跟随系统：整套界面（含停靠栏）使用系统中性配色并随 Windows 浅色 / 深色自动切换（当前为{(ThemeManager.IsSystemLightTheme() ? "浅色" : "深色")}），皮肤与自定义色不参与。",
+                    _ => "浅色：整套界面（含停靠栏）使用浅色中性配色，皮肤与自定义色不参与。"
+                };
+            }
+            else
+            {
+                ThemeModeHint.Text = "当前使用皮肤配色：停靠栏 / 弹窗 / 对话框由上方皮肤（或自定义色）决定。";
+            }
+        }
 
         private void SaveScale(double scale)
         {

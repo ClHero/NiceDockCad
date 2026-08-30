@@ -6,49 +6,51 @@
         WindowStartupLocation="Manual"
         ResizeMode="CanMinimize"
         Topmost="True"
-        Background="{DynamicResource SkinDialogBackground}">
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display"
+        Background="{DynamicResource Surface.Dialog}">
     <!--
-        皮肤适配：本对话框此前完全是系统默认外观（ListBox 白底、文字默认黑、路径 Gray、
-        删除按钮硬编码红），切到暗色皮肤时会出现「亮底深字」的割裂感。这里用一组隐式样式
-        把常用控件（TextBlock / Button / ListBox / ListBoxItem / ScrollViewer / Separator）
-        统一绑定到 SkinThemeManager 提供的 DynamicResource 画刷。所有画刷在切换皮肤时会被
-        整体替换，因此本对话框（即便正打开着）也会实时跟随主界面皮肤变化。
-        注意：隐式样式（TargetType 不带 x:Key）在 WPF 中同样作用于 DataTemplate 内部元素，
-        所以列表项里的 TextBlock / Button 也会被这里的样式覆盖，无需在每个 ItemTemplate
-        节点上逐个写 DynamicResource。
+        迁移说明（NDDS）：
+        这里必须用【隐式样式】（TargetType 不带 x:Key）—— 因为列表项是在 DataTemplate 里声明的，
+        隐式样式会作用于模板内部元素，不必逐个节点写 DynamicResource。这是此处唯一合适的做法。
+
+        改动要点：
+        · 画刷目标从 SkinDialog* 换成语义令牌（Surface.* / Text.* / Border.*）。
+        · 按钮隐式样式改为 BasedOn ND.Button.Secondary，于是列表里的按钮
+          自动获得悬停/按下/焦点环/禁用四态（原先只有纯色底，鼠标移上去毫无反馈）。
+        · ↑ / ↓ / 修改 是 24px 高、宽度 28~50，而 ND.Button.Secondary 默认 MinWidth=64、
+          MinHeight=28 会把它们撑大，故在隐式样式里把这两个下限压回 0 / 24。
+        · 「删除」保持红色文字而非红色实心底：列表行里出现四个实心红按钮过于刺眼，
+          危险色只落在文字上，视觉重量更合适。
     -->
     <Window.Resources>
         <Style TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
         </Style>
-        <!-- 普通按钮统一使用皮肤按钮配色；在暗色下为略亮于底色的深色，文字白色 -->
-        <Style TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource SkinButtonBackground}"/>
-            <Setter Property="Foreground" Value="{DynamicResource SkinButtonForeground}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource SkinButtonBorder}"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Style TargetType="Button" BasedOn="{StaticResource ND.Button.Secondary}">
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="24"/>
         </Style>
-        <!-- 列表容器：背景/边框跟随皮肤，避免暗色下白底割裂 -->
+        <!-- 列表容器用 Sunken（凹陷色）与对话框底色区分，比同色更容易界定范围 -->
         <Style TargetType="ListBox">
-            <Setter Property="Background" Value="{DynamicResource SkinDialogBackground}"/>
-            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource SkinDialogBorder}"/>
+            <Setter Property="Background" Value="{DynamicResource Surface.Sunken}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}"/>
         </Style>
         <Style TargetType="ListBoxItem">
             <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
         </Style>
-        <!-- 列表项内用于横向滚动的 ScrollViewer 无背景，仅确保前景文字跟随皮肤 -->
         <Style TargetType="ScrollViewer">
-            <Setter Property="Foreground" Value="{DynamicResource SkinDialogForeground}"/>
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
         </Style>
         <Style TargetType="Separator">
-            <Setter Property="Background" Value="{DynamicResource SkinDialogBorder}"/>
+            <Setter Property="Background" Value="{DynamicResource Border.Subtle}"/>
         </Style>
     </Window.Resources>
-    <Grid Margin="12" Background="{DynamicResource SkinDialogBackground}">
+    <Grid Margin="16">
         <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
@@ -79,22 +81,23 @@
 
                         <!-- 标题 + 路径（超长时可横向滚动查看，滚动条隐藏） -->
                         <StackPanel Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <!-- 标题：超长可横向滚动 -->
                             <ScrollViewer HorizontalScrollBarVisibility="Hidden"
                                           VerticalScrollBarVisibility="Disabled"
                                           Tag="ScrollText"
                                           ToolTip="{Binding Title}"
                                           Height="18">
-                                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Medium"/>
+                                <TextBlock Text="{Binding Title}"
+                                           FontSize="13"
+                                           FontWeight="Medium"/>
                             </ScrollViewer>
-                            <!-- 路径：超长可横向滚动。次级文字改用皮肤次级前景（暗色下仍为浅灰，保证可读） -->
                             <ScrollViewer HorizontalScrollBarVisibility="Hidden"
                                           VerticalScrollBarVisibility="Disabled"
                                           Tag="ScrollText"
                                           ToolTip="{Binding FolderPath}"
                                           Height="15">
-                                <TextBlock Text="{Binding FolderPath}" FontSize="11"
-                                           Foreground="{DynamicResource SkinDialogMutedForeground}"/>
+                                <TextBlock Text="{Binding FolderPath}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource Text.Secondary}"/>
                             </ScrollViewer>
                         </StackPanel>
 
@@ -106,10 +109,10 @@
                                     Click="MoveDown_Click" Tag="{Binding Id}"/>
                             <Button Content="修改" Width="50" Height="24" Padding="0"
                                     Click="Edit_Click" Tag="{Binding Id}"/>
-                            <!-- 删除：语义危险操作，红色文字改用皮肤危险色（随主题保持红色可读性） -->
+                            <!-- 删除：危险语义只走文字色，不用实心红底（见文件头说明） -->
                             <Button Content="删除" Width="50" Height="24" Padding="0"
                                     Click="Delete_Click" Tag="{Binding Id}"
-                                    Foreground="{DynamicResource SkinDanger}"/>
+                                    Foreground="{DynamicResource Danger.Text}"/>
                         </StackPanel>
                     </Grid>
                 </DataTemplate>
@@ -117,10 +120,11 @@
         </ListBox>
 
         <!-- 底部按钮 -->
-        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" 
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right"
                     Margin="0,12,0,0">
-            <Button x:Name="DoneBtn" Content="完成" Width="80" Height="28"
-                    Click="DoneBtn_Click"/>
+            <Button x:Name="DoneBtn" Content="完成" Width="80"
+                    Click="DoneBtn_Click"
+                    Style="{StaticResource ND.Button.Primary}"/>
         </StackPanel>
     </Grid>
 </Window>
