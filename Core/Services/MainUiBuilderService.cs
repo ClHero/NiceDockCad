@@ -34,7 +34,8 @@ namespace NiceDockCad.Core.Services
         public Func<Task>? OnAddPageClicked { get; set; }
 
         /// <summary>
-        /// 页面按钮拖拽排序完成后的刷新回调（实时保存顺序后重建主界面）
+        /// 页面按钮拖拽排序完成后的轻量回调（排序已由 PageButtonDragService 在面板内原地完成，
+        /// 这里只用来更新按钮偏移缓存等，不做全界面无感重建）。
         /// </summary>
         public Func<Task>? OnPageReordered { get; set; }
 

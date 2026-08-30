@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using WpfOrientation = System.Windows.Controls.Orientation;
 
@@ -19,11 +20,13 @@ namespace NiceDockCad.Core.Services
     /// <para>
     /// 交互约定（来自需求）：
     /// 1. 仅当页面数 &gt; 3 且未锁定主界面时才允许拖拽；
-    /// 2. 必须<b>按住页面按钮满 3 秒</b>才进入可拖拽状态（armed），之后移动即开始拖拽；
-    /// 3. 拖拽过程中在主 StackPanel 显示一条<b>竖线</b>（水平排列时）/ 横线（垂直排列时）指示停放位置；
+    /// 2. 必须<b>按住页面按钮满 1 秒</b>才进入可拖拽状态（armed），之后移动即开始拖拽；
+    /// 3. 拖拽过程中<b>邻居按钮实时补位</b>（手机桌面式动画）：被拖按钮越过某邻居的中线时，
+    ///    该侧按钮整体让出一个槽位，用 160ms 缓动动画平移补位，不再显示插入线；
     /// 4. 松手后重排 AppConfig.PagesOrder 并<b>实时持久化</b>，回调刷新主界面。
     /// </para>
-    /// 视觉：使用 RenderTransform（TranslateTransform）让被拖按钮跟随鼠标，禁止直接改布局；
+    /// 视觉：被拖按钮用 RenderTransform（TranslateTransform）跟随鼠标；邻居按钮用各自的
+    /// TranslateTransform 做补位位移（拖拽态下 PageButtonDropRegistry.SetHighlight 被抑制，不会覆盖）。
     /// ESC 取消拖拽；Mouse.Capture + try-finally 确保释放。
     /// </summary>
     public static class PageButtonDragService
@@ -37,8 +40,8 @@ namespace NiceDockCad.Core.Services
         private const double DragScale = 1.08;
         /// <summary>拖拽时按钮不透明度</summary>
         private const double DragOpacity = 0.8;
-        /// <summary>停放指示线粗细（像素）</summary>
-        private const int IndicatorThickness = 3;
+        /// <summary>邻居补位动画时长（毫秒）。较短 = 跟手更紧、感觉"缝跟着鼠标走"。</summary>
+        private const double ReflowAnimMs = 120;
         /// <summary>图标内进度条（从下往上填充，表示「可拖拽」进度）填充色的不透明度</summary>
         private const double ProgressBarOpacity = 0.5;
         /// <summary>图标内进度条填充色（半透明蓝，与悬停高亮边框区分）</summary>
@@ -83,14 +86,33 @@ namespace NiceDockCad.Core.Services
 
             public StackPanel? Panel;
             public WpfOrientation PanelOrientation;
-            public Rectangle? Indicator;
-            public int CurrentIndicatorSlot = -1; // 当前竖线在「非拖拽页面按钮列表」中的插入位（-1 未显示）
+            /// <summary>当前插入位（在「非拖拽页面按钮」列表中的槽位，-1 表示尚未计算）——补位动画与提交共用</summary>
+            public int CurrentSlot = -1;
+            /// <summary>邻居按钮的补位状态（拖拽开始时初始化）</summary>
+            public List<ReflowItem> ReflowItems = new();
+            public bool ReflowInitialized;
 
             // 进度条（图标内从下往上填充的半透明蓝条，充满即「可拖拽」）
             public Rectangle? ProgressBar;                  // 进度条矩形（按钮内容内的叠加层，随按钮一起位移）
             public Border? ProgressBarHost;                 // 进度条挂载的容器（按钮 Content 的 Border）
             public UIElement? ProgressBarOriginalContent;   // 挂载前的原始子元素（用于还原）
             public DateTime ArmingStart;                    // 按住起点，用于计算进度
+        }
+
+        /// <summary>
+        /// 一个邻居按钮的补位状态：记录它在面板中的原始槽位起点、被替换的变换，
+        /// 以及当前用于补位动画的 TranslateTransform。
+        /// </summary>
+        private sealed class ReflowItem
+        {
+            public Button Button = null!;
+            /// <summary>沿主轴方向的原始槽位起点（面板坐标系，不随补位平移变化）</summary>
+            public double BaseOffset;
+            public Transform? OriginalRenderTransform;
+            public Point OriginalRenderTransformOrigin;
+            public TranslateTransform? Translate;
+            /// <summary>当前已应用的补位位移（0 或 一个步长）</summary>
+            public double CurrentShift;
         }
 
         private static readonly Dictionary<Button, DragState> _states = new();
@@ -212,7 +234,7 @@ namespace NiceDockCad.Core.Services
             e.Handled = true;
 
             if (state.Panel != null)
-                UpdateIndicator(state, state.Panel, e.GetPosition(state.Panel));
+                UpdateReflow(state, state.Panel, e.GetPosition(state.Panel));
         }
 
         private static void OnMouseUp(object sender, MouseButtonEventArgs e)
@@ -390,123 +412,165 @@ namespace NiceDockCad.Core.Services
 
             Mouse.Capture(btn, CaptureMode.Element);
             // 进度条是按钮内容内的子元素，随按钮 RenderTransform 一起位移，无需额外处理
-            EnsureIndicator(state);
+            InitReflow(state);
         }
         #endregion
 
-        #region 指示线
-        private static void EnsureIndicator(DragState state)
+        #region 邻居实时补位（手机桌面式动画）
+        /// <summary>
+        /// 拖拽开始：收集除被拖按钮外的页面按钮，记录各自在面板中的原始槽位起点，
+        /// 并把它们的 RenderTransform 换成「只含 TranslateTransform」的组，供补位动画使用。
+        /// （拖拽期间 SetHighlight 被 IsDragModeActive 抑制，不会覆盖这里的变换。）
+        /// </summary>
+        private static void InitReflow(DragState state)
         {
-            if (state.Indicator != null) return;
-            var rect = new Rectangle
-            {
-                Fill = new SolidColorBrush(Color.FromRgb(0x33, 0x99, 0xFF)), // 蓝色停放指示线
-                RadiusX = 1.5,
-                RadiusY = 1.5,
-                SnapsToDevicePixels = true,
-                IsHitTestVisible = false,
-            };
-            Panel.SetZIndex(rect, 1000);
-            state.Indicator = rect;
-        }
+            var panel = state.Panel;
+            if (panel == null) return;
 
-        private static void RemoveIndicator(DragState state)
-        {
-            if (state.Indicator != null && state.Panel != null &&
-                state.Panel.Children.Contains(state.Indicator))
+            state.ReflowItems.Clear();
+            var pageIds = state.AppConfig.PagesOrder;
+
+            foreach (var child in panel.Children.OfType<Button>())
             {
-                state.Panel.Children.Remove(state.Indicator);
+                if (child == state.Button) continue;
+                if (child.Tag is not string id || !pageIds.Contains(id)) continue;
+
+                double baseOffset = state.PanelOrientation == WpfOrientation.Horizontal
+                    ? child.TranslatePoint(new Point(0, 0), panel).X
+                    : child.TranslatePoint(new Point(0, 0), panel).Y;
+
+                var translate = new TranslateTransform(0, 0);
+                var group = new TransformGroup();
+                group.Children.Add(translate);
+                var item = new ReflowItem
+                {
+                    Button = child,
+                    BaseOffset = baseOffset,
+                    OriginalRenderTransform = child.RenderTransform,
+                    OriginalRenderTransformOrigin = child.RenderTransformOrigin,
+                    Translate = translate,
+                };
+                child.RenderTransform = group;
+                child.RenderTransformOrigin = new Point(0.5, 0.5);
+                state.ReflowItems.Add(item);
             }
-            state.CurrentIndicatorSlot = -1;
+
+            state.ReflowInitialized = true;
+            state.CurrentSlot = -1;
         }
 
         /// <summary>
-        /// 计算停放位（在「非拖拽页面按钮」列表中的插入序号）并放置指示线。
+        /// 拖拽中（每帧）：按鼠标在面板中的位置计算插入槽位，槽位变化时让
+        /// 「原位置与目标位置之间」的邻居整体让出一个身位（手机桌面式补位动画）。
+        /// 被拖按钮浮在最上层（ZIndex=9999），视觉上"槽位跟着走"。
         /// </summary>
-        private static void UpdateIndicator(DragState state, StackPanel panel, Point mouseInPanel)
+        /// <remarks>
+        /// ★ 关键：正确判定"谁该让位"是按<b>原列表索引区间</b>，不是"槽位之后的全部"。
+        /// 旧版"i >= slot 全部右移"在向后拖时会让中段邻居也右移一格，
+        /// 与被拖按钮之间出现 2 个空位的视觉错位。
+        /// </remarks>
+        private static void UpdateReflow(DragState state, StackPanel panel, Point mouseInPanel)
         {
-            var pageIds = state.AppConfig.PagesOrder;
-            var nonDragged = panel.Children.OfType<Button>()
-                .Where(b => b != state.Button && b.Tag is string id && pageIds.Contains(id))
-                .ToList();
-
-            int slot;
-            if (state.PanelOrientation == WpfOrientation.Horizontal)
-            {
-                slot = nonDragged.Count;
-                for (int i = 0; i < nonDragged.Count; i++)
-                {
-                    double center = nonDragged[i].TranslatePoint(
-                        new Point(nonDragged[i].ActualWidth / 2, nonDragged[i].ActualHeight / 2), panel).X;
-                    if (mouseInPanel.X < center) { slot = i; break; }
-                }
-            }
-            else
-            {
-                slot = nonDragged.Count;
-                for (int i = 0; i < nonDragged.Count; i++)
-                {
-                    double center = nonDragged[i].TranslatePoint(
-                        new Point(nonDragged[i].ActualWidth / 2, nonDragged[i].ActualHeight / 2), panel).Y;
-                    if (mouseInPanel.Y < center) { slot = i; break; }
-                }
-            }
-
-            if (slot == state.CurrentIndicatorSlot) return; // 未跨越边界，避免抖动
-            state.CurrentIndicatorSlot = slot;
-            PlaceIndicator(state, panel, slot);
-        }
-
-        private static void PlaceIndicator(DragState state, StackPanel panel, int slot)
-        {
-            EnsureIndicator(state);
-            var indicator = state.Indicator!;
-
-            double refH = state.Button.ActualHeight > 0 ? state.Button.ActualHeight : 60;
-            double refW = state.Button.ActualWidth > 0 ? state.Button.ActualWidth : 60;
-            if (state.PanelOrientation == WpfOrientation.Horizontal)
-            {
-                // 水平排列 → 竖线（高度等于按钮）
-                indicator.Width = IndicatorThickness;
-                indicator.Height = refH;
-                indicator.HorizontalAlignment = HorizontalAlignment.Left;
-                indicator.VerticalAlignment = VerticalAlignment.Center;
-                // 负右尾边距：让指示线不占布局空间，跨边界插拔时不挤动后续按钮（消除抖动）
-                indicator.Margin = new Thickness(0, 0, -IndicatorThickness, 0);
-            }
-            else
-            {
-                // 垂直排列 → 横线（宽度等于按钮），与「竖线」对称，保证停放位可读
-                indicator.Height = IndicatorThickness;
-                indicator.Width = refW;
-                indicator.VerticalAlignment = VerticalAlignment.Top;
-                indicator.HorizontalAlignment = HorizontalAlignment.Center;
-                // 负下尾边距：同上，避免布局抖动
-                indicator.Margin = new Thickness(0, 0, 0, -IndicatorThickness);
-            }
+            if (!state.ReflowInitialized || state.ReflowItems.Count == 0) return;
 
             var pageIds = state.AppConfig.PagesOrder;
             int fromIndex = pageIds.IndexOf(state.PageId);
-            // 在「移除被拖拽项之后」的列表中的插入索引
-            int insertAt = slot <= fromIndex ? slot : slot + 1;
+            if (fromIndex < 0) return;
 
-            // 先移除旧指示线，恢复干净布局后再计算插入位置
-            if (panel.Children.Contains(indicator)) panel.Children.Remove(indicator);
-
-            int firstPageChild = -1;
-            for (int i = 0; i < panel.Children.Count; i++)
+            // 1) 用邻居的【目标位置中心】（原始 + 本次目标补位）判定鼠标落在哪个插入位。
+            //    ★ 关键：用目标位而不是原始位 —— 补位动画正在进行时，邻居已经在朝目标位移，
+            //    槽位判定必须基于"将要变成的样子"，否则会出现"两个按钮一起让"且放不到两按钮中间的错觉。
+            int slot = state.ReflowItems.Count;
+            for (int i = 0; i < state.ReflowItems.Count; i++)
             {
-                if (panel.Children[i] is Button b && b.Tag is string id && pageIds.Contains(id))
-                {
-                    firstPageChild = i;
-                    break;
-                }
+                var item = state.ReflowItems[i];
+                double size = state.PanelOrientation == WpfOrientation.Horizontal
+                    ? item.Button.ActualWidth
+                    : item.Button.ActualHeight;
+                // 当前视觉中心 = 原始槽位 + 本次目标补位 + 按钮一半（用目标而非动画插值，避免每帧重算导致抖动）
+                double center = item.BaseOffset + item.CurrentShift + size / 2;
+                double mouse = state.PanelOrientation == WpfOrientation.Horizontal ? mouseInPanel.X : mouseInPanel.Y;
+                if (mouse < center) { slot = i; break; }
             }
-            if (firstPageChild < 0) firstPageChild = 0;
 
-            int panelChildIndex = firstPageChild + insertAt;
-            panelChildIndex = Math.Max(0, Math.Min(panelChildIndex, panel.Children.Count));
-            panel.Children.Insert(panelChildIndex, indicator);
+            // 2) 槽位未变 → 不重发动画（避免每帧抖动）
+            if (slot == state.CurrentSlot) return;
+            state.CurrentSlot = slot;
+
+            double step = ResolveStep(state);
+
+            // 3) 只让「原列表索引落在 (fromIndex, slot]（向前拖）或 [slot, fromIndex)（向后拖）区间
+            //    内的邻居」让位 —— ★ 终点是 slot，不是 slot+1！
+            //    旧版用 slot+1 作上界，把边界外的下一个按钮也一并拉进让位区间，
+            //    于是"拖 A 时 B、C 像被粘成一个按钮同时动"。
+            //    正确行为（手机桌面）：每跨过一个邻居，只新增那一个邻居开始让位；
+            //    已让位的保持不动（AnimateShift 对 CurrentShift 相同的项直接跳过，天然增量）。
+            for (int ni = 0; ni < state.ReflowItems.Count; ni++)
+            {
+                int fullOrig = ni < fromIndex ? ni : ni + 1;
+                double targetShift = 0;
+                if (fromIndex < slot)
+                    targetShift = (fullOrig > fromIndex && fullOrig <= slot) ? -step : 0;
+                else if (fromIndex > slot)
+                    targetShift = (fullOrig >= slot && fullOrig < fromIndex) ? step : 0;
+                AnimateShift(state.ReflowItems[ni], targetShift, state);
+            }
+        }
+
+        /// <summary>
+        /// 解析一个「身位」的位移量：优先用相邻两个邻居原始槽位的间距（含按钮宽 + 边距），
+        /// 只有一个邻居时退化为按钮宽 + 左右边距。
+        /// </summary>
+        private static double ResolveStep(DragState state)
+        {
+            var items = state.ReflowItems;
+            if (items.Count >= 2)
+            {
+                double step = items[1].BaseOffset - items[0].BaseOffset;
+                if (step > 0 && double.IsFinite(step)) return step;
+            }
+            var btn = state.Button;
+            double margin = state.PanelOrientation == WpfOrientation.Horizontal
+                ? btn.Margin.Left + btn.Margin.Right
+                : btn.Margin.Top + btn.Margin.Bottom;
+            double size = state.PanelOrientation == WpfOrientation.Horizontal
+                ? (btn.ActualWidth > 0 ? btn.ActualWidth : 60)
+                : (btn.ActualHeight > 0 ? btn.ActualHeight : 60);
+            return size + margin;
+        }
+
+        /// <summary>用 160ms 缓动动画把邻居按钮平移到目标补位（位移 0 或一个身位）。</summary>
+        private static void AnimateShift(ReflowItem item, double targetShift, DragState state)
+        {
+            if (item.Translate == null) return;
+            if (Math.Abs(item.CurrentShift - targetShift) < 0.01) return;
+            item.CurrentShift = targetShift;
+
+            var anim = new DoubleAnimation(targetShift, TimeSpan.FromMilliseconds(ReflowAnimMs))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+            };
+            if (state.PanelOrientation == WpfOrientation.Horizontal)
+                item.Translate.BeginAnimation(TranslateTransform.XProperty, anim);
+            else
+                item.Translate.BeginAnimation(TranslateTransform.YProperty, anim);
+        }
+
+        /// <summary>还原所有邻居按钮的原始 RenderTransform / Origin（ESC 取消等不重建的场景）。</summary>
+        private static void ResetReflow(DragState state)
+        {
+            foreach (var item in state.ReflowItems)
+            {
+                try
+                {
+                    item.Button.RenderTransform = item.OriginalRenderTransform;
+                    item.Button.RenderTransformOrigin = item.OriginalRenderTransformOrigin;
+                }
+                catch { }
+            }
+            state.ReflowItems.Clear();
+            state.ReflowInitialized = false;
+            state.CurrentSlot = -1;
         }
         #endregion
 
@@ -514,8 +578,7 @@ namespace NiceDockCad.Core.Services
         private static async Task CommitReorder(DragState state)
         {
             var panel = state.Panel;
-            int slot = state.CurrentIndicatorSlot;
-            RemoveIndicator(state);
+            int slot = state.CurrentSlot;
 
             if (panel == null || slot < 0)
             {
@@ -527,7 +590,7 @@ namespace NiceDockCad.Core.Services
             int fromIndex = pageIds.IndexOf(state.PageId);
             if (fromIndex < 0) return;
 
-            // slot 是「移除被拖拽项之后」其余页面按钮列表中的插入位（见 UpdateIndicator），
+            // slot 是「移除被拖拽项之后」其余页面按钮列表中的插入位（见 UpdateReflow），
             // 直接用它即可；切勿再叠加 +1，否则向后移动会整体错后一格。
             int insertAt = slot;
             insertAt = Math.Max(0, Math.Min(insertAt, pageIds.Count - 1));
@@ -547,7 +610,11 @@ namespace NiceDockCad.Core.Services
                 Debug.WriteLine($"[PageButtonDrag] 保存 PagesOrder 失败：{ex.Message}");
             }
 
-            // 刷新主界面（无感重建按钮，新顺序生效）
+            // ★ 在面板内原地重排 + 归零所有位移/缩放 —— 避免无感重建导致的多秒卡顿
+            //   (旧实现会重建整个面板与所有图标 BitmapImage，松手时明显顿挫)
+            ReorderPanelInPlace(state, panel!, insertAt);
+
+            // 轻量回调：MainWindow 用来更新按钮偏移缓存等，不再做全界面无感重建
             if (state.OnReordered != null)
             {
                 try { await state.OnReordered(); }
@@ -557,8 +624,50 @@ namespace NiceDockCad.Core.Services
                 }
             }
 
-            // 重建会销毁旧按钮（含进度条/指示线残留）：兜底清理拖拽态与进度条引用
+            // 兜底清理拖拽态与引用
             CleanupAfterReorder(state);
+        }
+
+        /// <summary>
+        /// 在面板内原地重排：先还原邻居的原始 RenderTransform（InitReflow 时被替换为 Translate-only 组），
+        /// 然后调整 panel.Children 的顺序使被拖按钮落到新槽位，最后归零被拖按钮的缩放/位移/ZIndex/不透明度。
+        /// 整个过程在同一 UI 帧内完成，WPF 不会绘制中间态——邻居与被拖按钮直接出现在最终位置，无视觉跳变。
+        /// </summary>
+        private static void ReorderPanelInPlace(DragState state, StackPanel panel, int insertAt)
+        {
+            // 1) 还原所有邻居按钮的 RenderTransform（包含清掉补位 Translate）
+            foreach (var item in state.ReflowItems)
+            {
+                try
+                {
+                    item.Button.RenderTransform = item.OriginalRenderTransform;
+                    item.Button.RenderTransformOrigin = item.OriginalRenderTransformOrigin;
+                }
+                catch { }
+            }
+
+            // 2) 定位面板中第一个页面按钮（跳过 Logo / AddButton），用于计算插入位置
+            int firstPageChild = -1;
+            for (int i = 0; i < panel.Children.Count; i++)
+            {
+                if (panel.Children[i] is Button b && b.Tag is string id && state.AppConfig.PagesOrder.Contains(id))
+                {
+                    firstPageChild = i;
+                    break;
+                }
+            }
+            if (firstPageChild < 0) firstPageChild = 0;
+
+            // 3) 把被拖按钮从原位置摘出，插入到新槽位
+            panel.Children.Remove(state.Button);
+            int target = Math.Max(0, Math.Min(firstPageChild + insertAt, panel.Children.Count));
+            panel.Children.Insert(target, state.Button);
+
+            // 4) 归零被拖按钮的所有视觉状态（TransformGroup 来自 SetupRenderTransform，Translate=0 即停在新槽位）
+            if (state.Scale != null) { state.Scale.ScaleX = 1; state.Scale.ScaleY = 1; }
+            if (state.Translate != null) { state.Translate.X = 0; state.Translate.Y = 0; }
+            Panel.SetZIndex(state.Button, state.OldZIndex);
+            state.Button.Opacity = state.OldOpacity;
         }
 
         private static void CleanupAfterReorder(DragState state)
@@ -579,6 +688,9 @@ namespace NiceDockCad.Core.Services
                 state.ProgressBarHost = null;
                 state.ProgressBarOriginalContent = null;
             }
+            state.ReflowItems.Clear();
+            state.ReflowInitialized = false;
+            state.CurrentSlot = -1;
 
             // 兜底：应用级光标必须复位（重建会销毁旧按钮，但光标是应用级需显式清理）
             Mouse.OverrideCursor = state.OldCursor;
@@ -606,7 +718,8 @@ namespace NiceDockCad.Core.Services
             state.IsPressed = false;
             _isArming = false;
             IsDragModeActive = false;
-            RemoveIndicator(state);
+            // ESC 取消：还原邻居按钮的补位位移（不重建场景必须恢复，否则按钮停在让位后的位置）
+            ResetReflow(state);
             RemoveProgressBar(btn, state);
             // 按当前悬停状态恢复高亮（若鼠标仍悬停在按钮上，恢复放大+外围环；否则清理）
             PageButtonDropRegistry.SetHighlight(state.PageId, btn.IsMouseOver);

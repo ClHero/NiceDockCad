@@ -6,7 +6,7 @@
     <!-- ★ 版本号唯一来源：AssemblyVersion / FileVersion 由 SDK 从 Version 自动派生（补足 4 段），
          运行时统一经 Core/Helpers/AppInfo.Version 读取（设置界面 / 反馈问卷 / 启动日志共用）。
          升级版本只需改这一行。 -->
-	  <Version>1.0.4</Version>
+	  <Version>1.0.5</Version>
 	  <PublishSingleFile>true</PublishSingleFile>
 	  <SelfContained>true</SelfContained>
 	  <RuntimeIdentifier>win-x64</RuntimeIdentifier>

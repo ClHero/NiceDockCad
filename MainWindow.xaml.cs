@@ -115,7 +115,13 @@ namespace NiceDockCad
             {
                 OnPageEdited = OnPageEdited,
                 OnPageDeleted = OnPageDeleted,
-                OnPageReordered = async () => await RefreshMainContainerSeamlessAsync(),
+                OnPageReordered = async () =>
+                {
+                    // ★ 拖拽排序已由 PageButtonDragService 在面板内原地完成（避免无感重建导致的多秒卡顿），
+                    //   这里只更新按钮偏移缓存（供 IconPage 计算定位）即可。
+                    _ = UpdateButtonOffsetsFromUIAsync();
+                    await Task.CompletedTask;
+                },
                 OnAddPageClicked = async () =>
                 {
                     _appConfig = await _configService.LoadAppConfigAsync();

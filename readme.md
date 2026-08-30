@@ -1,6 +1,6 @@
 # NiceDockCad 说明
 
-> 当前版本：**v1.0.4**
+> 当前版本：**v1.0.5**
 > 前往 [Releases 页面](https://github.com/ClHero/NiceDockCad/releases/latest) 下载最新版本。
 > 本程序为个人开源项目，未做商业代码签名，Windows 可能提示安全警告，点击'仍要运行'即可，源码完全公开透明。
 > 一款基于 .NET 8 的 Windows 桌面停靠栏（Dock）应用：可在屏幕四边停靠，按页面（Page）组织图标，
@@ -26,7 +26,7 @@ NiceDockCad/
 ├─ App.xaml / App.xaml.cs            # 应用入口：资源字典、皮肤初始化、启动
 ├─ MainWindow.xaml / MainWindow.xaml.cs  # 主窗口（停靠栏容器）：组装所有服务、事件路由、多屏定位入口
 ├─ AssemblyInfo.cs                   # WPF 主题资源定位程序集特性
-├─ NiceDockCad.csproj / .sln         # 工程与解决方案（版本唯一来源：<Version>，当前 1.0.4）
+├─ NiceDockCad.csproj / .sln         # 工程与解决方案（版本唯一来源：<Version>，当前 1.0.5）
 │
 ├─ Config/                           # 配置模型与数据访问
 │  ├─ AppConfig.cs                   # 应用配置模型（皮肤/缩放/多屏/热键/布局等）
@@ -209,9 +209,39 @@ NiceDockCad/
 
 ---
 
-## 五、构建说明
+## 五、安装（面向最终用户）
 
-- 工程为 `WinExe` + `net8.0-windows`，需 Windows 环境；**版本号唯一来源是 `NiceDockCad.csproj` 的 `<Version>`（当前 `1.0.4`）**，`AssemblyVersion`/`FileVersion` 由 SDK 自动派生，运行时统一经 `Core/Helpers/AppInfo.Version` 读取（设置界面 / 反馈问卷 / 启动日志三处显示一致）。
+> 不想从源码编译？直接下载绿色单文件即可运行，无需安装向导、无需单独安装 .NET 运行时。
+
+### 1. 系统要求
+- **操作系统**：Windows 10 1803 及以上（build ≥ 17134，亚克力模糊所需）或 Windows 11。
+- **运行时**：程序以 **单文件自包含（Self-Contained）** 方式发布（`win-x64`），.NET 8 运行时已内嵌，**无需**在系统中单独安装 .NET Runtime。
+- **权限**：普通用户权限即可运行，配置写入当前用户目录 `%LOCALAPPDATA%\NiceDockCad`，不写注册表系统区（开机自启仅写入当前用户 `Run` 键）。
+
+### 2. 获取程序
+前往 [Releases 页面](https://github.com/ClHero/NiceDockCad/releases/latest) 下载最新版 `NiceDockCad.exe`（单文件发布，约数十 MB）。
+
+### 3. 运行
+- **直接双击 `NiceDockCad.exe`** 即可启动，无安装过程，可放在任意目录（U 盘也能带走）。
+- 首次启动会在 `%LOCALAPPDATA%\NiceDockCad\` 下生成配置文件与日志目录。
+- 启动后停靠栏默认出现在屏幕某一边；同时系统托盘出现图标，双击显隐、右键出菜单。
+
+### 4. 关于安全警告
+本程序为**个人开源项目，未做商业代码签名**。Windows SmartScreen / 杀毒软件可能提示「未知发布者」警告——这是正常的，点击「仍要运行 / 允许」即可。**全部源码公开透明**，可自行审查或编译验证。
+
+### 5. 卸载
+- 退出程序（托盘右键 → 退出）。
+- 删除 `NiceDockCad.exe` 及数据目录 `%LOCALAPPDATA%\NiceDockCad\` 即可，不残留系统设置。
+- 若曾开启开机自启，可在「设置 → 常规」中关闭，或手动清理注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` 下的对应项。
+
+### 6. 开机自启
+「设置」对话框 → 常规选项卡 → 勾选「开机自启」，`AutoStartHelper` 会写入当前用户 `Run` 键；取消勾选即移除。
+
+---
+
+## 六、从源码构建
+
+- 工程为 `WinExe` + `net8.0-windows`，需 Windows 环境；**版本号唯一来源是 `NiceDockCad.csproj` 的 `<Version>`（当前 `1.0.5`）**，`AssemblyVersion`/`FileVersion` 由 SDK 自动派生，运行时统一经 `Core/Helpers/AppInfo.Version` 读取（设置界面 / 反馈问卷 / 启动日志三处显示一致）。
 - 直接用标准目录构建即可：`dotnet build NiceDockCad.csproj -c Release`（产物 `bin\Release\net8.0-windows\win-x64\`），首次与增量构建均已验证通过。
 - **单元测试**：`dotnet test NiceDockCad.Tests/NiceDockCad.Tests.csproj -c Release`（57 个用例，覆盖尺寸公式 / 热键 / 唯一命名 / 路径 / 页面校验）。改上述纯函数前先跑测试。
 - `NiceDockCad.csproj` 的 `<DefaultItemExcludes>` 为 4 条通配 `obj_*\**`、`bin_*\**`、`publish_*\**`、`NiceDockCad.Tests\**`（末条用于排除同目录下的测试项目源码）。标准的 `obj\`/`bin\` 由 SDK 依 `BaseIntermediateOutputPath`/`BaseOutputPath` 自行排除。**无需新建临时构建目录**。
@@ -221,7 +251,107 @@ NiceDockCad/
 
 ---
 
-## 六、版本与更新记录
+## 七、快速上手与使用示例
+
+### 示例 1：首次启动与基本形态
+启动后会出现一条**屏幕边缘停靠栏**（Dock），以及系统托盘图标：
+- **双击托盘图标** 或按默认全局热键 **`Shift + `` `（反引号）** 显隐主界面。
+- 停靠栏可**拖到屏幕任意一边**吸附停靠；在屏幕中间区域松手则保持当前排列方向。
+
+### 示例 2：新建与管理页面
+- 右键停靠栏 → **新建页面**，按向导指定「页面名称 + 目标文件夹路径」，该文件夹下的 `exe`/`lnk` 会扫描成图标。
+- 右键停靠栏 → **管理页面**，可重命名、排序、删除页面（删除走统一确认框，带页面标题）。
+
+### 示例 3：往页面里添加图标
+- 点击页面按钮打开图标弹窗，将 `exe` / `lnk` / 文件夹**直接拖入**弹窗（Win32 层 `WM_DROPFILES` 实现）。
+- 或右键弹窗空白处 → **添加**，从文件选择器选取。
+
+### 示例 4：页面按钮拖拽排序（v1.0.5 体验升级）
+- 在停靠栏上**长按某个页面按钮约 1 秒**（图标内进度条充满）即进入可拖拽态；
+- 拖动时**相邻按钮以动画实时让位**（手机桌面式补位），被拖按钮浮在顶层，**不再显示插入线**；
+- 松手即在面板内原地完成重排，顺序实时写入 `AppConfig.PagesOrder` 并刷新（仅页面数 > 3 且未锁定主界面时启用）。
+
+### 示例 5：图标拖拽重排 / 跨页移动 / 拖出桌面
+- 在图标弹窗内**拖动图标**，经过相邻图标中线时槽位吸附重排（`ESC` 取消回弹）；
+- 拖到**另一个页面按钮**上松手 → 移动到该页面（腾讯桌面整理同款跨页移动）；
+- 直接拖出弹窗到**桌面空白处** → 生成对应快捷方式。
+
+### 示例 6：重命名与空格预览
+- 选中图标按 **`F2`** 进入内联重命名，编辑框随文件名行数增高、向下遮挡，弹窗边框不增长。
+- 选中图标按 **空格** 调起 **QuickLook** 预览（命名管道 + 置顶兜底）。
+
+### 示例 7：修改全局热键
+「设置 → 热键」中点击热键输入框，按下新组合（需含至少一个修饰键 `Win/Ctrl/Alt/Shift`），保存后立即重注册；默认 `Shift + `` ` 是为规避与 Windows PowerShell 的 `Win + `` ` 冲突。
+
+### 示例 8：皮肤、主题与亚克力
+- 「设置 → 皮肤」提供 **7 套**皮肤（默认 / 奶油 / 青 / 蓝 / 薰衣草 / 草莓 / 深夜），切换后对话框、菜单、托盘配色统一跟随派生。
+- 「设置 → 主题」可选 **浅色 / 深色 / 跟随系统**；与皮肤为互斥单选。
+- 主窗口与图标弹窗支持 **亚克力模糊**（Windows 10 1803+），不支持时自动降级为实色 + 透明度。
+
+### 示例 9：多显示器
+- 「设置 → 多显示器」开启后，停靠栏可拖到不同屏幕并各自吸附；
+- 拖拽结束按「拟移动矩形中心所在屏」决策，避免跨屏误锚定主屏、布局方向误翻转。
+- 关闭多显示器但存在多块屏时，可用下拉框选定单一显示器，跨屏拖拽默认关闭。
+
+### 示例 10：检查更新与反馈
+「设置 → 关于」提供**检查更新**按钮（打开 GitHub 项目主页比对最新 Release），以及反馈问卷入口。
+
+---
+
+## 八、贡献指南
+
+欢迎以 Issue、PR 或文档修订参与本项目。NiceDockCad 是个人开源项目，代码风格偏中文注释、务实优先。
+
+### 1. 开发环境
+- **系统**：Windows 10/11（需构建亚克力相关 Win32 调用）。
+- **SDK**：[.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)。
+- **IDE**：Visual Studio 2022（勾选「.NET 桌面开发」）或 VS Code + C# Dev Kit。
+
+### 2. 获取与构建
+```bash
+git clone https://github.com/ClHero/NiceDockCad.git
+cd NiceDockCad
+dotnet build NiceDockCad.csproj -c Release
+# 产物：bin/Release/net8.0-windows/win-x64/NiceDockCad.exe
+```
+> 发布单文件：`dotnet publish NiceDockCad.csproj -c Release -r win-x64 --self-contained true`（已在 `csproj` 预置 `PublishSingleFile`/`SelfContained`/`RuntimeIdentifier`）。
+
+### 3. 运行测试
+```bash
+dotnet test NiceDockCad.Tests/NiceDockCad.Tests.csproj -c Release
+```
+- 当前 **57 个 xunit 用例**，覆盖 `IconPageMetrics`（尺寸公式/缩放回退）、`HotkeyHelper`（热键解析/展示）、`UniqueNameHelper`（唯一命名）、`PathHelper`（路径正逆运算）、`PageValidator`（页面校验）。
+- **修改上述纯函数前先跑测试**；扩展行为请先补用例。CI 理念：文档与测试随功能在同一 PR 落地。
+
+### 4. 编码约定（务必遵守）
+- **分层**：业务状态放 `Core/Services`，无状态工具/P-Invoke 放 `Core/Helpers`（P/Invoke **唯一**声明地 `NativeMethods.cs`，业务文件不得重复声明）。
+- **配置驱动**：皮肤/缩放/多屏/热键/布局等走 `AppConfig`，JSON 持久化；写盘须经 `JsonConfigService` 的 **static `SemaphoreSlim` 写锁** + 独立临时文件名。
+- **文件替换**：一律单步 `File.Move(tmp, path, overwrite: true)`，**禁止「先删后移」**。
+- **异步安全**：`async void` 事件处理器必须自带 `try-catch`（异常冒到 Dispatcher 会崩）。
+- **多屏坐标铁律**：WPF 坐标（DIP）与 Win32 物理像素**各自自洽，绝不交叉比较**；拖拽决策屏与夹取层必须同源。
+- **设计系统 NDDS**：UI 组件只引用语义令牌（`Surface.*`/`Text.*`/`Border.*`/`Accent.*`）；颜色派生集中在 `SkinThemeManager.ApplyShellPalette`，禁止各控件自行从皮肤色计算。
+- **图标瓦片**：`ND.IconTile` 模板禁止用 Setter 改 `Root.Background`（会替换图标），悬停只改 `HoverOverlay`。
+- **版本号**：升级只需改 `NiceDockCad.csproj` 的 `<Version>` 一处，运行期统一经 `AppInfo.Version` 读取。
+
+### 5. 提交信息规范
+参考历史提交，使用中文、语义化前缀：
+- `Vx.y.z` / `vx.y.z`：版本发布与里程碑（如 `v1.0.4`）。
+- `feat:` / `fix:` / `docs:` / `chore:`：功能 / 修复 / 文档 / 杂项（如 `docs 完善readme说明`、`fix:修复资源图片加载失败`）。
+- 单 PR 聚焦一件事；大重构请在描述中说明「编译等价 / 行为不变」等验证结论。
+
+### 6. 反馈与 issue
+- Bug 反馈请附：**系统版本 + 构建版本（设置 → 关于）+ 复现步骤 + 日志**（`%LOCALAPPDATA%\NiceDockCad\Logs\yyyyMMdd.log`）。
+- 功能建议请在 Issue 中描述使用场景与痛点，而非仅列功能点。
+
+---
+
+## 九、版本与更新记录
+
+### v1.0.5
+- **页面按钮拖拽重排体验升级**：由「插入指示线」方案改为**邻居实时补位（手机桌面式动画）**——按住页面按钮满 **1 秒**（原 3 秒）进入可拖拽态；拖拽时邻居按钮以约 120ms 缓动动画实时让出一个槽位，被拖按钮浮于顶层（`ZIndex=9999`），**不再显示插入线**。视觉更跟手、更像原生桌面。
+- **修复向后拖拽视觉错位**：旧版「`i >= slot` 全部右移」在向后拖时会让中段邻居也整体右移一格，造成被拖按钮与邻居间出现 **2 个空位**的错位；新逻辑按**原列表索引区间**判定「谁该让位」，槽位判定基于邻居的**目标位置**（而非原始位置），避免补位动画进行中的抖动与误判。
+- **消除重排卡顿**：拖拽结束改为在面板内**原地完成排序**（仅调用 `UpdateButtonOffsetsFromUIAsync` 更新按钮偏移缓存供 `IconPage` 定位），不再触发整界面无感重建，消除此前多秒卡顿；`PageButtonDragService` 在拖拽态抑制 `PageButtonDropRegistry.SetHighlight`，避免覆盖补位变换。
+- **版本标记**：`NiceDockCad.csproj` 的 `<Version>` 由 `1.0.4` 提升至 `1.0.5`。
 
 ### v1.0.4
 - **架构与代码卫生（核心重构批次）**：
