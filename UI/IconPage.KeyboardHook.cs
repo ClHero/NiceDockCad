@@ -85,6 +85,12 @@ namespace NiceDockCad.UI
         {
             if (nCode >= 0 && (wParam == (IntPtr)WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
             {
+                // ★ 页面切换过渡：正在淡出的旧页要等 Closed 才卸载钩子，这 160ms 内
+                //   两个 Popup 都 IsOpen=true，若不过滤，F2 / 空格 / Delete 会在两页各执行一次
+                //   （双开 QuickLook 预览、旧页图标被误删）。淡出页一律放行按键给新页处理。
+                if (_transitionFading)
+                    return CallNextHookEx(_keyboardHookId, nCode, wParam, lParam);
+
                 int vk = Marshal.ReadInt32(lParam);
                 Key key = KeyInterop.KeyFromVirtualKey(vk);
                 // 仅当本 Popup 打开且本进程为前台时响应，避免误吞其它应用按键

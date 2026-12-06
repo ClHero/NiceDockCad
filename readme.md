@@ -78,6 +78,7 @@ NiceDockCad/
 │     ├─ IconCacheService.cs         # 图标缓存清理（只负责清空磁盘+内存缓存；读写走 IConfigService + IconDataStore）
 │     ├─ IconDataStore.cs            # 页面图标数据的内存存储（取代直接操作 IconCacheManager.IconData）
 │     ├─ IconPageRegistry.cs         # 弹窗实例注册表（取代直接操作 IconCacheManager.PageInstances）
+│     ├─ IconPageTransitionService.cs# 页面切换动画编排（双实例交叉过渡、降级判定）
 │     ├─ IconExtractService.cs       # 图标提取（exe/lnk→PNG 字节）+ 占位图标
 │     ├─ IconDragService.cs          # 图标拖拽 + 槽位吸附重排（含跨页移动/拖出桌面）
 │     ├─ PageButtonDropRegistry.cs   # 页面按钮拖放目标注册表（跨页移动命中检测/高亮）
@@ -109,6 +110,10 @@ NiceDockCad/
 │     ├─ KeyboardHook.cs             # 低层全局键盘钩子、前台/焦点判定
 │     ├─ QuickLook.cs                # QuickLook 空格预览桥接（命名管道 + 置顶兜底）
 │     ├─ Positioning.cs              # 尺寸计算、四方向定位、智能翻转、边界钳制
+│     ├─ Visuals.cs                  # 图标瓦片视觉、悬停/选中态
+│     ├─ FolderWatch.cs              # 文件夹变更的增量同步接线
+│     ├─ Hover.cs                    # 过渡黑区光标走廊判定、关闭复查代数
+│     ├─ Transition.cs               # 页面切换动画实例侧（起点布置/滑入/淡出/收尾）
 │     ├─ Clipboard.cs                # 剪切/复制/粘贴
 │     ├─ FileDrop.cs                 # Win32 WM_DROPFILES 文件拖放
 │     └─ RecycleBin.cs               # 删除到回收站
@@ -162,6 +167,7 @@ NiceDockCad/
   - **图标选中/重命名视觉（v1.0.2 强化）**：图标 `Button` 使用自定义 `ControlTemplate`，边框完全由代码控制（hover 与 selected 视觉连续，不再出现「选中后边框缩小」）；选中/未选中/编辑三态图标位置固定；重命名（`F2`）时编辑框随文件名行数增高、向下遮挡下方图标，整个弹窗边框不增长；编辑框内双击仅选中文本，不会误触发打开应用。
 - **`IconDragService.cs`**：图标拖拽 + 槽位吸附重排（腾讯桌面整理同款），含跨页面移动与拖出到桌面（`DoDragDrop` + `CFSTR_SHELLIDLIST`）；`RenderTransform` 位移、动画过渡、ESC 取消回弹、异常紧急回滚；编辑态经 `suppressDrag` 谓词跳过拖拽，使鼠标可在编辑框内选择文本。
 - **`PageButtonDropRegistry.cs`**：页面按钮拖放目标注册表，供 `IconDragService` 做跨页命中检测与高亮。
+- **`IconPageTransitionService.cs` / `UI/IconPage.Transition.cs`（页面切换动画 · 方案 B 双实例交叉过渡）**：切换页面时旧页 160ms 淡出、新页 200ms `CubicEase EaseOut` 从旧页位置滑入并轻微淡入，观感近似「同一个框架移动到新按钮」，但**每页仍保留独立缓存 Popup 实例**（滚动位置、选中态、watcher、键盘钩子都不需要快照/恢复）。位移作用在 `Popup.HorizontalOffset/VerticalOffset` 上（移动原生 HWND），不能用 `RootBorder.RenderTransform`——后者会被 Popup 窗口边界裁切。起点在 `IsOpen=true` 后**同步**布置、动画延后一帧启动，避免「先在新位置闪一帧再跳回旧位置」；动画期间 `_transitionHold` 抑制自动关闭与 hover 互斥，旧页由 `PrepareFadeOut` 打标记避免被立刻关掉。方向翻转、跨工作区、位移超过 1400 DIP 时自动降级为淡入淡出（规则见 `IconPageMetrics.CanSlideBetween` / `SlideStartOffset`）。设置里可用「页面切换使用滑动过渡动画」开关关闭，关闭后退化为原来的隐藏→显示。
 
 ### 5. 图标与 Shell 集成
 - **`IconExtractService.cs`**：从 exe/lnk/文件夹提取系统图标 → PNG 字节；失败回退占位图标（`.lnk` 解析目标路径）。
@@ -321,7 +327,7 @@ dotnet build NiceDockCad.csproj -c Release
 ```bash
 dotnet test NiceDockCad.Tests/NiceDockCad.Tests.csproj -c Release
 ```
-- 当前 **57 个 xunit 用例**，覆盖 `IconPageMetrics`（尺寸公式/缩放回退）、`HotkeyHelper`（热键解析/展示）、`UniqueNameHelper`（唯一命名）、`PathHelper`（路径正逆运算）、`PageValidator`（页面校验）。
+- 当前 **178 个 xunit 用例**，覆盖 `IconPageMetrics`（尺寸公式/缩放回退、走廊几何、滚动夹取、紧凑排列、切换动画降级与起点）、`HotkeyHelper`、`UniqueNameHelper`、`PathHelper`、`PageValidator`，以及原生菜单配置、悬停走廊、滚动位置、重命名命名规则、Shell 动词识别、紧凑布局等回归。
 - **修改上述纯函数前先跑测试**；扩展行为请先补用例。CI 理念：文档与测试随功能在同一 PR 落地。
 
 ### 4. 编码约定（务必遵守）

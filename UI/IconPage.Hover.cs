@@ -16,11 +16,11 @@ namespace NiceDockCad.UI
     {
         /// <summary>走廊判定额外容差（DIP），吸收圆角与边界抖动。</summary>
         private const double TransitMarginDip = 4;
-        /// <summary>
-        /// 走廊宽限上限（ms）。只够覆盖「穿越 PopupGap 黑区」这一下，
-        /// 不再做长等待——否则鼠标划过一排页面按钮时旧弹窗迟迟不关，会叠出多层。
-        /// </summary>
-        private const int TransitMaxMs = 400;
+        // ★ 不再设「走廊宽限时间上限」：
+        //   早期为防多弹窗叠加加过 1500ms→400ms 上限，但叠加的真正原因是「完整包围盒」
+        //   把横向划过整排按钮条也判成走廊；现已收紧为 gap 窄带 + ButtonBuilder 的 hover 互斥，
+        //   两个独立机制已解决叠加。保留超时只会把「鼠标停在按钮↔弹窗之间」误判为离开。
+        //   只要光标仍在 gap 带内就持续宽限，直到真正离开 / 回到有效区域 / 被其它路径关闭。
 
         /// <summary>
         /// 关闭延迟复查循环的代数。CancelCloseDelay / 新一轮 StartCloseDelay 都会自增，

@@ -159,6 +159,35 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
+        /// 页面切换动画的降级判定：只有「同方向 + 同工作区 + 位移在合理范围内」才做滑动，
+        /// 否则降级为淡入淡出。
+        /// <para>★ 方向翻转（Top↔Bottom / Left↔Right）时滑动会横穿主界面，跨屏时更会出现
+        /// 弹窗从另一块屏幕飞入的假象，这两种都必须降级。纯数值规则，供单测覆盖。</para>
+        /// </summary>
+        /// <param name="oldPlacement">旧页最终弹出方向（含智能翻转，按 PlacementMode 的 int 值）</param>
+        /// <param name="newPlacement">新页最终弹出方向</param>
+        /// <param name="sameWorkArea">两页是否位于同一屏幕工作区</param>
+        /// <param name="distance">两页左上角之间的屏幕距离（DIP）</param>
+        /// <param name="maxDistance">允许滑动的最大距离（DIP，≤0 视为禁用）</param>
+        public static bool CanSlideBetween(
+            int oldPlacement, int newPlacement, bool sameWorkArea,
+            double distance, double maxDistance)
+            => oldPlacement >= 0 && oldPlacement == newPlacement && sameWorkArea
+               && maxDistance > 0 && distance > 0 && distance <= maxDistance
+               && !double.IsNaN(distance);
+
+        /// <summary>
+        /// 滑动起点（DIP）：让新页从「旧页的中心」长出来。
+        /// <para>两页可能因可用空间不同而尺寸不同（ApplySizeConstraints 会收缩视口），
+        /// 直接沿用旧页左上角会让框架偏斜；按尺寸差居中对齐，观感才像同一个框架在移动。</para>
+        /// </summary>
+        public static (double Left, double Top) SlideStartOffset(
+            double oldLeft, double oldTop, double oldWidth, double oldHeight,
+            double newWidth, double newHeight)
+            => (oldLeft + (oldWidth - newWidth) / 2,
+                oldTop + (oldHeight - newHeight) / 2);
+
+        /// <summary>
         /// 按当前缩放计算 IconPage 弹窗尺寸（DIP）。
         /// </summary>
         /// <param name="config">应用配置（仅取 <see cref="AppConfig.IconScale"/>）</param>

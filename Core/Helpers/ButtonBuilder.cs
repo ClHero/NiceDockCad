@@ -500,10 +500,35 @@ namespace NiceDockCad.Core.Helpers
                 // ★ 同时只保留一个 IconPage：鼠标横向划过一排页面按钮时，旧弹窗立即让位，
                 //   不再单靠关闭倒计时，杜绝多个弹窗叠在一起（截图里 4~5 层叠影）。
                 //   只关 IsOpen，不 Dispose：下次悬停仍走缓存秒开，Closed 会自行卸载钩子/watcher。
+                // ★ 方案 B 双实例交叉过渡：留「一页」旧弹窗做 160ms 淡出，新页从它的位置滑入。
+                //   其余仍立即关闭，任何时刻最多只有「新页 + 一页正在淡出」。
+                bool animate = appConfig.EnablePageTransition;
+                IconPage? transitionOut = null;
                 foreach (var other in IconPageRegistry.Shared.Values)
                 {
                     if (other == null || other.OwnerButton == btn) continue;
-                    if (other.IsOpen) other.IsOpen = false;
+                    if (!other.IsOpen) continue;
+                    if (other.IsTransitionFading) continue; // 上一轮淡出中的旧页由过渡服务收尾
+                    if (animate && transitionOut == null)
+                    {
+                        // 先同步打标记：挡住这一帧里其它按钮的 hover 互斥与旧页已启动的关闭倒计时，
+                        // 否则动画还没开始旧页就被关掉，淡出无从谈起。
+                        transitionOut = other;
+                        other.PrepareFadeOut();
+                        continue;
+                    }
+                    other.IsOpen = false;
+                }
+
+                // 两条打开路径（缓存命中 / 新建）共用：必须在 IsOpen=true 之后编排动画，
+                // 因为终点坐标由 Opened → UpdatePosition 写入。开关关闭时立即关掉旧页。
+                void ArrangeTransition()
+                {
+                    if (transitionOut == null) return;
+                    if (animate && currentIconPage != null && currentIconPage != transitionOut)
+                        IconPageTransitionService.BeginSwitch(transitionOut, currentIconPage, true);
+                    else
+                        transitionOut.AbortTransition(true);
                 }
 
                 // 检查缓存
@@ -515,6 +540,7 @@ namespace NiceDockCad.Core.Helpers
                         currentIconPage.IconPlacement = appConfig.IconPagePlacement;
                         currentIconPage.CancelCloseDelay();
                         currentIconPage.IsOpen = true;
+                        ArrangeTransition();
                         return;
                     }
                     // 缓存无效（按钮已更换或不可见）：释放旧实例
@@ -531,6 +557,7 @@ namespace NiceDockCad.Core.Helpers
                 currentIconPage.IconPlacement = appConfig.IconPagePlacement;
                 currentIconPage.CancelCloseDelay();
                 currentIconPage.IsOpen = true;
+                ArrangeTransition();
             };
 
             // async void 事件处理器：StartCloseDelay/缓存访问可能抛，必须自带 try-catch。

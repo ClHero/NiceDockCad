@@ -192,6 +192,7 @@ namespace NiceDockCad.Dialogs
                 ShowLogoCheck.IsChecked = _config.ShowLogo;
                 AlwaysOnTopCheck.IsChecked = _config.AlwaysOnTop;
                 UseNativeMenuCheck.IsChecked = _config.UseNativeContextMenu;
+                PageTransitionCheck.IsChecked = _config.EnablePageTransition;
 
                 // 全局热键：按钮初始显示当前组合
                 HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(_config.HotkeyMainToggle);
@@ -285,6 +286,8 @@ namespace NiceDockCad.Dialogs
             AlwaysOnTopCheck.Unchecked += (_, _) => SetAlwaysOnTop(false);
             UseNativeMenuCheck.Checked += (_, _) => SetUseNativeMenu(true);
             UseNativeMenuCheck.Unchecked += (_, _) => SetUseNativeMenu(false);
+            PageTransitionCheck.Checked += (_, _) => SetPageTransition(true);
+            PageTransitionCheck.Unchecked += (_, _) => SetPageTransition(false);
             AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
             AutoStartCheck.Unchecked += (_, _) => ApplyAutoStart(false);
 
@@ -323,6 +326,15 @@ namespace NiceDockCad.Dialogs
             _config.UseNativeContextMenu = value;
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"系统原生右键菜单：{(value ? "开" : "关")}");
+        }
+
+        /// <summary>切换「页面切换滑动过渡动画」。仅影响后续切换，已打开的 IconPage 无需重建。</summary>
+        private void SetPageTransition(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.EnablePageTransition = value;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"页面切换过渡动画：{(value ? "开" : "关")}");
         }
 
         private void SetMultiMonitor(bool value)

@@ -174,6 +174,13 @@ namespace NiceDockCad.Config
         /// </summary>
         public bool UseNativeContextMenu { get; set; } = true;
 
+        /// <summary>
+        /// 页面切换时是否使用交叉过渡动画（方案 B：新页从旧页位置滑入、旧页淡出）。
+        /// <para>关闭后退化为原来的「隐藏 → 显示」；方向翻转 / 跨屏 / 超长距离时即使开启
+        /// 也会自动降级为淡入淡出，不会出现弹窗横穿主界面或从另一块屏幕飞入。</para>
+        /// </summary>
+        public bool EnablePageTransition { get; set; } = true;
+
         #region 设置草稿（#18：设置对话框不再直接持有主窗口的配置实例）
 
         /// <summary>
@@ -218,6 +225,7 @@ namespace NiceDockCad.Config
             PreferredScreenDeviceName = source.PreferredScreenDeviceName;
             AlwaysOnTop = source.AlwaysOnTop;
             UseNativeContextMenu = source.UseNativeContextMenu;
+            EnablePageTransition = source.EnablePageTransition;
         }
 
         /// <summary>

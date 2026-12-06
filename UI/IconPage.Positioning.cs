@@ -216,6 +216,10 @@ namespace NiceDockCad.UI
             // Absolute 模式下 HorizontalOffset/VerticalOffset 是 DIP，直接赋值，不再除以 scale
             HorizontalOffset = popupLeft;
             VerticalOffset = popupTop;
+
+            // ★ 记录「边界钳制之后」的最终位置快照：页面切换动画以它为终点。
+            //   若用钳制前的 raw 坐标，弹窗被推到屏幕边缘时动画会飞过头再跳回来。
+            RecordPositionSnapshot(popupLeft, popupTop, popupW, popupH, placement, workArea);
         }
 
         /// <summary>

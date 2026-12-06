@@ -303,6 +303,12 @@ namespace NiceDockCad.UI
             // Closed事件：清理 Win32 文件拖放注册 + 取消重命名 + 卸载键盘钩子
             Closed += (s, e) =>
             {
+                // ★ 过渡动画的兜底：Popup 被其它路径关掉时不会有 Completed 收尾，
+                //   清残留以免下次复用这个缓存实例时半透明 / 位置停在旧页处。
+                _transitionHold = false;
+                _transitionFading = false;
+                ClearTransitionVisuals();
+
                 UninstallKeyboardHook();
                 CleanupFileDropSupport();
                 _folderWatcher?.Stop(); // Popup 隐藏期间不监听，避免后台空转
@@ -728,7 +734,7 @@ namespace NiceDockCad.UI
         /// 鼠标离开后的延迟关闭。
         /// <para>★ 原实现只等 50ms 就关：鼠标从主界面按钮走向弹窗时要穿过 PopupGap 的过渡黑区，
         /// 那段既不属于 _targetButton 也不属于 RootBorder，于是「正在走过去」被误判成「已经离开」。
-        /// 现改为短间隔复查：光标仍在「按钮↔弹窗」走廊内就继续宽限（有 TransitMaxMs 上限），
+        /// 现改为短间隔复查：光标仍在「按钮↔弹窗」走廊内就持续宽限（不设时间上限），
         /// 真正离开走廊、或回到 Popup / 按钮才收尾；不做「把等待时间一次性拉长」的猜阈值方案。</para>
         /// <para>刻意不 ConfigureAwait(false)：延续在 UI 线程才能读 IsMouseOver /
         /// PointToScreen 并写 IsOpen。</para>
@@ -737,30 +743,31 @@ namespace NiceDockCad.UI
         {
             // 重命名编辑框是 Popup 内的子控件，但 Win32 菜单 / 输入焦点切换可能让
             // RootBorder 误报 MouseLeave；编辑期间一律不许自动关闭，结束后由 RestoreTextLabel 重启判定。
+            // 页面切换动画期间窗口正在位移，MouseEnter/Leave 会连串误报，同样整体抑制。
             if (_isClosing || IsDisposed || _suppressAutoClose || _menuActive || _qlHoldOpen
-                || _renameBox != null) return;
+                || _renameBox != null || _transitionHold) return;
             int generation = ++_closeDelayGeneration;
             _isClosing = true;
             try
             {
-                int waited = 0;
                 while (true)
                 {
                     await Task.Delay(CloseDelayMs);
-                    waited += CloseDelayMs;
 
                     // 代数不符说明已被取消或已有新循环接管，旧循环不得再动状态。
                     if (generation != _closeDelayGeneration) return;
 
-                    // 已被取消 / 期间打开菜单或预览 / 鼠标回到有效区域 → 不再关闭。
-                    if (!_isClosing || IsDisposed || _suppressAutoClose || _menuActive || _qlHoldOpen
-                        || _renameBox != null || _popupHasMouse || _targetButton.IsMouseOver)
+                    // 已被取消 / 期间打开菜单或预览 / 弹窗已被其它路径关掉 / 鼠标回到有效区域 → 不再关闭。
+                    if (!_isClosing || IsDisposed || !IsOpen || _suppressAutoClose || _menuActive || _qlHoldOpen
+                        || _renameBox != null || _transitionHold || _popupHasMouse || _targetButton.IsMouseOver)
                         return;
 
-                    // 光标仍在过渡走廊 → 继续宽限，但不无限等待。
-                    if (waited < TransitMaxMs && IsPointerInTransitZone())
-                        continue;
+                    // 光标仍在过渡走廊 → 继续宽限，不设时间上限。
+                    // 「多层弹窗叠加」已由 gap 窄带几何 + 页面按钮 hover 互斥独立解决；
+                    // 这里再用超时兜底只会把正常停留在黑区的鼠标判成离开（截图反馈的 bug）。
+                    if (IsPointerInTransitZone()) continue;
 
+                    AppLog.Info(LogCategory.Icon, $"关闭弹窗(ID={_pageMeta?.Id})：光标已离开按钮↔弹窗过渡走廊");
                     IsOpen = false;
                     return;
                 }
@@ -794,6 +801,11 @@ namespace NiceDockCad.UI
         public void Dispose()
         {
             if (_disposed) return;
+
+            // ★ 必须在置 _disposed 之前中止切换动画：动画的 Completed 回调会在释放之后
+            //   访问 RootBorder / UpdatePosition，届时 AbortTransition 会被 IsDisposed 直接挡掉。
+            AbortTransition(false);
+
             _disposed = true;
             _menuActive = false;
 
