@@ -188,6 +188,10 @@ namespace NiceDockCad.UI
         /// </summary>
         private bool HandleGlobalKey(Key key)
         {
+            // ★ 原生 Shell 菜单（TrackPopupMenuEx）是同步模态循环，期间低层键盘钩子仍会收到按键。
+            //   不短路的话，用户在菜单里按 Delete / Enter / F2 会同时触发本页的删除 / 打开 / 重命名。
+            if (_menuActive) return false;
+
             if (_renameBox != null)
             {
                 if (key == Key.Enter) { CommitRename(); return true; }

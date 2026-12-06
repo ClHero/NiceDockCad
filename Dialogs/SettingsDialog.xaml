@@ -144,6 +144,10 @@
                                  关闭后停靠栏会被其它窗口遮住（桌面层模式），仍可从托盘菜单唤出。 -->
                             <CheckBox x:Name="AlwaysOnTopCheck" Content="始终置顶（关闭后可被其它窗口遮挡）"
                                       IsChecked="True" Margin="0,8,0,0"/>
+                            <!-- 图标右键：走 Windows 经典 Shell 菜单（含第三方扩展）；关闭后回退到内置菜单 -->
+                            <CheckBox x:Name="UseNativeMenuCheck" Content="图标使用系统原生右键菜单（经典菜单）"
+                                      IsChecked="True" Margin="0,8,0,0"
+                                      ToolTip="与资源管理器一致：打开、发送到、属性及 7-Zip 等 Shell 扩展；取消勾选可回退到内置菜单。"/>
                             <!-- 多显示器支持：开启则主界面可在主副屏间自由拖动；关闭且有多块屏时由下方下拉框选择显示屏幕 -->
                             <CheckBox x:Name="MultiMonitorCheck" Content="允许主界面在主副屏间移动" Margin="0,8,0,0"
                                       ToolTipService.ShowOnDisabled="True"

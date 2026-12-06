@@ -378,6 +378,11 @@ namespace NiceDockCad.UI
         /// </summary>
         private void RenderIcons(List<CachedIcon> icons)
         {
+            // ★ 全量重建前先记住滚动位置：下面 Children.Clear() 会让 ExtentHeight 归零，
+            //   ScrollViewer 随即把 VerticalOffset 夹到 0；文件夹监听 / 静默刷新 / Shell 命令同步
+            //   因此会把视图弹回顶部（图标超过一屏时尤其明显）。
+            double savedOffset = IconScrollViewer.VerticalOffset;
+
             // ★ 防御：_itemSize 必须为正数，否则所有图标位置都为 0 导致重叠
             if (_itemSize <= 0 || double.IsNaN(_itemSize))
             {
@@ -394,6 +399,15 @@ namespace NiceDockCad.UI
             IconContainer.Children.Clear();
             _selectedIcon = null; // 清除选中状态
 
+            // ★ 视觉树已重建：旧的「选中加高」基准不再对应任何按钮，
+            //   还原视口高度并清掉基准，避免后续 RestoreSelectedButton 误用旧 offset。
+            if (_svHeightBeforeGrow.HasValue)
+            {
+                IconScrollViewer.Height = _svHeightBeforeGrow.Value;
+                _svHeightBeforeGrow = null;
+            }
+            _svOffsetBeforeGrow = null;
+
             if (icons.Count == 0)
             {
                 LoadingTip.Visibility = Visibility.Collapsed;
@@ -402,6 +416,7 @@ namespace NiceDockCad.UI
                 IconContainer.Height = GridRows * _itemSize;
                 // ★ 确保拖放目标已注册
                 AttachDropTargetIfNeeded();
+                RestoreScrollOffset(savedOffset);
                 return;
             }
 
@@ -482,6 +497,20 @@ namespace NiceDockCad.UI
             // ★ 重新渲染后恢复「剪切」虚化视觉（按钮已重建，需重新应用）
             if (_cutIcon != null)
                 ApplyCutVisual(_cutIcon, true);
+
+            RestoreScrollOffset(savedOffset);
+        }
+
+        /// <summary>
+        /// 重建图标网格后还原滚动位置。
+        /// 必须先 UpdateLayout：Children.Clear() 之后 ExtentHeight 尚未按新 Canvas.Height 生效，
+        /// 直接 ScrollToVerticalOffset 会被再次夹到 0。offset 为 0 或弹窗未打开时无需操作。
+        /// </summary>
+        private void RestoreScrollOffset(double offset)
+        {
+            if (offset <= 0 || !IsOpen) return;
+            this.UpdateLayout();
+            IconScrollViewer.ScrollToVerticalOffset(offset);
         }
 
         /// <summary>
@@ -754,7 +783,8 @@ namespace NiceDockCad.UI
                     var icons = await ScanIconsBackgroundAsync();
                     if (icons.Count > 0)
                     {
-                        await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderIcons(icons); }, DispatcherPriority.Render);
+                        // ★ 刷新即整理：扫描结果去重 + 紧凑排列后一次性渲染
+                        await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderOrganizedIcons(icons); }, DispatcherPriority.Render);
                         AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：扫描到 {icons.Count} 个图标");
                         return;
                     }
@@ -776,7 +806,8 @@ namespace NiceDockCad.UI
                         if (deserialized?.Count > 0)
                         {
                             _iconData[_pageMeta.Id] = deserialized;
-                            await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderIcons(deserialized); }, DispatcherPriority.Render);
+                            // ★ 缓存恢复同样走「刷新并整理」
+                            await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderOrganizedIcons(deserialized); }, DispatcherPriority.Render);
                             AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：从缓存恢复 {deserialized.Count} 个图标");
                             return;
                         }
@@ -854,52 +885,57 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
-        /// 整理图标：去重（按 FilePath/Name 定键）+ 紧凑排列（消除空格）+ 重新保存布局。
+        /// 刷新结果的统一渲染入口：先整理（去重 + 紧凑排列）再渲染。
+        /// <para>★ 必须先更新 _iconData 并 SaveLayout：RenderIcons 会从 IconLayoutStore 读回槽位，
+        /// 只改对象上的 GridRow/GridColumn 会被旧布局覆盖，整理等于没做。</para>
+        /// <para>「整理」按钮已并入「刷新」，扫描 / 缓存恢复两条路径都走这里。</para>
         /// </summary>
-        private void OrganizeIcons()
+        private void RenderOrganizedIcons(List<CachedIcon> icons)
         {
             try
             {
-                if (!_iconData.TryGetValue(_pageMeta.Id, out var icons) || icons.Count == 0)
-                    return;
-
-                // 1. 去重：同 FilePath（或同 Name）只保留一个
-                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var deduped = new List<CachedIcon>();
-                foreach (var icon in icons)
-                {
-                    string key = icon.FilePath ?? icon.Name;
-                    if (seen.Add(key))
-                        deduped.Add(icon);
-                    else
-                        ReleaseIcons(new[] { icon }); // 被去重丢弃的图标也要释放 COM 指针
-                }
-                int removedCount = icons.Count - deduped.Count;
-
-                // 2. 紧凑排列：从左到右、从上到下，逐格填充
-                for (int i = 0; i < deduped.Count; i++)
-                {
-                    deduped[i].GridRow = i / GridColumns;
-                    deduped[i].GridColumn = i % GridColumns;
-                    deduped[i].OrderIndex = i;
-                }
-
-                // 3. 更新内存缓存
-                _iconData[_pageMeta.Id] = deduped;
-
-                // 4. 保存布局和图标缓存
+                var (organized, removed) = CompactIcons(icons);
+                _iconData[_pageMeta.Id] = organized;
                 SaveLayout();
-                _ = SaveIconCacheAsync(deduped);
-
-                // 5. 重新渲染
-                RenderIcons(deduped);
-
-                AppLog.Action(LogCategory.Icon, $"整理页面(ID={_pageMeta.Id})：去除 {removedCount} 个重复，保留 {deduped.Count} 个图标");
+                _ = SaveIconCacheAsync(organized);
+                RenderIcons(organized);
+                AppLog.Action(LogCategory.Icon,
+                    $"刷新并整理页面(ID={_pageMeta.Id})：去除 {removed} 个重复，保留 {organized.Count} 个图标");
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[IconPage] 整理失败：{ex.Message}");
+                AppLog.Error(LogCategory.Icon, $"刷新结果整理失败(ID={_pageMeta.Id})", ex);
+                // 整理失败也必须把扫描结果显示出来，不能让页面停在「加载中」。
+                try { RenderIcons(icons); }
+                catch { /* 弹窗已释放时忽略 */ }
             }
+        }
+
+        /// <summary>
+        /// 整理的数据部分：按 FilePath/Name 去重（释放被丢弃项的 COM 指针）+ 按 6 列紧凑排列。
+        /// 不碰 UI / 不落盘，由 <see cref="RenderOrganizedIcons"/> 负责持久化与渲染。
+        /// </summary>
+        private (List<CachedIcon> Icons, int Removed) CompactIcons(List<CachedIcon> icons)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var deduped = new List<CachedIcon>();
+            foreach (var icon in icons)
+            {
+                string key = icon.FilePath ?? icon.Name;
+                if (seen.Add(key))
+                    deduped.Add(icon);
+                else
+                    ReleaseIcons(new[] { icon });
+            }
+
+            var slots = IconPageMetrics.CompactLayout(deduped.Count, GridColumns);
+            for (int i = 0; i < deduped.Count; i++)
+            {
+                deduped[i].GridRow = slots[i].Row;
+                deduped[i].GridColumn = slots[i].Column;
+                deduped[i].OrderIndex = i;
+            }
+            return (deduped, icons.Count - deduped.Count);
         }
         #endregion
     }

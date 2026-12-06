@@ -42,6 +42,12 @@ namespace NiceDockCad.UI
         private double? _svHeightBeforeGrow;
 
         /// <summary>
+        /// 进入「选中加高」前的滚动位置。视口被临时撑大时 ScrollViewer 会夹取 VerticalOffset，
+        /// 只有记住这个基准值，还原高度后才能把视图放回原处。
+        /// </summary>
+        private double? _svOffsetBeforeGrow;
+
+        /// <summary>
         /// 键盘快捷键路由：F2 重命名 / Delete 删除 / Escape 取消。
         /// </summary>
         /// <summary>
@@ -221,6 +227,10 @@ namespace NiceDockCad.UI
                 Focusable = true,
             };
 
+            // 若有在编辑态之前就已启动的关闭倒计时，立刻作废；
+            // StartCloseDelay 也会因 _renameBox != null 主动短路，双保险。
+            CancelCloseDelay();
+
             // ★ 编辑框直接替换按钮内的 TextBlock 标签（置于按钮 StackPanel 第二子元素）。
             //    按钮在选中时已设为自适应高度（GrowSelectedButton），编辑框换行增高时
             //    按钮随之增高、图标顶部锚定不动，向下延展临时遮挡下方图标——
@@ -296,7 +306,9 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
-        /// 提交重命名：在磁盘上重命名文件，更新缓存并重新渲染。
+        /// 提交重命名：以磁盘上的实际结果为准更新缓存，并全量重绘本页。
+        /// ★ 不再只替换那一个文本标签、也不再依赖文件夹监听来同步——两者都会让改名后
+        ///   图标图像 / 名称停留旧状态，必须手动点刷新才正确。
         /// </summary>
         private void CommitRename()
         {
@@ -319,69 +331,98 @@ namespace NiceDockCad.UI
             {
                 string oldPath = icon.FilePath!;
                 string originalExt = Path.GetExtension(oldPath) ?? string.Empty;
-            bool isLnk = string.Equals(originalExt, ".lnk", StringComparison.OrdinalIgnoreCase);
-            bool isExe = string.Equals(originalExt, ".exe", StringComparison.OrdinalIgnoreCase);
-            // ★ .lnk/.exe：编辑框只改主名，提交时补回原后缀 → 文件类型不变；
-            //    其他类型：用户输入即所得（带后缀就用后缀，不带就不带后缀）
-            bool hideExtension = isLnk || isExe;
+                bool isLnk = string.Equals(originalExt, ".lnk", StringComparison.OrdinalIgnoreCase);
+                bool isExe = string.Equals(originalExt, ".exe", StringComparison.OrdinalIgnoreCase);
+                bool hideExtension = isLnk || isExe;
 
-            // 防止用户在主名后手动重复输入原后缀（如 "name.lnk" → 仅取 "name"）
-            if (hideExtension && rawInput.EndsWith(originalExt, StringComparison.OrdinalIgnoreCase))
-                rawInput = rawInput.Substring(0, rawInput.Length - originalExt.Length);
+                // 命名规则抽成纯函数：.lnk/.exe 只改主名并补回原后缀；其它类型输入即所得。
+                var (newFileName, displayName) =
+                    IconPageMetrics.BuildRenameName(rawInput, originalExt, hideExtension);
 
-            string newFileName = hideExtension ? rawInput + originalExt : rawInput;
-            // 标签显示名：隐藏后缀的类型只显示主名（与编辑框一致）；其他类型按用户输入显示
-            string displayName = hideExtension ? rawInput : newFileName;
+                // 还原 TextBlock（无论成功失败都要恢复 UI）；最终显示名由后面的重绘以磁盘结果覆盖。
+                RestoreTextLabel(icon, box, displayName);
 
-            // 还原 TextBlock（无论成功失败都要恢复 UI）
-            RestoreTextLabel(icon, box, displayName);
+                string dir = Path.GetDirectoryName(oldPath)!;
+                string desiredPath = Path.Combine(dir, newFileName);
 
-            string dir = Path.GetDirectoryName(oldPath)!;
-            string newPath = Path.Combine(dir, newFileName);
+                // ★ 新旧路径相同（含仅大小写 / 未改动）→ 无需操作
+                if (string.Equals(desiredPath, oldPath, StringComparison.OrdinalIgnoreCase))
+                    return;
 
-            // ★ 新旧路径相同（含仅大小写 / 未改动）→ 无需操作
-            if (string.Equals(newPath, oldPath, StringComparison.OrdinalIgnoreCase))
-                return;
+                // 防止覆盖已有文件
+                if (File.Exists(desiredPath) || Directory.Exists(desiredPath))
+                {
+                    ConfirmDialog.Show("重命名", $"目标名称已存在：\n{newFileName}", showCancel: false);
+                    return;
+                }
 
-            // 防止覆盖已有文件
-            if (File.Exists(newPath) || Directory.Exists(newPath))
-            {
-                ConfirmDialog.Show("重命名", $"目标名称已存在：\n{newFileName}", showCancel: false);
-                return;
-            }
+                bool isFile = File.Exists(oldPath);
+                bool isDir = Directory.Exists(oldPath);
+                if (!isFile && !isDir) return; // 外部已删除 / 改名，不再凭空报错
 
-            bool isFile = File.Exists(oldPath);
-            bool isDir = Directory.Exists(oldPath);
+                // 默认走 Shell 级重命名（IShellFolder.SetNameOf）：由系统发通知、更新快捷方式目标、
+                // 执行命名规则。返回磁盘上的实际新路径；null 表示 Shell 未完成或路径未解析。
+                string? actualPath = null;
+                bool shellAttempted = false;
+                if (_appConfig.UseNativeContextMenu)
+                {
+                    shellAttempted = true;
+                    actualPath = ShellContextMenuService.RenameViaShell(GetPopupHwnd(), oldPath, newFileName);
+                }
 
-            if (isFile)
-                File.Move(oldPath, newPath);
-            else if (isDir)
-                Directory.Move(oldPath, newPath);
-            else
-                return;
+                if (actualPath == null)
+                {
+                    // ★ 只有「旧路径仍然存在」时才允许文件级回退：Shell 可能已经改名成功、
+                    //   只是没解析出新路径，此时再 File.Move 必然抛 FileNotFoundException
+                    //   —— 旧实现「找不到原文件」误报的根因。
+                    isFile = File.Exists(oldPath);
+                    isDir = Directory.Exists(oldPath);
+                    if (isFile || isDir)
+                    {
+                        if (isFile) File.Move(oldPath, desiredPath);
+                        else Directory.Move(oldPath, desiredPath);
+                        actualPath = desiredPath;
+                    }
+                    else if (shellAttempted)
+                    {
+                        // 改名其实已生效，只是拿不到新名字 → 交给一次静默重扫，不弹错误框。
+                        AppLog.Warn(LogCategory.Icon, "Shell 重命名已生效但路径未解析，安排静默刷新");
+                        ScheduleRescan();
+                        return;
+                    }
+                }
 
-            // 更新缓存对象
-            icon.Name = displayName;
-            icon.FilePath = newPath;
+                if (string.IsNullOrEmpty(actualPath)) return;
 
-            // 快捷方式：ExePath 保持目标不变；普通文件/目录：ExePath 跟随 FilePath
-            if (!isLnk)
-                icon.ExePath = newPath;
+                string finalFileName = Path.GetFileName(actualPath);
+                string finalDisplayName = hideExtension
+                    ? Path.GetFileNameWithoutExtension(finalFileName)
+                    : finalFileName;
 
-                // 更新 ToolTip
-                var btn = FindButtonForIcon(icon);
-                if (btn != null)
-                    btn.ToolTip = icon.IsFileSystemItem
-                        ? $"{icon.Name}\n{icon.FilePath}\n\n{HelpContent.IconPage.IconHint}"
-                        : $"{icon.Name}\n\n{HelpContent.IconPage.IconHint}";
+                // ★ 布局以 FilePath 为稳定键：先迁移再重绘，否则新键查不到布局、图标会跳格。
+                IconLayoutStore.RenameKey(_pageMeta.Id, oldPath, actualPath);
 
-                // 持久化
-                SaveLayout();
+                icon.Name = finalDisplayName;
+                icon.FilePath = actualPath;
+                // 快捷方式：ExePath 保持目标不变；普通文件/目录：ExePath 跟随 FilePath
+                if (!isLnk) icon.ExePath = actualPath;
+
+                // ★ 全量重绘：刷新图标图像 / 标签 / 布局缓存，RenderIcons 内部保留滚动位置。
                 if (_iconData.TryGetValue(_pageMeta.Id, out var currentIcons))
+                {
+                    RenderIcons(currentIcons);
+                    // RenderIcons 会清空 _selectedIcon，这里恢复轻量选中并把焦点交回 RootBorder
+                    //（PreviewKeyDown 快捷键仍生效，且不会触发 BringIntoView 改动滚动位置）。
+                    _selectedIcon = icon;
+                    var newBtn = FindButtonForIcon(icon);
+                    if (newBtn != null) ApplySelectedVisual(newBtn);
+                    ActivatePopup();
+                    Keyboard.Focus(RootBorder);
                     _ = SaveIconCacheAsync(currentIcons);
+                }
 
-                Debug.WriteLine($"[IconPage] 重命名成功：{Path.GetFileName(oldPath)} → {newFileName}");
-                AppLog.Action(LogCategory.Icon, $"重命名图标「{Path.GetFileName(oldPath)}」→「{newFileName}」｜页面(ID={_pageMeta.Id})");
+                Debug.WriteLine($"[IconPage] 重命名成功：{Path.GetFileName(oldPath)} → {finalFileName}");
+                AppLog.Action(LogCategory.Icon, $"重命名图标「{Path.GetFileName(oldPath)}」→「{finalFileName}」｜页面(ID={_pageMeta.Id})");
             }
             catch (Exception ex)
             {
@@ -448,6 +489,10 @@ namespace NiceDockCad.UI
             {
                 Debug.WriteLine($"[IconPage] 还原标签失败：{ex.Message}");
             }
+
+            // 编辑态结束：解除「编辑期间禁止自动关闭」的短路，若鼠标已不在页面上则重启判定。
+            if (IsOpen && !_popupHasMouse && !_targetButton.IsMouseOver)
+                _ = StartCloseDelay();
         }
 
         // ★ 「剪切/复制/粘贴」已移至 UI/IconPage.Clipboard.cs（partial class 分部）
@@ -476,24 +521,40 @@ namespace NiceDockCad.UI
                 return;
             }
 
-            // 确认对话框
-            bool confirmed = ConfirmDialog.Show(
-                "删除确认",
-                $"确定要将以下项目发送到回收站吗？\n\n{icon.Name}",
-                showCancel: true);
+            // ★ 原生优先：Shell 的 delete 动词提供系统确认框 / 回收站 / 进度 / 撤销，与桌面一致。
+            //   成功时跳过自绘确认框与自行删文件，只走下面的「画面同步」。
+            bool shellDeleted = false;
+            if (_appConfig.UseNativeContextMenu
+                && TryInvokeShellDelete(icon.FilePath, out bool fileGone))
+            {
+                // 用户在系统确认框里点了取消：静默返回，不要又弹一次自绘确认框
+                if (!fileGone) return;
+                shellDeleted = true;
+            }
 
-            if (!confirmed) return;
+            if (!shellDeleted)
+            {
+                // 回退路径：自绘确认对话框
+                bool confirmed = ConfirmDialog.Show(
+                    "删除确认",
+                    $"确定要将以下项目发送到回收站吗？\n\n{icon.Name}",
+                    showCancel: true);
+                if (!confirmed) return;
+            }
 
             try
             {
-                bool ok = SendToRecycleBin(icon.FilePath);
-                if (!ok)
+                if (!shellDeleted)
                 {
-                    // 回收站失败，尝试直接删除
-                    if (File.Exists(icon.FilePath))
-                        File.Delete(icon.FilePath);
-                    else if (Directory.Exists(icon.FilePath))
-                        Directory.Delete(icon.FilePath, true);
+                    bool ok = SendToRecycleBin(icon.FilePath);
+                    if (!ok)
+                    {
+                        // 回收站失败，尝试直接删除
+                        if (File.Exists(icon.FilePath))
+                            File.Delete(icon.FilePath);
+                        else if (Directory.Exists(icon.FilePath))
+                            Directory.Delete(icon.FilePath, true);
+                    }
                 }
 
                 // 从缓存中移除
@@ -532,6 +593,44 @@ namespace NiceDockCad.UI
             {
                 Debug.WriteLine($"[IconPage] 删除失败：{ex.Message}");
                 ConfirmDialog.Show("删除", $"删除失败：\n{ex.Message}", showCancel: false);
+            }
+        }
+
+        /// <summary>
+        /// 把 Delete 键转交给 Shell 的 delete 动词。
+        /// ★ 返回 true 表示「Shell 已接管这次删除」；fileGone 区分用户确认删除还是点了取消，
+        ///   避免取消后又弹一次自绘确认框、或误把还在磁盘上的图标从页面清掉。
+        /// ★ 系统确认框是模态的，期间用 _menuActive 短路低层键盘钩子与自动关闭倒计时。
+        /// </summary>
+        private bool TryInvokeShellDelete(string path, out bool fileGone)
+        {
+            fileGone = false;
+            try
+            {
+                IntPtr hwnd = GetPopupHwnd();
+                if (hwnd == IntPtr.Zero) return false;
+
+                _menuActive = true;
+                try
+                {
+                    if (!ShellContextMenuService.InvokeVerb(hwnd, path, "delete"))
+                    {
+                        AppLog.Warn(LogCategory.Icon, "Shell delete 动词不可用，已回退到内置删除");
+                        return false;
+                    }
+                }
+                finally
+                {
+                    _menuActive = false;
+                }
+
+                fileGone = !File.Exists(path) && !Directory.Exists(path);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(LogCategory.Icon, "转交 Shell 删除失败", ex);
+                return false;
             }
         }
         #endregion

@@ -191,6 +191,7 @@ namespace NiceDockCad.Dialogs
                 ShowAddButtonCheck.IsChecked = _config.ShowAddButton;
                 ShowLogoCheck.IsChecked = _config.ShowLogo;
                 AlwaysOnTopCheck.IsChecked = _config.AlwaysOnTop;
+                UseNativeMenuCheck.IsChecked = _config.UseNativeContextMenu;
 
                 // 全局热键：按钮初始显示当前组合
                 HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(_config.HotkeyMainToggle);
@@ -282,6 +283,8 @@ namespace NiceDockCad.Dialogs
             ShowLogoCheck.Unchecked += (_, _) => SetShowLogo(false);
             AlwaysOnTopCheck.Checked += (_, _) => SetAlwaysOnTop(true);
             AlwaysOnTopCheck.Unchecked += (_, _) => SetAlwaysOnTop(false);
+            UseNativeMenuCheck.Checked += (_, _) => SetUseNativeMenu(true);
+            UseNativeMenuCheck.Unchecked += (_, _) => SetUseNativeMenu(false);
             AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
             AutoStartCheck.Unchecked += (_, _) => ApplyAutoStart(false);
 
@@ -311,6 +314,15 @@ namespace NiceDockCad.Dialogs
             _config.AlwaysOnTop = value;
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"始终置顶：{(value ? "开" : "关")}");
+        }
+
+        /// <summary>切换「系统原生右键菜单」。仅影响新弹出的菜单，已打开的 IconPage 无需重建。</summary>
+        private void SetUseNativeMenu(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.UseNativeContextMenu = value;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"系统原生右键菜单：{(value ? "开" : "关")}");
         }
 
         private void SetMultiMonitor(bool value)

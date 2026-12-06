@@ -158,7 +158,7 @@ NiceDockCad/
 ### 4. 主界面与图标互动
 - **`MainUiBuilderService.cs`**：异步构建主 `StackPanel`（Logo + 各页面按钮 + 添加按钮），方向随 `IconOrientation`。
 - **`ButtonBuilder.cs`**：创建毛玻璃圆角页面按钮 / 添加按钮 / Logo 元素，并挂 `IconPage` 与拖拽行为。
-- **`IconPage.xaml(.cs)`（v1.0.4 起按职责拆分为 10 个 partial 文件，主文件约 1,100 行）**：图标页面弹窗（`Popup`）；主文件负责常量/字段/构造/生命周期、选中与打开、跨页移动、刷新；`Rendering`（图标渲染）/`Rename`（F2 重命名）/`ContextMenu`/`KeyboardHook`/`QuickLook`/`Positioning`（尺寸与定位）/`Clipboard`/`FileDrop`/`RecycleBin` 各司其职。尺寸计算、相对按钮定位、智能翻转与按屏边界钳制见 `Positioning.cs`。
+- **`IconPage.xaml(.cs)`（v1.0.4 起按职责拆分为 10 个 partial 文件，主文件约 1,100 行）**：图标页面弹窗（`Popup`）；主文件负责常量/字段/构造/生命周期、选中与打开、跨页移动、刷新；`Rendering`（图标渲染）/`Rename`（F2 重命名）/`ContextMenu`/`KeyboardHook`/`QuickLook`/`Positioning`（尺寸与定位）/`Clipboard`/`FileDrop`/`RecycleBin`/`Visuals`（瓦片视觉）/`FolderWatch`（文件夹变更增量同步）各司其职。尺寸计算、相对按钮定位、智能翻转与按屏边界钳制见 `Positioning.cs`。
   - **图标选中/重命名视觉（v1.0.2 强化）**：图标 `Button` 使用自定义 `ControlTemplate`，边框完全由代码控制（hover 与 selected 视觉连续，不再出现「选中后边框缩小」）；选中/未选中/编辑三态图标位置固定；重命名（`F2`）时编辑框随文件名行数增高、向下遮挡下方图标，整个弹窗边框不增长；编辑框内双击仅选中文本，不会误触发打开应用。
 - **`IconDragService.cs`**：图标拖拽 + 槽位吸附重排（腾讯桌面整理同款），含跨页面移动与拖出到桌面（`DoDragDrop` + `CFSTR_SHELLIDLIST`）；`RenderTransform` 位移、动画过渡、ESC 取消回弹、异常紧急回滚；编辑态经 `suppressDrag` 谓词跳过拖拽，使鼠标可在编辑框内选择文本。
 - **`PageButtonDropRegistry.cs`**：页面按钮拖放目标注册表，供 `IconDragService` 做跨页命中检测与高亮。
@@ -167,7 +167,8 @@ NiceDockCad/
 - **`IconExtractService.cs`**：从 exe/lnk/文件夹提取系统图标 → PNG 字节；失败回退占位图标（`.lnk` 解析目标路径）。
 - **`IconCacheService.cs`**：图标缓存清理服务——只负责「清空全部图标缓存」（磁盘 + 内存两层）；缓存的实际读写走 `IConfigService`（`Cache/page_{id}_cache.json`，内容为 JSON）+ `IconDataStore` 内存层。
 - **`ShellItemService.cs`**：封装 `IShellItem`——获取带覆盖层的图标、显示名称/路径、打开（`ShellExecuteEx`）、属性、移动/复制（`SHFileOperation`）、构建 Shell 拖拽数据。
-- **`ShellContextMenuService.cs`**：在图标上弹出系统右键菜单（打开/属性/删除等）。
+- **`ShellContextMenuService.cs`**：Windows 经典 Shell 右键菜单。支持单图标、多选（`GetUIObjectOf` 传多个相对 PIDL）、文件夹背景菜单（`IShellView::GetItemObject(SVGIO_BACKGROUND)`）、`IntPtr hwnd` 重载（IconPage 是 Popup 而非 Window）、`InvokeVerb`（delete/properties）与 `RenameViaShell`（`IShellFolder.SetNameOf` + `SHGDN_FORPARSING`，返回由 `ILCombine`/`SHGetPathFromIDListW` 解析出的**磁盘实际新路径**，避免按自拼文件名误判成功）。菜单里的 `rename` 动词在第三方宿主无法启动就地编辑（Shell 索取 `IShellBrowser` 失败，返回 `E_NOINTERFACE`/`E_NOTIMPL`），由服务拦截后回调宿主的内联编辑框；识别走双通道 —— `GetCommandString` 的 ANSI/Unicode 动词名 + `QueryContextMenu` 生成的菜单项显示文本/命令 ID（`NativeMethods.GetMenuItemInfoW`，规则见 `ShellMenuVerbResolver`，兼容中英文与助记符），`E_NOINTERFACE`/`E_NOTIMPL` 再作最终兜底；`TrackPopupMenuEx` 只用 `TPM_LEFTBUTTON`，右键点选项不会执行。菜单消息经 `HwndSource.AddHook` 转发 `IContextMenu2/3`，并挂最小 `IServiceProvider` 站点；任何失败返回 false，由调用方回退到内置 WPF 菜单。
+- **`ShellFolderWatcher.cs`**：`FileSystemWatcher` 驱动文件夹变更监听。删除 / 改名在 IconPage 里增量改单个 `CachedIcon`（零扫描），新增 / 内容变化走 250ms 节流的静默刷新；Popup 关闭停监听，Dispose 释放。替代零引用的 `FolderScanService` 轮询方向，使图标页与外部 Explorer 实时一致。
 - **`FolderScanService.cs`**：扫描目录下的 exe/lnk，支持增量对比（新增/删除/修改）；当前零引用保留，供"自动归类"功能方向复用。
 
 ### 6. 皮肤与外观

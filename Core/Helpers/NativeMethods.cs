@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace NiceDockCad.Core.Helpers
 {
@@ -725,6 +726,18 @@ namespace NiceDockCad.Core.Helpers
         [DllImport("shell32.dll")]
         public static extern int SHGetDesktopFolder(out IShellFolder ppshf);
 
+        /// <summary>
+        /// 把「父文件夹的绝对 PIDL」与「SetNameOf 返回的子项相对 PIDL」拼成绝对 PIDL。
+        /// 返回值由 Shell 分配器持有，用完必须交给 IMalloc.Free / CoTaskMemFree。
+        /// </summary>
+        [DllImport("shell32.dll")]
+        public static extern IntPtr ILCombine(IntPtr pidl1, IntPtr pidl2);
+
+        /// <summary>绝对 PIDL → 完整文件系统路径。SHGDN_FORPARSING 与显示名可能不同，必须以此为准。</summary>
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SHGetPathFromIDListW(IntPtr pidl, StringBuilder pszPath);
+
         [DllImport("user32.dll")]
         public static extern IntPtr CreatePopupMenu();
 
@@ -733,6 +746,35 @@ namespace NiceDockCad.Core.Helpers
 
         [DllImport("user32.dll")]
         public static extern int GetMenuItemCount(IntPtr hMenu);
+
+        /// <summary>
+        /// 读取菜单项的文本 / 命令 ID。GetCommandString(GCS_VERB) 在部分 Shell 版本不可用，
+        /// 枚举菜单项文本是识别「重命名」等内置动词的可靠兜底通道。
+        /// dwTypeData 由调用方分配 Unicode 缓冲并写入指针，避免自动编组带来的字符集歧义。
+        /// </summary>
+        [DllImport("user32.dll", EntryPoint = "GetMenuItemInfoW", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetMenuItemInfo(
+            IntPtr hMenu, uint uItem,
+            [MarshalAs(UnmanagedType.Bool)] bool fByPosition,
+            ref MENUITEMINFO lpmii);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct MENUITEMINFO
+        {
+            public uint cbSize;
+            public uint fMask;
+            public uint fType;
+            public uint fState;
+            public uint wID;
+            public IntPtr hSubMenu;
+            public IntPtr hbmpChecked;
+            public IntPtr hbmpUnchecked;
+            public IntPtr dwItemData;
+            public IntPtr dwTypeData;
+            public uint cch;
+            public IntPtr hbmpItem;
+        }
 
         [DllImport("user32.dll")]
         public static extern uint TrackPopupMenuEx(
@@ -776,6 +818,57 @@ namespace NiceDockCad.Core.Helpers
             void GetDisplayNameOf(IntPtr pidl, uint uFlags, out STRRET pName);
             void SetNameOf(IntPtr hwnd, IntPtr pidl,
                 [MarshalAs(UnmanagedType.LPWStr)] string pszName, uint uFlags, out IntPtr ppidlOut);
+        }
+
+        /// <summary>IShellView::GetItemObject 的「背景」项：文件夹视图空白处右键菜单。</summary>
+        public const uint SVGIO_BACKGROUND = 0x00000000;
+
+        public static readonly Guid IID_IShellView = new Guid("000214E3-0000-0000-C000-000000000046");
+        public static readonly Guid IID_IContextMenu = new Guid("000214E4-0000-0000-C000-000000000046");
+        public static readonly Guid IID_IServiceProvider = new Guid("6D5140C1-7436-11CE-8034-00AA006009FA");
+
+        /// <summary>
+        /// IShellView —— 仅需 GetItemObject(SVGIO_BACKGROUND) 取得文件夹背景菜单。
+        /// ★ COM vtable 顺序必须完整（含 IOleWindow 两个方法），少一个方法就会调到错位函数而崩溃。
+        /// 这里只为拿菜单，不会调用 CreateViewWindow，不需要真正嵌入 Explorer 视图。
+        /// </summary>
+        [ComImport]
+        [Guid("000214E3-0000-0000-C000-000000000046")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IShellView
+        {
+            [PreserveSig] int GetWindow(out IntPtr phwnd);
+            [PreserveSig] int ContextSensitiveHelp(bool fEnterMode);
+            [PreserveSig] int TranslateAccelerator(IntPtr pmsg);
+            [PreserveSig] int EnableModeless(bool fEnable);
+            [PreserveSig] int UIActivate(uint uState);
+            [PreserveSig] int Refresh();
+            [PreserveSig] int CreateViewWindow(IntPtr psvPrevious, IntPtr pfs, IntPtr psb, IntPtr prcView, out IntPtr phWndView);
+            [PreserveSig] int DestroyViewWindow();
+            [PreserveSig] int GetCurrentInfo(IntPtr pfs);
+            [PreserveSig] int AddPropertySheetPages(uint dwReserved, IntPtr pfn, IntPtr lparam);
+            [PreserveSig] int SaveViewState();
+            [PreserveSig] int SelectItem(IntPtr pidlItem, uint uFlags);
+            [PreserveSig] int GetItemObject(uint uItem, [In] ref Guid riid, out IntPtr ppv);
+        }
+
+        /// <summary>IObjectWithSite：把宿主服务站点挂给 IContextMenu，供第三方扩展查询。</summary>
+        [ComImport]
+        [Guid("FC4801A3-2BA9-11CF-A229-00AA003D7352")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IObjectWithSite
+        {
+            [PreserveSig] int SetSite([MarshalAs(UnmanagedType.IUnknown)] object pUnkSite);
+            [PreserveSig] int GetSite([In] ref Guid riid, out IntPtr ppvSite);
+        }
+
+        /// <summary>IServiceProvider（COM 版 QueryService，Shell 扩展用它索要 IShellBrowser 等宿主服务）。</summary>
+        [ComImport]
+        [Guid("6D5140C1-7436-11CE-8034-00AA006009FA")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IServiceProvider
+        {
+            [PreserveSig] int QueryService([In] ref Guid guidService, [In] ref Guid riid, out IntPtr ppvObject);
         }
 
         #endregion

@@ -1,3 +1,4 @@
+using System;
 using NiceDockCad.Config;
 
 namespace NiceDockCad.Core.Services
@@ -52,6 +53,110 @@ namespace NiceDockCad.Core.Services
             => scale > 0 && !double.IsNaN(scale) && !double.IsInfinity(scale)
                 ? physical / scale
                 : physical;
+
+        /// <summary>
+        /// 判断屏幕坐标（均为 DIP）是否落在「弹窗 ↔ 页面按钮」之间的<b>真空带</b>内。
+        /// <para>★ 只认两矩形之间那条 gap 窄带，不含弹窗本体、不含按钮本体，也不含整排按钮条：
+        /// 弹窗与按钮本身已由 _popupHasMouse / _targetButton.IsMouseOver 覆盖。
+        /// 若按完整包围盒判定，鼠标从按钮 A 横向划到按钮 B 时仍算「正在走向弹窗」，
+        /// A 迟迟不关、B 又打开，就会叠出多层 IconPage。</para>
+        /// <para>方向由两矩形相对位置自动推断，覆盖 Top / Bottom / Left / Right 四种摆放。
+        /// 纯数值几何，不碰 UI / Win32，供单测覆盖；调用方负责把物理像素换算成 DIP。</para>
+        /// </summary>
+        /// <param name="margin">额外容差（DIP），吸收圆角与边界抖动</param>
+        public static bool IsInTransitZone(
+            double popupLeft, double popupTop, double popupRight, double popupBottom,
+            double buttonLeft, double buttonTop, double buttonRight, double buttonBottom,
+            double cursorX, double cursorY, double margin)
+        {
+            double minX = Math.Min(popupLeft, buttonLeft) - margin;
+            double maxX = Math.Max(popupRight, buttonRight) + margin;
+            double minY = Math.Min(popupTop, buttonTop) - margin;
+            double maxY = Math.Max(popupBottom, buttonBottom) + margin;
+
+            double gapLeft, gapTop, gapRight, gapBottom;
+            if (buttonTop >= popupBottom)            // 弹窗在上、按钮在下（Top 摆放）
+            {
+                gapLeft = minX; gapRight = maxX;
+                gapTop = popupBottom - margin; gapBottom = buttonTop + margin;
+            }
+            else if (popupTop >= buttonBottom)       // 按钮在上、弹窗在下（Bottom 摆放）
+            {
+                gapLeft = minX; gapRight = maxX;
+                gapTop = buttonBottom - margin; gapBottom = popupTop + margin;
+            }
+            else if (buttonLeft >= popupRight)       // 弹窗在左、按钮在右（Left 摆放）
+            {
+                gapTop = minY; gapBottom = maxY;
+                gapLeft = popupRight - margin; gapRight = buttonLeft + margin;
+            }
+            else if (popupLeft >= buttonRight)       // 按钮在左、弹窗在右（Right 摆放）
+            {
+                gapTop = minY; gapBottom = maxY;
+                gapLeft = buttonRight - margin; gapRight = popupLeft + margin;
+            }
+            else
+            {
+                // 两矩形已贴住 / 重叠：没有真空带，不需要宽限。
+                return false;
+            }
+
+            return cursorX >= gapLeft && cursorX <= gapRight
+                && cursorY >= gapTop && cursorY <= gapBottom;
+        }
+
+        /// <summary>
+        /// 选中按钮自适应加高后，ScrollViewer 需要的<b>视口高度</b>（DIP）。
+        /// <para>★ buttonTop / buttonHeight 处于「内容绝对坐标」（Canvas.GetTop），
+        /// 而视口顶部对应 verticalOffset。旧实现直接用 top+height 当视口高度，
+        /// 行号越大算得越大：第 7 行图标会把 6 行视口撑到 7 行以上，
+        /// ScrollViewer 随即把 VerticalOffset 夹到 0 —— 表现为点/右击靠后图标时弹回顶部。</para>
+        /// <para>纯数值几何，供单测覆盖；所有参数均为 DIP。</para>
+        /// </summary>
+        public static double RequiredViewportHeight(
+            double buttonTop, double buttonHeight, double verticalOffset, double margin)
+            => Math.Max(0, buttonTop + buttonHeight - verticalOffset) + margin;
+
+        /// <summary>
+        /// ScrollViewer 在 ExtentHeight / ViewportHeight 变化后对 VerticalOffset 的夹取结果（DIP）。
+        /// 视口被撑大时 maxOffset 变小，原有滚动位置会被强制丢弃；纯函数，用于回归验证。
+        /// </summary>
+        public static double ClampVerticalOffset(double offset, double extentHeight, double viewportHeight)
+            => Math.Clamp(offset, 0, Math.Max(0, extentHeight - viewportHeight));
+
+        /// <summary>
+        /// 「整理」的槽位规则：按 columns 列从左到右、从上到下紧凑排列 count 个图标。
+        /// 返回每个索引对应的 (Row, Column)；纯数值，供单测覆盖。
+        /// </summary>
+        public static (int Row, int Column)[] CompactLayout(int count, int columns)
+        {
+            if (count <= 0 || columns <= 0) return Array.Empty<(int, int)>();
+            var slots = new (int Row, int Column)[count];
+            for (int i = 0; i < count; i++)
+                slots[i] = (i / columns, i % columns);
+            return slots;
+        }
+
+        /// <summary>
+        /// 由重命名编辑框的输入推导「提交给文件系统的完整文件名」与「按钮标签显示名」。
+        /// <para>hideExtension（.lnk / .exe）：编辑框只改主名，提交时补回原后缀以保证文件类型不变；
+        /// 用户若把后缀又敲了一遍，只保留一次。其它类型：输入即所得（带不带后缀由用户决定）。</para>
+        /// <para>纯字符串规则，不碰磁盘 / COM，供单测覆盖。</para>
+        /// </summary>
+        public static (string FileName, string DisplayName) BuildRenameName(
+            string rawInput, string originalExtension, bool hideExtension)
+        {
+            string input = (rawInput ?? string.Empty).Trim();
+            string ext = originalExtension ?? string.Empty;
+            if (hideExtension)
+            {
+                if (ext.Length > 0 && input.Length > ext.Length
+                    && input.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                    input = input.Substring(0, input.Length - ext.Length);
+                return (input + ext, input);
+            }
+            return (input, input);
+        }
 
         /// <summary>
         /// 按当前缩放计算 IconPage 弹窗尺寸（DIP）。

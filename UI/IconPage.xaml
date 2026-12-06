@@ -2,7 +2,6 @@
 <Popup x:Class="NiceDockCad.UI.IconPage"
        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-       xmlns:help="clr-namespace:NiceDockCad.Help"
        AllowsTransparency="True"
        Placement="Absolute"
        PlacementTarget="{Binding RelativeSource={RelativeSource Self}}"
@@ -18,7 +17,8 @@
           改用 ND.Button.Secondary 后，底色与文字自动跟随 Surface.Base / Text.Primary。
         · 按钮高度保持 24（ControlHeight.SM）不动：IconPageMetrics 的 HeaderAreaHeight=34
           是按 24 算的，改高会连带改变整个弹窗的高度计算。宽度同理保留原值并显式设 MinWidth，
-          因为样式默认 MinWidth=64，会把 60px 的"整理/刷新"撑宽。
+          因为样式默认 MinWidth=64，会把 60px 的"刷新"撑宽。
+        · 「整理」已并入「刷新」：头部只保留「打开文件夹 / 刷新」两个按钮。
         · 背景仍由代码（SkinService.ApplyPopupBackground）按皮肤 + PopupOpacity 设置，
           此处不写 Background，避免覆盖。
     -->
@@ -33,11 +33,10 @@
                 <RowDefinition Height="*"/>
             </Grid.RowDefinitions>
 
-            <!-- 顶部区域：左侧占位，右侧打开文件夹+整理+刷新按钮 -->
+            <!-- 顶部区域：左侧占位，右侧「打开文件夹 + 刷新（含整理）」两个按钮 -->
             <Grid Grid.Row="0" Margin="0,-10,0,10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
@@ -53,27 +52,15 @@
                         MinHeight="{StaticResource ControlHeight.SM}"
                         Margin="0,0,6,0"
                         Cursor="Hand"
-                        Style="{StaticResource ND.Button.Secondary}"
-                        ToolTip="{x:Static help:HelpContent+IconPage.OpenFolder}"/>
-                <Button x:Name="OrganizeBtn"
-                        Grid.Column="2"
-                        Content="整理"
-                        Width="60"
-                        MinWidth="60"
-                        MinHeight="{StaticResource ControlHeight.SM}"
-                        Margin="0,0,6,0"
-                        Cursor="Hand"
-                        Style="{StaticResource ND.Button.Secondary}"
-                        ToolTip="{x:Static help:HelpContent+IconPage.Organize}"/>
+                        Style="{StaticResource ND.Button.Secondary}"/>
                 <Button x:Name="RefreshBtn"
-                        Grid.Column="3"
+                        Grid.Column="2"
                         Content="刷新"
                         Width="60"
                         MinWidth="60"
                         MinHeight="{StaticResource ControlHeight.SM}"
                         Cursor="Hand"
-                        Style="{StaticResource ND.Button.Secondary}"
-                        ToolTip="{x:Static help:HelpContent+IconPage.Refresh}"/>
+                        Style="{StaticResource ND.Button.Secondary}"/>
             </Grid>
 
             <!-- 图标区域：Canvas 绝对定位，支持自由拖动 + 槽位吸附重排 -->

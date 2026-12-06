@@ -108,9 +108,11 @@ namespace NiceDockCad.UI
         /// </summary>
         private void GrowSelectedButton(Button btn)
         {
-            // 记录 ScrollViewer 原高度，供取消选中时还原（不改动整个弹窗边框）
+            // 记录 ScrollViewer 原高度与滚动位置，供取消选中时还原（不改动整个弹窗边框）
             if (!_svHeightBeforeGrow.HasValue)
                 _svHeightBeforeGrow = IconScrollViewer.Height;
+            if (!_svOffsetBeforeGrow.HasValue)
+                _svOffsetBeforeGrow = IconScrollViewer.VerticalOffset;
 
             // 按钮改为自适应高度：图标顶部锚定不动，标签/编辑框向下延展
             btn.Height = double.NaN;
@@ -123,9 +125,13 @@ namespace NiceDockCad.UI
 
         /// <summary>
         /// 取消选中时调用：还原按钮固定高度、ZIndex，并还原 ScrollViewer 高度。
+        /// ★ 还原高度会再次改变可滚动范围，必须同时把 VerticalOffset 恢复到变更前的值，
+        ///   否则「选中 → 取消选中」也会把滚动位置留在顶部。
         /// </summary>
         private void RestoreSelectedButton(Button btn)
         {
+            // 用「加高前」的基准位置兜底：若视口曾被撑大，当前 offset 可能已是被夹取后的值。
+            double offset = _svOffsetBeforeGrow ?? IconScrollViewer.VerticalOffset;
             btn.Height = _itemSize - 10;
             Panel.SetZIndex(btn, 0);
             if (_svHeightBeforeGrow.HasValue)
@@ -133,20 +139,36 @@ namespace NiceDockCad.UI
                 IconScrollViewer.Height = _svHeightBeforeGrow.Value;
                 _svHeightBeforeGrow = null;
             }
+            _svOffsetBeforeGrow = null;
+            this.UpdateLayout();
+            IconScrollViewer.ScrollToVerticalOffset(offset);
         }
 
         /// <summary>
         /// 让 ScrollViewer 的视口高度足以容纳「增高后的选中按钮」，避免其被裁切。
         /// 按钮顶部（Canvas.Top）保持不变，仅向下伸展，因此只需按按钮底部坐标扩展视口。
+        /// <para>★ 关键坐标换算：Canvas.GetTop / ActualHeight 是「内容绝对坐标」，而视口从
+        ///   VerticalOffset 开始。旧实现直接用 top+height 当视口高度，选中第 7 行以后的图标时
+        ///   会把 480 的视口撑到 550+，WPF 随即把 VerticalOffset 夹到 0 —— 表现就是
+        ///   「图标超过 36 个后，一点/右击靠后的图标，IconPage 滚回最上面」。
+        ///   这里换算成视口坐标，并在调整高度后把滚动位置原样还回去。</para>
         /// </summary>
         private void FitScrollViewerToSelectedButton(Button btn)
         {
             double top = Canvas.GetTop(btn);
             if (double.IsNaN(top)) top = 0;
-            double bottom = top + btn.ActualHeight;
-            double needed = bottom + 4; // 4px 余量，避免边框/光标贴底
+            double offset = IconScrollViewer.VerticalOffset;
+
+            // 按钮底部在「当前视口」中的 Y（按钮在视口上方时为负，不需扩展）
+            double needed = IconPageMetrics.RequiredViewportHeight(top, btn.ActualHeight, offset, 4);
             if (double.IsNaN(IconScrollViewer.Height) || IconScrollViewer.Height < needed)
+            {
                 IconScrollViewer.Height = needed;
+                // 改 Height 会触发一次 layout，WPF 会按新的 ScrollableHeight 夹取 offset；
+                // 布局完成后立刻还原，避免用户看到视图跳到顶部。
+                this.UpdateLayout();
+                IconScrollViewer.ScrollToVerticalOffset(offset);
+            }
         }
 
         /// <summary>
@@ -156,6 +178,7 @@ namespace NiceDockCad.UI
         /// - 单击：选中（蓝色高亮 + 边框），再次单击/点击空白取消选中
         /// - 双击：打开程序/文件
         /// - 拖拽：鼠标移动超过阈值后启动
+        /// - 不设悬停气泡：图标操作全部由 Windows 原生右键菜单提供
         /// </summary>
         private Button CreateIconItem(CachedIcon icon)
         {
@@ -170,10 +193,8 @@ namespace NiceDockCad.UI
                 Background = WinBrush.Transparent,
                 BorderBrush = WinBrush.Transparent,
                 Cursor = Cursors.Arrow,          // ★ 桌面图标风格：箭头光标
-                // ★ 工具提示：显示「名称 / 路径」识别信息，并追加功能性操作提示（来自 HelpContent 单一信息源）
-                ToolTip = icon.IsFileSystemItem
-                    ? $"{icon.Name}\n{icon.FilePath}\n\n{HelpContent.IconPage.IconHint}"
-                    : $"{icon.Name}\n\n{HelpContent.IconPage.IconHint}",
+                // ★ 刻意不设置 ToolTip：图标的全部操作已交给 Windows 原生右键菜单，
+                //   悬停气泡既多余，又会与菜单窗口争前台（遮挡 / 取消菜单）。
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
                 HorizontalContentAlignment = HorizontalAlignment.Center,
@@ -311,7 +332,10 @@ namespace NiceDockCad.UI
             };
 
             // ── 右键：Shell 系统菜单 / WPF 回退菜单 ──
-            btn.MouseRightButtonDown += (s, e) =>
+            // ★ 在「松开」时弹出（Explorer 标准）：菜单由 TrackPopupMenuEx 的同步模态循环驱动，
+            //   若在 Down 时弹出，那次尚未释放的 WM_RBUTTONUP 会落进菜单循环；
+            //   去掉 TPM_RIGHTBUTTON 后它会被当作「取消菜单」，一松右键菜单就消失。
+            btn.MouseRightButtonUp += (s, e) =>
             {
                 if (icon.IsDragging) return;
                 e.Handled = true;
@@ -328,7 +352,13 @@ namespace NiceDockCad.UI
         /// <summary>
         /// 选中图标（单项选择模式）。
         /// </summary>
-        private void SelectIcon(CachedIcon icon)
+        /// <param name="growAndFocus">
+        /// true（左键 / 键盘选中）：完整显示文件名、按钮自适应加高并交还键盘焦点。
+        /// false（右键菜单选中）：只做高亮，保持 Explorer 语义 —— 右键不会让图标变高，
+        /// 菜单自己管理焦点。避免 GrowSelectedButton 触碰 ScrollViewer 高度，
+        /// 也避免把焦点交给滚动内容里的按钮而触发 BringIntoView 改动滚动位置。
+        /// </param>
+        private void SelectIcon(CachedIcon icon, bool growAndFocus = true)
         {
             // ★ 编辑中点击其他图标：先取消重命名（不保存），再继续处理选中。
             //    编辑框现在位于独立 Popup，点击编辑框内部不会走到这里。
@@ -370,14 +400,19 @@ namespace NiceDockCad.UI
             if (btn != null)
             {
                 ApplySelectedVisual(btn);
-                // 选中态：完整显示文件名（换行、不限制行数）。图标位置由布局固定，不随标签变化跳动。
-                UpdateNameLabelMode(btn, true);
-                // 按钮自适应加高（图标顶部锚定不动），向下延展时遮挡下方图标，ScrollViewer 不裁切
-                GrowSelectedButton(btn);
-                // 先置前台窗口，再获取键盘焦点（否则 Popup 失焦时 Keyboard.Focus 静默失败 → F2 失效）
-                ActivatePopup();
-                btn.Focus();
-                Keyboard.Focus(btn);
+                if (growAndFocus)
+                {
+                    // 选中态：完整显示文件名（换行、不限制行数）。图标位置由布局固定，不随标签变化跳动。
+                    UpdateNameLabelMode(btn, true);
+                    // 按钮自适应加高（图标顶部锚定不动），向下延展时遮挡下方图标，ScrollViewer 不裁切
+                    GrowSelectedButton(btn);
+                    // 先置前台窗口，再获取键盘焦点（否则 Popup 失焦时 Keyboard.Focus 静默失败 → F2 失效）
+                    ActivatePopup();
+                    btn.Focus();
+                    Keyboard.Focus(btn);
+                }
+                // 轻量选中（右键）：名称仍按两行显示、按钮保持固定高度，
+                // 不改 ScrollViewer 高度、不抢焦点，交由菜单的焦点流程收尾。
             }
         }
 

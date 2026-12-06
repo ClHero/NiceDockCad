@@ -333,9 +333,8 @@ namespace NiceDockCad.Core.Helpers
 
             btn.Template = template;
 
-            // ★ 工具提示：点击打开关联文件夹
-            ToolTipHelper.Set(btn, HelpContent.PageButton.Open);
-
+            // ★ 刻意不设悬停气泡：它挂在主窗口上，IconPage 内抑制不到；
+            //   Windows 原生右键菜单弹出时它会抢前台，导致菜单被遮盖 / 取消。
             return btn;
         }
 
@@ -497,6 +496,15 @@ namespace NiceDockCad.Core.Helpers
 
                 // 悬停放大10% + 蓝色高亮，与"拖拽图标进入页面按钮"表现形式完全一致
                 PageButtonDropRegistry.SetHighlight(pageMeta.Id, true);
+
+                // ★ 同时只保留一个 IconPage：鼠标横向划过一排页面按钮时，旧弹窗立即让位，
+                //   不再单靠关闭倒计时，杜绝多个弹窗叠在一起（截图里 4~5 层叠影）。
+                //   只关 IsOpen，不 Dispose：下次悬停仍走缓存秒开，Closed 会自行卸载钩子/watcher。
+                foreach (var other in IconPageRegistry.Shared.Values)
+                {
+                    if (other == null || other.OwnerButton == btn) continue;
+                    if (other.IsOpen) other.IsOpen = false;
+                }
 
                 // 检查缓存
                 if (IconPageRegistry.Shared.TryGetValue(pageMeta.Id, out currentIconPage))

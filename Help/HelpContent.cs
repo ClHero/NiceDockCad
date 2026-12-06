@@ -60,10 +60,10 @@ namespace NiceDockCad.Help
         {
             /// <summary>顶部「打开文件夹」按钮</summary>
             public const string OpenFolder = "打开当前页面关联的文件夹。";
-            /// <summary>顶部「整理」按钮</summary>
+            /// <summary>顶部「整理」按钮（已并入「刷新」，常量保留供以后复用）</summary>
             public const string Organize = "自动整理所有图标，按网格顺序排列并清除重叠。";
-            /// <summary>顶部「刷新」按钮</summary>
-            public const string Refresh = "重新扫描关联文件夹，刷新图标列表。";
+            /// <summary>顶部「刷新」按钮：扫描 + 整理一次完成</summary>
+            public const string Refresh = "重新扫描关联文件夹，整理图标并刷新列表。";
             /// <summary>
             /// 图标按钮的功能性提示后缀：追加在「名称 / 路径」之后，
             /// 帮助用户快速理解图标的基本交互（拖动 / 双击 / 选中 / 右键）。
@@ -96,9 +96,9 @@ namespace NiceDockCad.Help
             {
                 /// <summary>打开文件夹</summary>
                 public const string OpenFolder = "打开当前页面关联的文件夹。";
-                /// <summary>刷新</summary>
-                public const string Refresh = "重新扫描文件夹并刷新图标。";
-                /// <summary>整理</summary>
+                /// <summary>刷新并整理</summary>
+                public const string Refresh = "重新扫描文件夹，整理图标（去重、紧凑排列）并刷新。";
+                /// <summary>整理（已并入刷新，常量保留供以后复用）</summary>
                 public const string Organize = "自动整理本页图标，按网格排列。";
                 /// <summary>粘贴</summary>
                 public const string Paste = "将剪贴板中的文件 / 文件夹粘贴到本页面（剪贴板为空时禁用）。";

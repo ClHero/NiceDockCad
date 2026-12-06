@@ -167,6 +167,13 @@ namespace NiceDockCad.Config
         /// </summary>
         public bool AlwaysOnTop { get; set; } = true;
 
+        /// <summary>
+        /// 图标页是否使用 Windows 经典原生右键菜单（IContextMenu）。
+        /// <para>默认开启：图标的菜单与动词全部由 Shell 提供，与资源管理器一致；
+        /// 关闭或 COM 调用失败时自动回退到内置 WPF 菜单，不会让右键失效。</para>
+        /// </summary>
+        public bool UseNativeContextMenu { get; set; } = true;
+
         #region 设置草稿（#18：设置对话框不再直接持有主窗口的配置实例）
 
         /// <summary>
@@ -210,6 +217,7 @@ namespace NiceDockCad.Config
             MultiMonitorEnabled = source.MultiMonitorEnabled;
             PreferredScreenDeviceName = source.PreferredScreenDeviceName;
             AlwaysOnTop = source.AlwaysOnTop;
+            UseNativeContextMenu = source.UseNativeContextMenu;
         }
 
         /// <summary>

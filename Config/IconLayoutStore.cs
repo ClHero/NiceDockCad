@@ -46,27 +46,50 @@ namespace NiceDockCad.Config
         /// </summary>
         public static void Save(string pageId, IEnumerable<CachedIcon> icons)
         {
-            // ★ 原子写：独立临时文件 + 单步覆盖替换。
-            //   旧实现 File.WriteAllText 直接覆盖目标文件，写入中途异常/断电会截断布局文件；
+            var entries = icons.Select(icon => new LayoutEntry
+            {
+                Key = icon.FilePath ?? icon.Name, // fallback: 用 Name 做键
+                Row = icon.GridRow,
+                Col = icon.GridColumn,
+                Order = icon.OrderIndex,
+            }).ToList();
+            SaveEntries(pageId, entries);
+        }
+
+        /// <summary>
+        /// ★ 重命名后迁移布局键：本存储以 FilePath 为稳定键，路径一变旧槽位就成了孤儿，
+        ///   RenderIcons 会以「新键查不到布局」把图标重新分配到别的格子（表现为改名后图标跳位）。
+        /// </summary>
+        public static void RenameKey(string pageId, string oldKey, string newKey)
+        {
+            if (string.IsNullOrWhiteSpace(oldKey) || string.IsNullOrWhiteSpace(newKey)
+                || string.Equals(oldKey, newKey, StringComparison.OrdinalIgnoreCase)) return;
+
+            var layout = Load(pageId);
+            if (!layout.TryGetValue(oldKey, out var pos)) return;
+            layout.Remove(oldKey);
+            layout[newKey] = pos;
+            SaveEntries(pageId, layout.Select(kv => new LayoutEntry
+            {
+                Key = kv.Key, Row = kv.Value.Row, Col = kv.Value.Col, Order = kv.Value.Order,
+            }));
+        }
+
+        /// <summary>原子写：独立临时文件 + 单步覆盖替换（与 JsonConfigService 同一约定）。</summary>
+        private static void SaveEntries(string pageId, IEnumerable<LayoutEntry> entries)
+        {
+            // ★ 旧实现 File.WriteAllText 直接覆盖目标文件，写入中途异常/断电会截断布局文件；
             //   临时文件名带 Guid，并发保存同一页面时也不会互相删除对方的文件。
             string? tempPath = null;
             try
             {
-                var entries = icons.Select(icon => new LayoutEntry
-                {
-                    Key = icon.FilePath ?? icon.Name, // fallback: 用 Name 做键
-                    Row = icon.GridRow,
-                    Col = icon.GridColumn,
-                    Order = icon.OrderIndex,
-                }).ToList();
-
-                string json = JsonSerializer.Serialize(entries, _jsonOptions);
+                string json = JsonSerializer.Serialize(entries.ToList(), _jsonOptions);
                 string filePath = GetFilePath(pageId);
                 tempPath = filePath + $".{Guid.NewGuid():N}.tmp";
                 File.WriteAllText(tempPath, json);
                 File.Move(tempPath, filePath, overwrite: true);
                 tempPath = null;
-                Debug.WriteLine($"[IconLayoutStore] 已保存布局，PageId={pageId}，图标数={entries.Count}");
+                Debug.WriteLine($"[IconLayoutStore] 已保存布局，PageId={pageId}");
             }
             catch (Exception ex)
             {

@@ -96,7 +96,6 @@ namespace NiceDockCad.UI
         private readonly IconDataStore _iconData = new();
         /// <summary>弹窗实例注册表访问入口（取代直接操作静态 IconCacheManager.PageInstances）</summary>
         private readonly IconPageRegistry _pageRegistry = new();
-        private DispatcherTimer? _closeDelayTimer;
         /// <summary>释放标志：与「延迟关闭中」<see cref="_isClosing"/> 完全解耦，保证 Dispose 幂等。</summary>
         private bool _disposed;
         /// <summary>仅表示「延迟关闭倒计时进行中」，<b>不得</b>兼作释放 guard。</summary>
@@ -114,6 +113,11 @@ namespace NiceDockCad.UI
         private bool _iconsLoaded;
         /// <summary>上下文菜单打开期间禁止自动关闭（Shell 菜单会阻塞 Dispatcher，MouseLeave 延迟关闭在 TPM 返回后立即触发导致误关）</summary>
         private volatile bool _suppressAutoClose;
+        /// <summary>
+        /// 原生 Shell 菜单打开期间为 true。TrackPopupMenuEx 是同步模态循环，
+        /// 期间低层键盘钩子仍会收到按键，Popup 的自动关闭倒计时也必须暂停。
+        /// </summary>
+        private volatile bool _menuActive;
         /// <summary>右键菜单关闭后待执行的重命名目标（解决 ContextMenu 关闭抢焦点问题）</summary>
         private CachedIcon? _pendingRenameIcon;
 
@@ -136,9 +140,6 @@ namespace NiceDockCad.UI
 
         /// <summary>QuickLook 持有监视代数：新一轮监视启动时自增，仍在跑的旧轮询循环检测到代数不符即自行退出（免锁防串台）。</summary>
         private volatile int _qlHoldGeneration;
-
-        /// <summary>关闭延迟定时器的Tick事件处理程序（保存引用以便正确取消订阅）</summary>
-        private EventHandler? _closeDelayTickHandler;
 
         private double _scale;
         private double _itemSize;
@@ -194,21 +195,13 @@ namespace NiceDockCad.UI
             // 预计算固定尺寸（含滚动条预留宽度，滚动条Hidden但仍占空间）
             CalculateFixedSize();
 
-            // 关闭延迟定时器
-            _closeDelayTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(CloseDelayMs)
-            };
-            _closeDelayTickHandler = (s, e) =>
-            {
-                _closeDelayTimer?.Stop();
-                IsOpen = false;
-            };
-            _closeDelayTimer.Tick += _closeDelayTickHandler;
+            // ★ 关闭延迟由 StartCloseDelay 的 Task.Delay 复查循环承担；
+            //   原 _closeDelayTimer 从未 Start()，属死代码，已移除，避免两套定时器并存。
 
             // 事件绑定（不再使用 Popup 级 MouseEnter/Leave，改用 RootBorder 级以解决 AllowsTransparency 不可靠问题）
             OpenFolderBtn.Click += (s, e) => OpenFolder();
-            OrganizeBtn.Click += (s, e) => OrganizeIcons();
+            // ★ 「整理」已并入「刷新」：RefreshIconsAsync 会对扫描结果做去重 + 紧凑排列，
+            //   头部与页面菜单都不再保留独立的「整理」入口。
             // async void 事件处理器：目录权限变化/文件锁会让刷新抛异常，必须自带 try-catch。
             RefreshBtn.Click += async (s, e) =>
             {
@@ -243,9 +236,11 @@ namespace NiceDockCad.UI
                     DeselectAll();
             };
 
-            // ★ 空白处右键：弹出页面级右键菜单（图标按钮自身的右键由 btn.MouseRightButtonDown 处理）
+            // ★ 空白处右键：弹出页面级右键菜单（图标按钮自身的右键由 btn.MouseRightButtonUp 处理）
             //    使用隧道事件，在到达图标按钮前拦截；若右键落在图标按钮上则放行给图标菜单。
-            RootBorder.PreviewMouseRightButtonDown += (s, e) =>
+            // ★ 与图标菜单一致改到「松开」触发：菜单弹出时右键已释放，
+            //   TrackPopupMenuEx 的模态循环不会收到残留的 WM_RBUTTONUP 而取消菜单。
+            RootBorder.PreviewMouseRightButtonUp += (s, e) =>
             {
                 if (IsInsideIconButton(e.OriginalSource as DependencyObject ?? RootBorder))
                     return; // 落在图标按钮上 → 交给图标自己的右键菜单
@@ -295,6 +290,11 @@ namespace NiceDockCad.UI
                 // 3. ★ 注册 Win32 文件拖放（解决 AllowsTransparency=True 不支持 OLE 拖放）
                 SetupFileDropSupport();
 
+                // 3.5 ★ 启动文件夹监听：图标页是文件夹视图的镜像，
+                //      外部 Explorer 的增删改名要实时反映回来，而不是等用户手动点刷新
+                EnsureFolderWatcher();
+                _folderWatcher?.Start();
+
                 // 4. ★ 句柄此时已就绪，重新应用表面以启用亚克力（构造期只能先上实色底）
                 //    必须放在 SetupFileDropSupport 之后：两者取的是同一个 HwndSource
                 ApplySkinBackground();
@@ -305,6 +305,7 @@ namespace NiceDockCad.UI
             {
                 UninstallKeyboardHook();
                 CleanupFileDropSupport();
+                _folderWatcher?.Stop(); // Popup 隐藏期间不监听，避免后台空转
                 // ★ Popup 关闭时取消正在进行的重命名（不保存）
                 if (_renameBox != null)
                     CancelRename();
@@ -704,6 +705,7 @@ namespace NiceDockCad.UI
         {
             if (string.IsNullOrEmpty(newPath)) return;
             _pageMeta.FolderPath = newPath;
+            RestartFolderWatcher(); // 旧目录的事件已无意义，按新路径重建监听
             Debug.WriteLine($"[IconPage] FolderPath 已同步更新：{newPath}。PageId={_pageMeta.Id}");
         }
 
@@ -717,21 +719,51 @@ namespace NiceDockCad.UI
 
         internal void CancelCloseDelay()
         {
+            // 自增代数让仍在 await 的旧复查循环自行退出；置 false 允许新循环启动。
+            _closeDelayGeneration++;
             _isClosing = false;
-            _closeDelayTimer?.Stop();
         }
 
+        /// <summary>
+        /// 鼠标离开后的延迟关闭。
+        /// <para>★ 原实现只等 50ms 就关：鼠标从主界面按钮走向弹窗时要穿过 PopupGap 的过渡黑区，
+        /// 那段既不属于 _targetButton 也不属于 RootBorder，于是「正在走过去」被误判成「已经离开」。
+        /// 现改为短间隔复查：光标仍在「按钮↔弹窗」走廊内就继续宽限（有 TransitMaxMs 上限），
+        /// 真正离开走廊、或回到 Popup / 按钮才收尾；不做「把等待时间一次性拉长」的猜阈值方案。</para>
+        /// <para>刻意不 ConfigureAwait(false)：延续在 UI 线程才能读 IsMouseOver /
+        /// PointToScreen 并写 IsOpen。</para>
+        /// </summary>
         internal async Task StartCloseDelay()
         {
-            if (_isClosing || IsDisposed || _suppressAutoClose || _qlHoldOpen) return;
+            // 重命名编辑框是 Popup 内的子控件，但 Win32 菜单 / 输入焦点切换可能让
+            // RootBorder 误报 MouseLeave；编辑期间一律不许自动关闭，结束后由 RestoreTextLabel 重启判定。
+            if (_isClosing || IsDisposed || _suppressAutoClose || _menuActive || _qlHoldOpen
+                || _renameBox != null) return;
+            int generation = ++_closeDelayGeneration;
             _isClosing = true;
             try
             {
-                await Task.Delay(CloseDelayMs);
-                // 释放后不得再操作 Popup；同时避免倒计时期间已被 Dispose 的实例被重新打开。
-                if (_isClosing && !IsDisposed && !_suppressAutoClose && !_qlHoldOpen
-                    && !_popupHasMouse && !_targetButton.IsMouseOver)
+                int waited = 0;
+                while (true)
+                {
+                    await Task.Delay(CloseDelayMs);
+                    waited += CloseDelayMs;
+
+                    // 代数不符说明已被取消或已有新循环接管，旧循环不得再动状态。
+                    if (generation != _closeDelayGeneration) return;
+
+                    // 已被取消 / 期间打开菜单或预览 / 鼠标回到有效区域 → 不再关闭。
+                    if (!_isClosing || IsDisposed || _suppressAutoClose || _menuActive || _qlHoldOpen
+                        || _renameBox != null || _popupHasMouse || _targetButton.IsMouseOver)
+                        return;
+
+                    // 光标仍在过渡走廊 → 继续宽限，但不无限等待。
+                    if (waited < TransitMaxMs && IsPointerInTransitZone())
+                        continue;
+
                     IsOpen = false;
+                    return;
+                }
             }
             catch (Exception ex)
             {
@@ -740,8 +772,9 @@ namespace NiceDockCad.UI
             }
             finally
             {
-                // 放 finally：任何异常都不得让 _isClosing 永久卡在 true（否则后续关闭判定全部失效）。
-                _isClosing = false;
+                // 只清自己这一代的状态，别把新循环的 _isClosing 误清掉。
+                if (generation == _closeDelayGeneration)
+                    _isClosing = false;
             }
         }
         #endregion
@@ -762,6 +795,7 @@ namespace NiceDockCad.UI
         {
             if (_disposed) return;
             _disposed = true;
+            _menuActive = false;
 
             // 终止 QuickLook 持有监视循环（代数自增使后台轮询自行退出）
             _qlHoldOpen = false;
@@ -782,20 +816,12 @@ namespace NiceDockCad.UI
             // ★ 清理 Win32 文件拖放注册 / 卸载全局键盘钩子 / 关闭弹窗
             SafeCleanup("清理 Win32 文件拖放注册", CleanupFileDropSupport);
             SafeCleanup("卸载全局键盘钩子", UninstallKeyboardHook);
+            SafeCleanup("释放文件夹变更监听", DisposeFolderWatcher);
             SafeCleanup("关闭弹窗", () => { IsOpen = false; });
 
             // 注销跨页面移动处理器
             if (_pageMeta != null)
                 IconDragService.MoveToOtherPageHandlers.TryRemove(_pageMeta.Id, out _);
-
-            if (_closeDelayTimer != null)
-            {
-                _closeDelayTimer.Stop();
-                if (_closeDelayTickHandler != null)
-                    _closeDelayTimer.Tick -= _closeDelayTickHandler;
-                _closeDelayTimer = null;
-                _closeDelayTickHandler = null;
-            }
 
             SafeCleanup("清空图标容器", () => { IconContainer?.Children.Clear(); });
 
