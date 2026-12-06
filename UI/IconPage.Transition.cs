@@ -7,9 +7,10 @@ using System.Windows.Media.Animation;
 namespace NiceDockCad.UI
 {
     /// <summary>
-    /// IconPage 分部：页面切换的交叉过渡动画（方案 B · 双实例）。
-    /// <para>「新页从旧页位置滑入 + 淡入」「旧页短暂淡出」同时进行，观感近似同一个框架
-    /// 连续移动到新按钮，但保留每页一个缓存 Popup 实例的架构（无需状态快照 / 恢复）。</para>
+    /// IconPage 分部：页面切换的单框架滑入动画。
+    /// <para>旧页在新页起滑的同一帧立即隐藏，新页从旧页位置以 100% 不透明度滑到自己的
+    /// 最终位置；任何时刻只有一个框架可见，观感就是同一个框架连续移动到新按钮，
+    /// 同时保留每页一个缓存 Popup 实例的架构（无需状态快照 / 恢复）。</para>
     /// <para>★ 位移必须作用在 <c>Popup.HorizontalOffset/VerticalOffset</c>（移动原生窗口本身），
     /// 不能用 RootBorder.RenderTransform —— 后者会被 Popup 的 HWND 边界裁切，
     /// 横向滑动几百 DIP 时框架根本看不见。</para>
@@ -18,8 +19,14 @@ namespace NiceDockCad.UI
     {
         /// <summary>过渡期间抑制自动关闭：动画中的窗口正在移动，MouseEnter/Leave 会连串误报。</summary>
         private volatile bool _transitionHold;
-        /// <summary>本页是否已被标记为「即将/正在淡出」，供其它页 hover 互斥跳过。</summary>
+        /// <summary>本页是否已被标记为「即将让位隐藏」（旧称淡出），供其它页 hover 互斥跳过。</summary>
         private volatile bool _transitionFading;
+        /// <summary>
+        /// 本页作为旧页隐藏后、尚未再次打开。
+        /// <para>期间任何视觉清理（含可能异步到达的 <c>Closed</c>）都必须保持全透明，
+        /// 否则已隐藏的页可能在窗口销毁前「回闪」一下。下次 <c>Opened</c> 时复位。</para>
+        /// </summary>
+        private bool _fadeOutHidden;
 
         // 最近一次 UpdatePosition 计算出的最终位置快照（全部 DIP）。
         // 动画必须以「边界钳制之后」的值为终点，否则弹窗被推到屏幕边缘时会飞过头。
@@ -60,20 +67,23 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
-        /// 切换发生的那一刻同步打标记（动画本身要等 Popup 打开后延后一帧启动）。
-        /// <para>必须先打标记：否则这一帧里其它按钮的 hover 互斥会把旧页当成普通弹窗直接关掉，
-        /// 淡出就没了；同时要停掉它已经启动的关闭倒计时。</para>
+        /// 切换发生的那一刻同步打「让位」标记（方法名沿用旧称，当前已不再淡出）。
+        /// <para>单框架方案下旧页由 <c>IconPageTransitionService.StartAnimations</c> 在
+        /// 新页起滑的同一帧调用 <c>AbortTransition(true)</c> 立即隐藏；这个标记只用于
+        /// ① 挡住这一帧里其它按钮的 hover 互斥，② 停掉旧页已启动的关闭倒计时，
+        /// ③ 让关闭时的视觉清理保持透明。</para>
         /// </summary>
         internal void PrepareFadeOut()
         {
             if (IsDisposed) return;
             _transitionFading = true;
             _transitionHold = true;
+            _fadeOutHidden = false; // 本页此刻是可见的，清除上次淡出隐藏留下的透明标记
             CancelCloseDelay();
         }
 
         /// <summary>
-        /// 切换发生的那一刻同步布置起点 / 打标记（动画本身延后一帧启动）。
+        /// 切换发生的那一刻同步布置起点 / 打标记（动画随后同一帧同步启动）。
         /// <para>★ 必须同步：否则新页先在最终位置渲染一帧，再跳回旧位置起滑，会明显闪烁。
         /// 同时抑制这一帧里连串误报的 MouseEnter/Leave 关闭判定。</para>
         /// </summary>
@@ -82,6 +92,7 @@ namespace NiceDockCad.UI
         {
             if (IsDisposed || !IsOpen) return;
             _transitionHold = true;
+            _fadeOutHidden = false; // 本页此刻是「新页」，不能继承上次淡出留下的透明状态
             CancelCloseDelay();
             if (slide)
             {
@@ -93,7 +104,11 @@ namespace NiceDockCad.UI
             RootBorder.Opacity = startOpacity;
         }
 
-        /// <summary>新页滑入：从旧页中心位置补间到自己的最终位置，同时轻微淡入。</summary>
+        /// <summary>
+        /// 新页滑入：从旧页中心位置补间到自己的最终位置。
+        /// <para>★ 单框架方案下起始不透明度为 1.0，<b>不做淡入</b>：旧页已在同一帧隐藏，
+        /// 半透明起点会透出桌面背景。保留分支以便日后若要恢复轻微淡入，只需传 &lt;1 的值。</para>
+        /// </summary>
         internal void StartSlideTransition(double startLeft, double startTop, TimeSpan duration,
             double startOpacity)
         {
@@ -108,7 +123,8 @@ namespace NiceDockCad.UI
 
             BeginAnimation(HorizontalOffsetProperty, animX);
             BeginAnimation(VerticalOffsetProperty, animY);
-            StartOpacityAnimation(startOpacity, 1.0, duration, ease, completed: null);
+            if (startOpacity < 1.0)
+                StartOpacityAnimation(startOpacity, 1.0, duration, ease, completed: null);
         }
 
         /// <summary>降级路径（方向翻转 / 跨屏 / 距离过大）：只做淡入，不做位移。</summary>
@@ -121,16 +137,7 @@ namespace NiceDockCad.UI
             StartOpacityAnimation(0.0, 1.0, duration, ease, FinishTransitionVisuals);
         }
 
-        /// <summary>旧页淡出：比新页滑入略短，减少两层半透明面板叠在一起的重影。</summary>
-        internal void StartFadeOutTransition(TimeSpan duration)
-        {
-            if (IsDisposed || !IsOpen) { AbortTransition(true); return; }
-            PrepareFadeOut();
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            StartOpacityAnimation(1.0, 0.0, duration, ease,
-                () => AbortTransition(true));
-        }
-
+        /// <summary>启动不透明度动画（新页淡入 / 可选轻微淡入）。旧页不再淡出，故无需 handoff 分支。</summary>
         private void StartOpacityAnimation(double from, double to, TimeSpan duration,
             EasingFunctionBase ease, Action? completed)
         {
@@ -165,17 +172,34 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
-        /// 移除全部过渡动画并把不透明度还原为 1；只动视觉，不改状态标志、不发日志。
+        /// 移除全部过渡动画并把视觉本地值同步到「动画终点」；只动视觉，不改状态标志、不发日志。
+        /// <para>★ 顺序关键：必须<b>先写本地值、再摘动画</b>。<c>BeginAnimation(dp, null)</c>
+        /// 会让 DP 立刻回落到本地值，而本地值此前是 <c>PrepareTransition</c> 写入的「旧页起点」；
+        /// Popup 对 Offset 的响应是同步移动原生 HWND，于是新页动画收尾会先跳回旧位置，
+        /// 再被 <c>UpdatePosition()</c> 拉回来 —— 用户看到的正是「动画结束后闪一下」。</para>
         /// <para>供 <c>Closed</c> 事件兜底：Popup 被任何外部路径关掉时，动画不会有
         /// Completed 收尾，若不清理，下次复用这个缓存实例会看到半透明 / 位置停在旧页处。</para>
         /// </summary>
-        internal void ClearTransitionVisuals()
+        /// <param name="keepTransparent">
+        /// 旧页淡出结束、窗口即将隐藏时传 true：本地 Opacity 保持 0，避免淡完的旧页回闪。
+        /// </param>
+        internal void ClearTransitionVisuals(bool keepTransparent = false)
         {
             if (IsDisposed) return;
+
+            // 1. 先把本地值写成动画终点。动画仍在生效时赋本地值不改变当前有效值，
+            //    因此不会触发 Popup 同步移动 HWND。
+            if (_hasPositionSnapshot && _resolvedPlacement >= 0)
+            {
+                HorizontalOffset = _finalLeft;
+                VerticalOffset = _finalTop;
+            }
+            RootBorder.Opacity = IconPageMetrics.TransitionEndOpacity(keepTransparent);
+
+            // 2. 再摘动画：此刻 DP 直接回落到刚写好的终点，无任何跳变。
             BeginAnimation(HorizontalOffsetProperty, null);
             BeginAnimation(VerticalOffsetProperty, null);
             RootBorder.BeginAnimation(UIElement.OpacityProperty, null);
-            RootBorder.Opacity = 1.0;
         }
 
         /// <summary>
@@ -187,9 +211,24 @@ namespace NiceDockCad.UI
             if (IsDisposed) return;
             try
             {
-                ClearTransitionVisuals();
-                if (close) IsOpen = false;
-                else if (IsOpen) UpdatePosition();
+                if (close)
+                {
+                    // ★ 旧写法是「先 ClearTransitionVisuals()（把淡到 0 的 Opacity 恢复成 1.0），
+                    //   再 IsOpen=false」。Popup 隐藏 / Closed 可能晚一帧，期间旧页会以
+                    //   100% 不透明重新出现在屏幕上，即「旧页残留再消失」。
+                    //   现在：淡出中的页先隐藏 HWND（此时动画值仍是 0），隐藏后才清理，
+                    //   且清理时保持透明，直到下次 Opened 复位。
+                    bool fading = _transitionFading;
+                    _fadeOutHidden = fading;
+                    IsOpen = false;
+                    ClearTransitionVisuals(keepTransparent: fading);
+                }
+                else
+                {
+                    _fadeOutHidden = false; // 中止后本页继续可见，不允许保留透明锁
+                    ClearTransitionVisuals();
+                    if (IsOpen) UpdatePosition();
+                }
             }
             catch (Exception ex)
             {

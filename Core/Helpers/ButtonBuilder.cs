@@ -500,8 +500,9 @@ namespace NiceDockCad.Core.Helpers
                 // ★ 同时只保留一个 IconPage：鼠标横向划过一排页面按钮时，旧弹窗立即让位，
                 //   不再单靠关闭倒计时，杜绝多个弹窗叠在一起（截图里 4~5 层叠影）。
                 //   只关 IsOpen，不 Dispose：下次悬停仍走缓存秒开，Closed 会自行卸载钩子/watcher。
-                // ★ 方案 B 双实例交叉过渡：留「一页」旧弹窗做 160ms 淡出，新页从它的位置滑入。
-                //   其余仍立即关闭，任何时刻最多只有「新页 + 一页正在淡出」。
+                // ★ 单框架滑入：留「一页」旧弹窗用于读取位置快照，新页起滑的同一帧由过渡服务
+                //   立即隐藏它（不再淡出，避免两页错开时露出半透明残影）；其余页立即关闭，
+                //   任何时刻最多只有一页可见。
                 bool animate = appConfig.EnablePageTransition;
                 IconPage? transitionOut = null;
                 foreach (var other in IconPageRegistry.Shared.Values)

@@ -268,6 +268,12 @@ namespace NiceDockCad.UI
             // Opened事件：Popup已打开，立即定位+立即开始加载图标（无任何延迟）
             Opened += (s, e) =>
             {
+                // 0'. 复用缓存实例：上一次作为旧页淡出完毕后，本地 Opacity 被锁成 0，
+                //     且可能残留动画。打开时先恢复不透明，位置随后由 UpdatePosition 写入。
+                _fadeOutHidden = false;
+                RootBorder.Opacity = 1.0;
+                RootBorder.BeginAnimation(UIElement.OpacityProperty, null);
+
                 // 0. 安装全局键盘钩子 + 将 Popup 窗口置为前台，确保 F2 等快捷键可靠
                 InstallKeyboardHook();
                 ActivatePopup();
@@ -303,11 +309,18 @@ namespace NiceDockCad.UI
             // Closed事件：清理 Win32 文件拖放注册 + 取消重命名 + 卸载键盘钩子
             Closed += (s, e) =>
             {
+                // Popup 的 Closed 可能异步到达；若期间该缓存实例已被重新打开，
+                // 这里绝不能卸掉刚装好的钩子 / 覆盖新页的过渡视觉。
+                if (IsOpen) return;
+
                 // ★ 过渡动画的兜底：Popup 被其它路径关掉时不会有 Completed 收尾，
                 //   清残留以免下次复用这个缓存实例时半透明 / 位置停在旧页处。
+                // ★ 淡出收尾时窗口是带着 Opacity=0 隐藏的，必须保持透明，
+                //   否则已淡完的旧页会「回闪」一下才真正消失。
+                bool fadeOutHidden = _fadeOutHidden;
                 _transitionHold = false;
                 _transitionFading = false;
-                ClearTransitionVisuals();
+                ClearTransitionVisuals(keepTransparent: fadeOutHidden);
 
                 UninstallKeyboardHook();
                 CleanupFileDropSupport();

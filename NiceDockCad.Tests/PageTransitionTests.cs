@@ -90,6 +90,39 @@ namespace NiceDockCad.Tests
         }
         #endregion
 
+        #region 单框架过渡（旧页残影 / 起始不透明度）
+        /// <summary>
+        /// 滑入路径必须全程 100% 不透明：旧页已在同一帧隐藏，任何半透明起点都会
+        /// 透出桌面背景，形成「框架闪一下」；这也是旧页残影被彻底消除的前提。
+        /// </summary>
+        [Fact]
+        public void SlideStartsFullyOpaque()
+            => Assert.Equal(1.0, IconPageMetrics.TransitionStartOpacity(true));
+
+        /// <summary>降级路径（方向翻转 / 跨屏 / 超距）无位移可做，只能 0→1 纯淡入。</summary>
+        [Fact]
+        public void FadeInStartsTransparent()
+            => Assert.Equal(0.0, IconPageMetrics.TransitionStartOpacity(false));
+
+        /// <summary>滑入时长为正（确实有动画，不是硬切）。</summary>
+        [Fact]
+        public void SlideDurationIsPositive()
+            => Assert.True(IconPageTransitionService.SlideDuration > TimeSpan.Zero);
+
+        /// <summary>
+        /// 旧页关闭时的视觉清理必须保持全透明：摘动画后 DP 会回落到本地值，
+        /// 若本地值恢复成 1.0，窗口销毁前可能「回闪」一下。
+        /// </summary>
+        [Fact]
+        public void OldPageCleanupKeepsPageTransparent()
+            => Assert.Equal(0.0, IconPageMetrics.TransitionEndOpacity(true));
+
+        /// <summary>新页收尾 / 中止 / 下次打开时恢复正常不透明。</summary>
+        [Fact]
+        public void NormalCleanupRestoresOpaquePage()
+            => Assert.Equal(1.0, IconPageMetrics.TransitionEndOpacity(false));
+        #endregion
+
         #region 配置开关的草稿 / 恢复默认
         [Fact]
         public void CloneCarriesTransitionSwitch()

@@ -188,6 +188,25 @@ namespace NiceDockCad.Core.Services
                 oldTop + (oldHeight - newHeight) / 2);
 
         /// <summary>
+        /// 摘除过渡动画时应写回的 <c>RootBorder.Opacity</c> 本地值。
+        /// <para>★ 旧页淡出收尾必须保持 0：动画值虽已是 0，但一旦摘除动画，DP 会回落到
+        /// 本地值；若本地值是 1.0，淡完的旧页会在窗口隐藏前瞬间「点亮」一下再消失。
+        /// 其余路径（新页收尾 / 中止 / 下次打开）恢复为 1.0。</para>
+        /// </summary>
+        /// <param name="keepTransparent">是否为「淡出结束、即将隐藏窗口」的收尾</param>
+        public static double TransitionEndOpacity(bool keepTransparent)
+            => keepTransparent ? 0.0 : 1.0;
+
+        /// <summary>
+        /// 新页过渡的起始不透明度（单框架方案）。
+        /// <para>滑入路径恒为 <b>1.0</b>：旧页已在新页起滑的同一帧隐藏，任何半透明起点都会
+        /// 透出桌面背景，看起来像「框架闪了一下」。降级路径（方向翻转 / 跨屏 / 超距）
+        /// 没有位移可做，只能 0→1 纯淡入。</para>
+        /// </summary>
+        public static double TransitionStartOpacity(bool slide)
+            => slide ? 1.0 : 0.0;
+
+        /// <summary>
         /// 按当前缩放计算 IconPage 弹窗尺寸（DIP）。
         /// </summary>
         /// <param name="config">应用配置（仅取 <see cref="AppConfig.IconScale"/>）</param>
