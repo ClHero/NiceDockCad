@@ -40,6 +40,20 @@ namespace NiceDockCad.Core.Services
                 : config.IconScale;
 
         /// <summary>
+        /// 物理像素 → DIP（WPF 逻辑像素）。
+        /// <para>
+        /// ★ 弹窗定位链路的<b>唯一</b>换算入口：<c>Visual.PointToScreen</c> 返回物理像素，
+        /// 而按钮尺寸 / 弹窗尺寸 / 工作区 / Popup.Offset 全部是 DIP。
+        /// 统一在这里换算，杜绝「物理 + DIP」混用（旧实现在 125%/150% 缩放下会偏移越界）。
+        /// 缩放非法时退化为原值，保证定位仍可用。
+        /// </para>
+        /// </summary>
+        public static double PhysicalToDip(double physical, double scale)
+            => scale > 0 && !double.IsNaN(scale) && !double.IsInfinity(scale)
+                ? physical / scale
+                : physical;
+
+        /// <summary>
         /// 按当前缩放计算 IconPage 弹窗尺寸（DIP）。
         /// </summary>
         /// <param name="config">应用配置（仅取 <see cref="AppConfig.IconScale"/>）</param>

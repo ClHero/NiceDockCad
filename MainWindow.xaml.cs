@@ -44,6 +44,8 @@ namespace NiceDockCad
         #region 状态字段
         private AppConfig _appConfig = new();
         private bool _isRefreshing;
+        /// <summary>刷新进行中又收到的请求标记：当前刷新结束后自动补跑一次，避免最后一次刷新被静默丢弃。</summary>
+        private bool _refreshPending;
         private bool _isLayoutUpdating; // 防止布局切换递归
 
         /// <summary>
@@ -61,7 +63,7 @@ namespace NiceDockCad
             _configService = new JsonConfigService();
             _logoService = new LogoService(_configService);
             _iconCacheService = new IconCacheService(_configService);
-            _loggerService = new LoggerService(_configService.GetLogFolderPath());
+            _loggerService = App.BootstrapLogger;
             // ★ 绑定全局日志门面，使无法注入 LoggerService 的服务类（PageManagerService/IconPage/ButtonBuilder…）也能记录操作
             AppLog.Initialize(_loggerService);
             _layoutCache = new LayoutCacheService(_configService);
@@ -89,6 +91,24 @@ namespace NiceDockCad
 
             // 初始化托盘
             InitializeTrayIcon();
+
+            // 屏幕拓扑 / DPI 变化时让 MonitorService 的拓扑缓存失效（拖拽期间每帧都要查屏）
+            SourceInitialized += (_, __) =>
+            {
+                var source = (System.Windows.Interop.HwndSource?)System.Windows.PresentationSource.FromVisual(this);
+                source?.AddHook(OnDisplayChanged);
+            };
+        }
+
+        /// <summary>WM_DISPLAYCHANGE / WM_SETTINGCHANGE / WM_DPICHANGED → 刷新屏幕拓扑缓存。</summary>
+        private IntPtr OnDisplayChanged(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WmDisplayChange = 0x007E;
+            const int WmSettingChange = 0x001A;
+            const int WmDpiChanged = 0x02E0;
+            if (msg == WmDisplayChange || msg == WmSettingChange || msg == WmDpiChanged)
+                _monitorService.RefreshScreens();
+            return IntPtr.Zero;
         }
 
         /// <summary>
@@ -148,21 +168,33 @@ namespace NiceDockCad
 
         /// <summary>
         /// 依据当前配置注册主界面“显示/隐藏”全局热键。
-        /// 若解析失败或组合被其它程序占用，则仅记录日志并继续（窗口仍可通过托盘操作）。
+        /// 若解析失败或组合被其它程序占用，则记录日志 + 暴露可读原因，窗口仍可通过托盘操作。
         /// </summary>
         private string? _lastRegisteredHotkey;
+
+        /// <summary>
+        /// 最近一次热键注册结果；成功为 null，失败为可直接展示给用户的中文原因（#18）。
+        /// 由 SettingsDialog 经 HotkeyStatusProvider 读取，做界面内联提示。
+        /// </summary>
+        public string? LastHotkeyError { get; private set; }
 
         private void RegisterMainHotkey()
         {
             var combo = _appConfig.HotkeyMainToggle;
-            // 组合键与上次注册一致时跳过：避免每次设置变更都重复注销/注册并刷屏日志
+            // 只与「上次注册成功」的组合比较，避免每次设置变更都重复注销/注册并刷屏日志。
+            // ★ #18 修复：旧实现无论成败都写 _lastRegisteredHotkey = combo。
+            //   注册失败后仍把该组合当成「已注册」缓存，用户改回同一组合、或只是改了别的设置，
+            //   都不会再触发重试 —— 热键就永久失效了。现在失败时清空缓存，
+            //   下一次设置变更 / 重绑会自动重试；占用它的程序退出后即可恢复。
             if (combo == _lastRegisteredHotkey)
                 return;
 
             var parsed = HotkeyHelper.Parse(combo);
             if (parsed == null)
             {
+                LastHotkeyError = $"组合键「{combo}」格式无效，请重新设置";
                 _loggerService.Warn($"全局热键配置无效，已忽略：{combo}");
+                _lastRegisteredHotkey = null;
                 return;
             }
             var (modifiers, vk) = parsed.Value;
@@ -170,14 +202,16 @@ namespace NiceDockCad
             string display = HotkeyHelper.ToDisplayString(combo);
             if (!ok)
             {
+                LastHotkeyError = $"「{display}」注册失败，可能已被其它程序占用，请更换组合键";
                 _loggerService.Warn(LogCategory.Hotkey,
                     $"全局热键 {display} 注册失败，可能已被其它程序占用。请到设置中更换组合键。");
             }
             else
             {
+                LastHotkeyError = null;
                 _loggerService.Info(LogCategory.Hotkey, $"全局热键已注册：{display}（显示/隐藏主界面）");
             }
-            _lastRegisteredHotkey = combo;
+            _lastRegisteredHotkey = ok ? combo : null;
         }
 
         /// <summary>
@@ -320,10 +354,38 @@ namespace NiceDockCad
             // ② 全局画刷：SkinThemeManager.Apply 内部先应用 UI 主题（浅/深）再派生皮肤画刷，顺序不能反
             SkinThemeManager.Apply(_appConfig);
 
+            // ③ 置顶开关（#18）：由配置驱动，取代 XAML 里写死且改不了的 Topmost="True"。
+            //    放在统一外观入口，启动、设置变更、跟随系统切换三条路径都会覆盖到。
+            Topmost = _appConfig.AlwaysOnTop;
+
             if (rebuildContextMenu)
             {
-                // ③ 重建停靠栏右键菜单，使其立即应用新皮肤（菜单在加载时创建一次）
+                // ④ 重建停靠栏右键菜单，使其立即应用新皮肤（菜单在加载时创建一次）
                 GlassBorder.ContextMenu = _menuService.CreateMainContextMenu(_appConfig.IsLocked);
+            }
+
+            // ⑤ 把外观变更推给已打开的 IconPage：旧实现只在构造 / Opened 时上底色，
+            //    拖不透明度滑块、换皮肤对已弹出的窗口毫无反应（#17 实时预览 / #20 强调色联动）。
+            ReapplyOpenIconPages();
+        }
+
+        /// <summary>
+        /// 对所有存活的 IconPage 重应用表面与选中态。
+        /// 注册表遍历先取快照，避免回调中释放实例导致集合被修改。
+        /// </summary>
+        private void ReapplyOpenIconPages()
+        {
+            try
+            {
+                foreach (var page in IconPageRegistry.Shared.Values.ToList())
+                {
+                    if (page == null || page.IsDisposed) continue;
+                    page.ReapplyAppearance();
+                }
+            }
+            catch (Exception ex)
+            {
+                _loggerService.Error("重应用已打开图标页外观失败", ex);
             }
         }
 
@@ -599,7 +661,13 @@ namespace NiceDockCad
         /// </summary>
         private async Task RefreshMainContainerSeamlessAsync()
         {
-            if (_isRefreshing) return;
+            if (_isRefreshing)
+            {
+                // ★ 合并：刷新进行中又收到请求时不再静默丢弃（快速新增页面/连点设置会让
+                //   最后一次刷新丢失、配置与 UI 分叉），记一个 pending，结束后自动补跑一次。
+                _refreshPending = true;
+                return;
+            }
             _isRefreshing = true;
 
             // 尺寸变化前捕获“就近边缘锚点”：重排（横竖排切换/增删按钮/缩放变更）会让宽高互换或增减，
@@ -619,7 +687,9 @@ namespace NiceDockCad
                 await Dispatcher.InvokeAsync(() =>
                 {
                     BackupContainer.Child = newPanel;
-                    FreezeVisualTree(BackupContainer.Child);
+                    // ★ 原 FreezeVisualTree 已移除：Visual 与 Freezable 是两条不同继承分支，
+                    //   递归整棵视觉树几乎不会命中任何 Freezable，属于纯无效遍历。
+                    //   真正需要跨线程共享的 BitmapSource 已在 IconCacheManager.GetCachedIcon 显式 Freeze。
                 }, DispatcherPriority.Background);
 
                 // 单帧切换（原子操作，无闪烁）
@@ -658,6 +728,16 @@ namespace NiceDockCad
             finally
             {
                 _isRefreshing = false;
+                if (_refreshPending)
+                {
+                    _refreshPending = false;
+                    // 排队补跑：避免在本方法 finally 内同步递归；async void 包装自带兜底。
+                    _ = Dispatcher.BeginInvoke(new Action(async () =>
+                    {
+                        try { await RefreshMainContainerSeamlessAsync(); }
+                        catch (Exception ex) { _loggerService.Error("补跑界面刷新失败", ex); }
+                    }), System.Windows.Threading.DispatcherPriority.Background);
+                }
             }
         }
 
@@ -670,7 +750,6 @@ namespace NiceDockCad
             {
                 var panel = await _uiBuilder.BuildMainPanelAsync(_appConfig);
                 container.Child = panel;
-                FreezeVisualTree(container.Child);
                 Debug.WriteLine($"📦 [容器完成] StackPanel子元素数={panel.Children.Count}");
             }
             catch (Exception ex)
@@ -689,7 +768,7 @@ namespace NiceDockCad
             try
             {
                 // 先清理页面实例缓存
-                IconCacheManager.CleanupUnused(_appConfig.PagesOrder);
+                IconCacheManager.CleanupUnusedPages(_appConfig.PagesOrder);
 
                 // 在后台线程批量加载所有页面元数据，收集图标路径
                 var allIconPaths = new List<string> { ButtonBuilder.DefaultIconPath };
@@ -720,7 +799,7 @@ namespace NiceDockCad
                 }
 
                 // 清理图标Bitmap缓存
-                IconCacheManager.CleanupUnused(allIconPaths);
+                IconCacheManager.CleanupUnusedBitmaps(allIconPaths);
             }
             catch (Exception ex)
             {
@@ -744,19 +823,6 @@ namespace NiceDockCad
             }
         }
 
-        /// <summary>
-        /// 递归冻结视觉树中的Freezable对象，降低UI开销
-        /// </summary>
-        private void FreezeVisualTree(DependencyObject? obj)
-        {
-            if (obj == null) return;
-
-            if (obj is Freezable freezable && !freezable.IsFrozen)
-                freezable.Freeze();
-
-            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(obj); i++)
-                FreezeVisualTree(VisualTreeHelper.GetChild(obj, i));
-        }
         #endregion
 
         #region 回调方法
@@ -860,7 +926,7 @@ namespace NiceDockCad
                     {
                         _iconCacheService.ClearAllCache();
                         await _layoutCache.InvalidateAllSizesAsync();
-                        IconCacheManager.CleanupUnused(_appConfig.PagesOrder);
+                        IconCacheManager.CleanupUnusedPages(_appConfig.PagesOrder);
                         await RefreshMainContainerSeamlessAsync();
                         _ = UpdateButtonOffsetsFromUIAsync();
                         ErrorPresenter.ShowIfHasErrors();
@@ -894,6 +960,9 @@ namespace NiceDockCad
             try
             {
                 var dialog = new SettingsDialog(_appConfig, _configService, _iconCacheService, _loggerService, openRewardTab: openRewardTab) { Owner = this };
+                // #18：把「最近一次热键注册结果」交给设置界面做内联提示；用委托而非强引用 MainWindow，
+                // 对话框保持可独立构造（也方便以后接 DI / 单测）。
+                dialog.HotkeyStatusProvider = () => LastHotkeyError;
                 // 同上：async void 订阅者自带 try-catch，否则 SaveAndNotify 的 catch 拦不住这里的异常。
                 dialog.SettingsChanged += async () =>
                 {

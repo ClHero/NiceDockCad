@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows;
 using System.Windows.Interop;
+using static NiceDockCad.Core.Helpers.NativeMethods;
 
 namespace NiceDockCad.Core.Services
 {
@@ -54,109 +55,19 @@ namespace NiceDockCad.Core.Services
         #endregion
 
         #region Win32 API
-        [DllImport("shell32.dll")]
-        private static extern int SHGetDesktopFolder(out IShellFolder ppshf);
-
-        // ★ SHParseDisplayName 统一取用 NativeMethods（本文件曾与 Core/Helpers/NativeMethods.cs 各存一份）
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr CreatePopupMenu();
-
-        [DllImport("user32.dll")]
-        private static extern bool DestroyMenu(IntPtr hMenu);
-
-        [DllImport("user32.dll")]
-        private static extern int GetMenuItemCount(IntPtr hMenu);
-
-        [DllImport("user32.dll")]
-        private static extern uint TrackPopupMenuEx(
-            IntPtr hmenu,
-            uint fuFlags,
-            int x,
-            int y,
-            IntPtr hwnd,
-            IntPtr lptpm);
-
-        // ★ SHGetMalloc / IMalloc 统一取用 NativeMethods（本文件曾与 Core/Helpers/NativeMethods.cs 各存一份，
-        //   且本文件的 IMalloc 把 Alloc/GetSize 声明为 uint，64 位下存在截断风险；NativeMethods 版用 IntPtr 更准确）
-
-        [DllImport("user32.dll")]
-        private static extern int GetSystemMetrics(int nIndex);
+        // ★ #10：SHGetDesktopFolder / CreatePopupMenu / DestroyMenu / GetMenuItemCount /
+        //   TrackPopupMenuEx / GetSystemMetrics / SetWindowLongPtr / GetWindowLongPtr /
+        //   CallWindowProc 及其依赖的 IShellFolder、STRRET、WindowProcDelegate
+        //   全部收拢到 Core/Helpers/NativeMethods.cs，本文件不再出现任何 [DllImport]。
+        //   SHParseDisplayName / SHGetMalloc / IMalloc 更早前已收拢完毕。
 
         private const int SM_CXDRAG = 1;
         private const int SM_CYDRAG = 2;
         #endregion
 
         #region COM 接口定义
-        /// <summary>
-        /// IShellFolder — 代表 Shell 命名空间中的一个文件夹
-        /// </summary>
-        [ComImport]
-        [Guid("000214E6-0000-0000-C000-000000000046")]
-        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        private interface IShellFolder
-        {
-            void ParseDisplayName(
-                IntPtr hwnd,
-                IntPtr pbc,
-                [MarshalAs(UnmanagedType.LPWStr)] string pszDisplayName,
-                out uint pchEaten,
-                out IntPtr ppidl,
-                ref uint pdwAttributes);
-
-            void EnumObjects(
-                IntPtr hwnd,
-                uint grfFlags,
-                out IntPtr ppenumIDList);
-
-            void BindToObject(
-                IntPtr pidl,
-                IntPtr pbc,
-                [In] ref Guid riid,
-                out IntPtr ppv);
-
-            void BindToStorage(
-                IntPtr pidl,
-                IntPtr pbc,
-                [In] ref Guid riid,
-                out IntPtr ppv);
-
-            [PreserveSig]
-            int CompareIDs(
-                IntPtr lParam,
-                IntPtr pidl1,
-                IntPtr pidl2);
-
-            void CreateViewObject(
-                IntPtr hwndOwner,
-                [In] ref Guid riid,
-                out IntPtr ppv);
-
-            void GetAttributesOf(
-                uint cidl,
-                [MarshalAs(UnmanagedType.LPArray)] IntPtr[] apidl,
-                ref uint rgfInOut);
-
-            void GetUIObjectOf(
-                IntPtr hwndOwner,
-                uint cidl,
-                [MarshalAs(UnmanagedType.LPArray)] IntPtr[] apidl,
-                [In] ref Guid riid,
-                uint rgfReserved,
-                out IntPtr ppv);
-
-            void GetDisplayNameOf(
-                IntPtr pidl,
-                uint uFlags,
-                out STRRET pName);
-
-            void SetNameOf(
-                IntPtr hwnd,
-                IntPtr pidl,
-                [MarshalAs(UnmanagedType.LPWStr)] string pszName,
-                uint uFlags,
-                out IntPtr ppidlOut);
-        }
+        // ★ IShellFolder 已移入 NativeMethods（SHGetDesktopFolder 的签名需要它）。
+        //   IContextMenu* 系列不参与任何 P/Invoke 签名，仍留在本业务文件。
 
         /// <summary>
         /// IContextMenu — Shell 右键菜单核心接口
@@ -266,14 +177,7 @@ namespace NiceDockCad.Core.Services
 
         // ★ IMalloc 接口定义已移至 NativeMethods.IMalloc（与 SHGetMalloc 一并收拢）
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct STRRET
-        {
-            public uint uType;
-            public IntPtr pOleStr;
-            public uint uOffset;
-            public IntPtr cStr;
-        }
+        // ★ STRRET 已随 IShellFolder 移入 NativeMethods（using static 导入同名嵌套类型）。
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct CMINVOKECOMMANDINFO
@@ -335,36 +239,12 @@ namespace NiceDockCad.Core.Services
             public WindowProcDelegate? WndProcDelegate;
         }
 
-        private delegate IntPtr WindowProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+        // ★ WindowProcDelegate 已移入 NativeMethods（SetWindowLongPtr 的签名需要它）。
         #endregion
 
         #region SetWindowLongPtr（用于窗口子类化）
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr SetWindowLongPtr(
-            IntPtr hWnd,
-            int nIndex,
-            IntPtr dwNewLong);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr SetWindowLongPtr(
-            IntPtr hWnd,
-            int nIndex,
-            WindowProcDelegate dwNewLong);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr GetWindowLongPtr(
-            IntPtr hWnd,
-            int nIndex);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr CallWindowProc(
-            IntPtr lpPrevWndFunc,
-            IntPtr hWnd,
-            uint msg,
-            IntPtr wParam,
-            IntPtr lParam);
-
-        private const int GWLP_WNDPROC = -4;
+        // ★ #10：四个 P/Invoke 与 GWLP_WNDPROC 常量均已收拢到 NativeMethods，
+        //   本文件通过 using static 继续使用同名调用（包含 WindowProcDelegate 重载）。
         #endregion
 
         // ──────────────────── 公开 API ────────────────────

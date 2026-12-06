@@ -35,6 +35,18 @@
     <SolidColorBrush x:Key="Surface.Pressed" Color="#14151A20"/>
     <SolidColorBrush x:Key="Surface.Selected" Color="{StaticResource Accent.50}"/>
 
+    <!-- ========== 玻璃层交互态 / 提示底板 ==========
+         dock 栏与 IconPage 是半透明玻璃表面，直接压在任意壁纸上，
+         不能套用不透明的 Surface.*（会变成一排实心方块）。
+         这五支令牌一律半透明，运行时由 SkinThemeManager.ApplyShellPalette
+         从当前强调色 / 外壳底色派生覆盖，实现「换皮肤/换深浅 → 交互色同步跟随」。
+         ★ 新增/删除键必须 Light 与 Dark 两个文件同步，见文件头规则。 -->
+    <SolidColorBrush x:Key="Glass.Hover" Color="#302563EB"/>
+    <SolidColorBrush x:Key="Glass.Selected" Color="#302563EB"/>
+    <SolidColorBrush x:Key="Glass.SelectedHover" Color="#452563EB"/>
+    <SolidColorBrush x:Key="Glass.SelectedBorder" Color="#992563EB"/>
+    <SolidColorBrush x:Key="Tip.Backplate" Color="#B0F1F2F4"/>
+
     <!-- ========== 文字（Text）========== -->
     <SolidColorBrush x:Key="Text.Primary" Color="{StaticResource Neutral.900}"/>
     <SolidColorBrush x:Key="Text.Secondary" Color="{StaticResource Neutral.700}"/>

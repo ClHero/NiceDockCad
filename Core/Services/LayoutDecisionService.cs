@@ -19,6 +19,9 @@ namespace NiceDockCad.Core.Services
         private const double EnterThresholdPixels = 50.0;
         // 退出边缘区域阈值：距离边缘 80 像素时脱离（滞回，防抖动）
         private const double ExitThresholdPixels = 80.0;
+        // 角落滞回权重：当前停靠模式对应那条边的距离乘该系数，更「近」一些，
+        // 使角落里优先保持用户刚离开的边，避免方向突然翻转触发整界面重建。
+        private const double HysteresisWeight = 0.8;
 
         /// <summary>
         /// 根据窗口当前位置计算布局决策（多屏感知）
@@ -41,71 +44,72 @@ namespace NiceDockCad.Core.Services
             MonitorService monitor,
             bool multiMonitorEnabled)
         {
-            var workArea = screen.WorkingArea;
-            double winLeft = window.Left;
-            double winRight = window.Left + window.ActualWidth;
-            double winTop = window.Top;
-            double winBottom = window.Top + window.ActualHeight;
-
-            double enterX = EnterThresholdPixels;
-            double exitX = ExitThresholdPixels;
-            double enterY = EnterThresholdPixels;
-            double exitY = ExitThresholdPixels;
-
-            // 当前模式用于滞回判断：已在边缘模式时用更宽的退出阈值
-            bool wasLeft = currentMode == LayoutMode.Left;
-            bool wasRight = currentMode == LayoutMode.Right;
-            bool wasTop = currentMode == LayoutMode.Top;
-            bool wasBottom = currentMode == LayoutMode.Bottom;
-
             // 是否忽略 seam（主副屏相接边）的吸附：
             //  - 开启多屏：按几何判定，seam 边不作为吸附边界，让窗口可自由跨屏；
-            //  - 关闭多屏：窗口已被限制在所选单屏，该屏四条边（含与邻屏相接的 seam）都是硬边界，均应可吸附。
+            //  - 关闭多屏：窗口已被限制在所选单屏，该屏四条边（含与邻屏相接的 seam）都是硬边界。
             bool seamIgnored = multiMonitorEnabled;
-            bool outerLeft = !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Left);
-            bool outerRight = !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Right);
-            bool outerTop = !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Top);
-            bool outerBottom = !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Bottom);
+            return DecideLayoutCore(
+                window.Left, window.Top, window.ActualWidth, window.ActualHeight,
+                screen.WorkingArea, currentMode,
+                !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Left),
+                !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Right),
+                !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Top),
+                !seamIgnored || monitor.IsOuterEdge(screen, ScreenEdge.Bottom));
+        }
 
-            // ===== 左边缘：窗口靠左 → 垂直排列，IconPage向右弹出 =====
-            if (outerLeft)
+        /// <summary>
+        /// 纯计算核心（不依赖 Window / Win32，供单元测试直接调用）。
+        /// <para>
+        /// ★ 旧实现按 左→右→上→下 的顺序「首个命中即返回」，没有比较哪条边更近：
+        /// 拖到角落（如左下）时无条件判为 Left(竖排)，从底边横排拖过去就会突然翻转方向，
+        /// 触发整界面重建与锚点还原，产生视觉跳变，也可能重新落进吸附阈值形成横跳。
+        /// 现改为先算出四条候选边的距离取最小者，并对「当前停靠模式对应边」施加滞回权重，
+        /// 保证距离接近时保持用户刚离开的那条边。
+        /// </para>
+        /// </summary>
+        /// <param name="outerLeft/Right/Top/Bottom">对应边是否为几何外侧边（由调用方按多屏开关与 seam 判定）</param>
+        public static (LayoutMode Mode, Orientation IconOrientation, PlacementMode IconPlacement) DecideLayoutCore(
+            double winLeft, double winTop, double winWidth, double winHeight,
+            Rect workArea, LayoutMode currentMode,
+            bool outerLeft, bool outerRight, bool outerTop, bool outerBottom)
+        {
+            double winRight = winLeft + winWidth;
+            double winBottom = winTop + winHeight;
+
+            var candidates = new List<(double weightedDistance, LayoutMode mode, Orientation orientation, PlacementMode placement)>();
+
+            void Consider(bool outer, bool isCurrent, double distance,
+                LayoutMode mode, Orientation orientation, PlacementMode placement)
             {
-                bool enterLeft = winLeft < workArea.Left + enterX;
-                bool stayLeft = wasLeft && winLeft < workArea.Left + exitX;
-                if (enterLeft || stayLeft)
-                    return (LayoutMode.Left, Orientation.Vertical, PlacementMode.Right);
+                if (!outer) return;
+                double threshold = isCurrent ? ExitThresholdPixels : EnterThresholdPixels;
+                if (distance > threshold) return;
+                candidates.Add((distance * (isCurrent ? HysteresisWeight : 1.0),
+                    mode, orientation, placement));
             }
 
-            // ===== 右边缘：窗口靠右 → 垂直排列，IconPage向左弹出 =====
-            if (outerRight)
-            {
-                bool enterRight = winRight > workArea.Right - enterX;
-                bool stayRight = wasRight && winRight > workArea.Right - exitX;
-                if (enterRight || stayRight)
-                    return (LayoutMode.Right, Orientation.Vertical, PlacementMode.Left);
-            }
+            Consider(outerLeft, currentMode == LayoutMode.Left,
+                winLeft - workArea.Left,
+                LayoutMode.Left, Orientation.Vertical, PlacementMode.Right);
+            Consider(outerRight, currentMode == LayoutMode.Right,
+                workArea.Right - winRight,
+                LayoutMode.Right, Orientation.Vertical, PlacementMode.Left);
+            Consider(outerTop, currentMode == LayoutMode.Top,
+                winTop - workArea.Top,
+                LayoutMode.Top, Orientation.Horizontal, PlacementMode.Bottom);
+            Consider(outerBottom, currentMode == LayoutMode.Bottom,
+                workArea.Bottom - winBottom,
+                LayoutMode.Bottom, Orientation.Horizontal, PlacementMode.Top);
 
-            // ===== 上边缘：窗口靠上 → 水平排列，IconPage向下弹出 =====
-            if (outerTop)
+            if (candidates.Count > 0)
             {
-                bool enterTop = winTop < workArea.Top + enterY;
-                bool stayTop = wasTop && winTop < workArea.Top + exitY;
-                if (enterTop || stayTop)
-                    return (LayoutMode.Top, Orientation.Horizontal, PlacementMode.Bottom);
-            }
-
-            // ===== 下边缘：窗口靠下 → 水平排列，IconPage向上弹出 =====
-            if (outerBottom)
-            {
-                bool enterBottom = winBottom > workArea.Bottom - enterY;
-                bool stayBottom = wasBottom && winBottom > workArea.Bottom - exitY;
-                if (enterBottom || stayBottom)
-                    return (LayoutMode.Bottom, Orientation.Horizontal, PlacementMode.Top);
+                // OrderBy 是稳定排序：距离相同时保持「左→右→上→下」的旧优先级，便于回归对比
+                var best = candidates.OrderBy(c => c.weightedDistance).First();
+                return (best.mode, best.orientation, best.placement);
             }
 
             // ===== 中间区域：不吸附。排列方向/弹出方向按当前停靠模式推断（左/右→竖排，上/下/中→横排），
-            // 仅“真正命中其它边缘吸附”才允许方向切换——避免竖排停靠在屏幕右侧但未达吸附阈值
-            // （或该边为 seam 被多屏模式忽略）时，被这里无条件切回横排而“跳”到另一布局方向。
+            // 仅「真正命中其它边缘吸附」才允许方向切换——避免竖排停靠在屏幕右侧但未达吸附阈值时被切回横排。
             Orientation stayOrientation =
                 (currentMode == LayoutMode.Left || currentMode == LayoutMode.Right)
                     ? Orientation.Vertical : Orientation.Horizontal;

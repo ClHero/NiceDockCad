@@ -140,6 +140,10 @@
                             <CheckBox x:Name="ShowAddButtonCheck" Content="显示新增页面 + 按钮" IsChecked="True"/>
                             <CheckBox x:Name="ShowLogoCheck" Content="显示 Logo" Margin="0,8,0,0"/>
                             <CheckBox x:Name="AutoStartCheck" Content="开机自启" Margin="0,8,0,0"/>
+                            <!-- #18：置顶不再是 MainWindow.xaml 里写死的 Topmost="True"，改为可配置项。
+                                 关闭后停靠栏会被其它窗口遮住（桌面层模式），仍可从托盘菜单唤出。 -->
+                            <CheckBox x:Name="AlwaysOnTopCheck" Content="始终置顶（关闭后可被其它窗口遮挡）"
+                                      IsChecked="True" Margin="0,8,0,0"/>
                             <!-- 多显示器支持：开启则主界面可在主副屏间自由拖动；关闭且有多块屏时由下方下拉框选择显示屏幕 -->
                             <CheckBox x:Name="MultiMonitorCheck" Content="允许主界面在主副屏间移动" Margin="0,8,0,0"
                                       ToolTipService.ShowOnDisabled="True"
@@ -157,13 +161,23 @@
 
                     <!-- 快捷键 -->
                     <GroupBox Header="快捷键" Margin="0,0,0,16">
-                        <StackPanel Orientation="Horizontal" Margin="8" VerticalAlignment="Center">
-                            <TextBlock Text="显示/隐藏主界面：" VerticalAlignment="Center"/>
-                            <Button x:Name="HotkeyRebindBtn" MinWidth="120" Padding="8,2" Margin="6,0,0,0"
-                                    Click="HotkeyRebindBtn_Click"/>
-                            <TextBlock x:Name="HotkeyHint" Text="（点击按钮后按下组合键）"
-                                       Foreground="{DynamicResource Text.Secondary}"
-                                       VerticalAlignment="Center" Margin="8,0,0,0"/>
+                        <StackPanel Margin="8">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="显示/隐藏主界面：" VerticalAlignment="Center"/>
+                                <Button x:Name="HotkeyRebindBtn" MinWidth="120" Padding="8,2" Margin="6,0,0,0"
+                                        Click="HotkeyRebindBtn_Click"/>
+                                <TextBlock x:Name="HotkeyHint" Text="（点击按钮后按下组合键）"
+                                           Foreground="{DynamicResource Text.Secondary}"
+                                           VerticalAlignment="Center" Margin="8,0,0,0"/>
+                            </StackPanel>
+                            <!-- #18：注册失败（组合被占用 / 格式无效）不再只写日志，界面内联提示。
+                                 注册成功的组合由 MainWindow 缓存，失败时清空缓存以便下次自动重试。 -->
+                            <TextBlock x:Name="HotkeyErrorTip"
+                                       Visibility="Collapsed"
+                                       TextWrapping="Wrap"
+                                       Style="{StaticResource ND.Text.Caption}"
+                                       Foreground="{DynamicResource Danger.Text}"
+                                       Margin="0,6,0,0"/>
                         </StackPanel>
                     </GroupBox>
                 </StackPanel>
@@ -285,19 +299,24 @@
                                     <Slider x:Name="PopupOpacitySlider"
                                             Grid.Column="0"
                                             Minimum="0.0" Maximum="1.0"
-                                            Value="0.20"
+                                            Value="0.88"
                                             TickFrequency="0.05"
                                             IsSnapToTickEnabled="True"
                                             Foreground="{DynamicResource Accent.Default}"
                                             ValueChanged="OpacitySlider_ValueChanged"/>
                                     <TextBlock x:Name="PopupOpacityValue"
                                                Grid.Column="1"
-                                               Text="20%"
+                                               Text="88%"
                                                Width="45"
                                                TextAlignment="Right"
                                                Style="{StaticResource ND.Text.Caption}"
                                                VerticalAlignment="Center"/>
                                 </Grid>
+                                <!-- #17：说明默认值调整与低透明度下的可读性兜底，避免用户把滑块拉到 0 后以为文字丢字 -->
+                                <TextBlock Style="{StaticResource ND.Text.Caption}"
+                                           Foreground="{DynamicResource Text.Tertiary}"
+                                           TextWrapping="Wrap" Margin="0,8,0,0"
+                                           Text="默认 88%：过低会让面板几乎全透明，图标文字压在壁纸上难以辨认（通透感应由亚克力毛玻璃承担）。加载/空状态提示自带底板，低透明度下仍可读。拖动即时预览。"/>
                             </StackPanel>
                         </GroupBox>
 
@@ -414,10 +433,22 @@
             </TabItem>
         </TabControl>
 
-        <!-- 底部关闭按钮 -->
-        <Button Content="关闭"
-                HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                Width="80"
-                Click="CloseBtn_Click"/>
+        <!-- 底部操作区（#18）：草稿对象 + 即时预览，但提供整体回滚与恢复默认。
+             「取消」把打开对话框时的快照写回主配置并通知主界面重应用外观；
+             「确定」保留当前草稿（改动已在编辑时实时写盘）。 -->
+        <StackPanel Orientation="Horizontal"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom">
+            <Button x:Name="ResetDefaultsBtn" Content="恢复默认设置"
+                    Width="110" Margin="0,0,8,0"
+                    Click="ResetDefaultsBtn_Click"
+                    ToolTip="仅重置本页可设置的选项，页面列表、窗口位置与布局方向保持不变"/>
+            <Button x:Name="CancelBtn" Content="取消"
+                    Width="80" Margin="0,0,8,0"
+                    Click="CancelBtn_Click"
+                    ToolTip="放弃本次打开设置以来的全部改动，恢复到打开前的状态"/>
+            <Button x:Name="OkBtn" Content="确定"
+                    Width="80"
+                    Click="CloseBtn_Click"/>
+        </StackPanel>
     </Grid>
 </Window>

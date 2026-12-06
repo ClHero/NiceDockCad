@@ -22,6 +22,10 @@ using WinImage = System.Windows.Controls.Image;
 using WinPoint = System.Windows.Point;
 using WinProcess = System.Diagnostics.Process;
 using WpfPlacementMode = System.Windows.Controls.Primitives.PlacementMode;
+// ★ #10：Win32 声明已收拢到 NativeMethods；partial class 的 using 是【按文件】生效的，
+//   故本分部必须单独静态导入，才能与 IconPage.KeyboardHook.cs 共享同一组符号。
+using static NiceDockCad.Core.Helpers.NativeMethods;
+using RECT = NiceDockCad.Core.Helpers.NativeMethods.HookRECT;
 
 namespace NiceDockCad.UI
 {
@@ -152,7 +156,7 @@ namespace NiceDockCad.UI
             }
 
             GetWindowRect(hwnd, out RECT rc);
-            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            int exStyle = unchecked((int)GetWindowLongPtr(hwnd, GWL_EXSTYLE).ToInt64());
             bool wasTopmost = (exStyle & WS_EX_TOPMOST) != 0;
             ForceQlWindowTopmost(hwnd);
             QlDiag($"强制置顶 QuickLook 预览窗：hwnd=0x{hwnd.ToString("X")}；rect=({rc.Left},{rc.Top})-({rc.Right},{rc.Bottom})；原本已置顶={wasTopmost}");

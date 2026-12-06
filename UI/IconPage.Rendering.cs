@@ -74,6 +74,8 @@ namespace NiceDockCad.UI
                 // 使用Render优先级：图标数据就绪后立即渲染到UI，无延迟
                 await Dispatcher.InvokeAsync(() =>
                 {
+                    // #9：扫描是 await 出来的，回 UI 前弹窗可能已被 Dispose
+                    if (_disposed) return;
                     RenderIcons(icons);
                     _iconsLoaded = true;
                 }, DispatcherPriority.Render);
@@ -83,6 +85,7 @@ namespace NiceDockCad.UI
                 Debug.WriteLine($"[IconPage] 加载图标失败: {ex.Message}");
                 await Dispatcher.InvokeAsync(() =>
                 {
+                    if (_disposed) return;
                     LoadingTip.Visibility = Visibility.Collapsed;
                     ShowEmptyTip("加载失败，请点击刷新");
                 });
@@ -112,6 +115,8 @@ namespace NiceDockCad.UI
 
                 // 后台扫描文件夹
                 var newIcons = await ScanIconsBackgroundAsync();
+                // #9：扫描期间弹窗可能已释放，取消后的空结果不得触发缓存写入 / 渲染
+                if (_disposed || _scanCts.IsCancellationRequested) return;
 
                 bool hasChanged = HasIconListChanged(oldIcons, newIcons);
 
@@ -135,7 +140,10 @@ namespace NiceDockCad.UI
                         }
                     }
 
-                    // 更新缓存
+                    // 更新缓存前释放旧列表的 COM 指针（ReleaseIcons 会把指针置零，重复调用安全）
+                    if (_iconData.TryGetValue(_pageMeta.Id, out var replaced)
+                        && !ReferenceEquals(replaced, newIcons))
+                        ReleaseIcons(replaced);
                     _iconData[_pageMeta.Id] = newIcons;
 
                     // ★ 只保存图标缓存，不在此处 SaveLayout
@@ -146,6 +154,7 @@ namespace NiceDockCad.UI
                     // 在UI线程重新渲染（RenderIcons 内部会分配布局并 SaveLayout）
                     await Dispatcher.InvokeAsync(() =>
                     {
+                        if (_disposed) return;
                         RenderIcons(newIcons);
                         Debug.WriteLine($"[IconPage] 静默刷新：数据已更新，共 {newIcons.Count} 个图标。PageId={_pageMeta.Id}");
                     }, DispatcherPriority.Background);
@@ -175,20 +184,52 @@ namespace NiceDockCad.UI
             return !oldKeys.SequenceEqual(newKeys, StringComparer.OrdinalIgnoreCase);
         }
 
-        private async Task<List<CachedIcon>> ScanIconsBackgroundAsync()
+        /// <summary>
+        /// 并发复用：扫描期间再次请求时返回「同一个进行中的 Task」。
+        /// ★ 旧实现在 _isScanning 时直接返回空列表，调用方会据此渲染空页面并把空列表
+        ///   写入 _iconData 与磁盘缓存，表现为快速刷新 / 重开弹窗后图标「消失」。
+        /// </summary>
+        private Task<List<CachedIcon>> ScanIconsBackgroundAsync()
         {
-            if (string.IsNullOrEmpty(_pageMeta.FolderPath) || !Directory.Exists(_pageMeta.FolderPath))
-                return new List<CachedIcon>();
+            lock (_scanGate)
+            {
+                if (_inFlightScan != null) return _inFlightScan;
+                var task = ScanIconsCoreAsync(_scanCts.Token);
+                _inFlightScan = task;
+                _ = task.ContinueWith(_ =>
+                {
+                    lock (_scanGate) { _inFlightScan = null; }
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                return task;
+            }
+        }
 
-            if (_isScanning)
+        private async Task<List<CachedIcon>> ScanIconsCoreAsync(CancellationToken cancellationToken)
+        {
+            // #9：弹窗已释放 / 已被取消时，连目录枚举都不必开始。
+            if (_disposed || cancellationToken.IsCancellationRequested
+                || string.IsNullOrEmpty(_pageMeta.FolderPath) || !Directory.Exists(_pageMeta.FolderPath))
                 return new List<CachedIcon>();
 
             _isScanning = true;
             try
             {
+                // 本轮若被取消，统一走这个收尾：释放已建 COM 指针并返回空列表，
+                // 绝不把「半截扫描结果」写回 _iconData / 磁盘缓存。
+                static bool Aborted(CancellationToken t, bool disposed) => disposed || t.IsCancellationRequested;
+
                 var icons = await Task.Run(() =>
                 {
                     var result = new List<CachedIcon>();
+
+                    // 扫描随时可能因弹窗 Dispose 而失去意义；循环内每轮检查一次，
+                    // 提前退出时把本轮已创建的 IShellItem 全部释放，避免 COM 泄漏。
+                    List<CachedIcon> AbortNow()
+                    {
+                        ReleaseIcons(result);
+                        result.Clear();
+                        return result;
+                    }
 
                     // 1. 先扫描子文件夹（只扫描一级，不递归）
                     try
@@ -196,6 +237,8 @@ namespace NiceDockCad.UI
                         var directories = Directory.GetDirectories(_pageMeta.FolderPath);
                         foreach (var dir in directories)
                         {
+                            if (Aborted(cancellationToken, _disposed)) return AbortNow();
+                            IntPtr shellItem = IntPtr.Zero;
                             try
                             {
                                 var dirInfo = new DirectoryInfo(dir);
@@ -205,7 +248,7 @@ namespace NiceDockCad.UI
                                     continue;
 
                                 // ★ 使用 ShellItemService 创建 IShellItem
-                                IntPtr shellItem = ShellItemService.Instance.CreateShellItem(dir);
+                                shellItem = ShellItemService.Instance.CreateShellItem(dir);
                                 if (shellItem == IntPtr.Zero) continue;
 
                                 string displayName = ShellItemService.Instance.GetDisplayName(shellItem);
@@ -226,6 +269,12 @@ namespace NiceDockCad.UI
                             }
                             catch (Exception ex)
                             {
+                                // ★ 中途失败也要释放已创建的 COM 指针，否则持续泄漏
+                                if (shellItem != IntPtr.Zero)
+                                {
+                                    ShellItemService.Instance.ReleaseShellItem(shellItem);
+                                    shellItem = IntPtr.Zero;
+                                }
                                 Debug.WriteLine($"[IconPage] 扫描文件夹失败：{dir}，{ex.Message}");
                             }
                         }
@@ -242,6 +291,8 @@ namespace NiceDockCad.UI
 
                         foreach (var file in files)
                         {
+                            if (Aborted(cancellationToken, _disposed)) return AbortNow();
+                            IntPtr shellItem = IntPtr.Zero;
                             try
                             {
                                 var fileInfo = new FileInfo(file);
@@ -251,7 +302,7 @@ namespace NiceDockCad.UI
                                     continue;
 
                                 // ★ 使用 ShellItemService 创建 IShellItem
-                                IntPtr shellItem = ShellItemService.Instance.CreateShellItem(file);
+                                shellItem = ShellItemService.Instance.CreateShellItem(file);
                                 if (shellItem == IntPtr.Zero) continue;
 
                                 string displayName = ShellItemService.Instance.GetDisplayName(shellItem);
@@ -272,6 +323,11 @@ namespace NiceDockCad.UI
                             }
                             catch (Exception ex)
                             {
+                                if (shellItem != IntPtr.Zero)
+                                {
+                                    ShellItemService.Instance.ReleaseShellItem(shellItem);
+                                    shellItem = IntPtr.Zero;
+                                }
                                 Debug.WriteLine($"[IconPage] 扫描文件失败：{file}，{ex.Message}");
                             }
                         }
@@ -284,22 +340,25 @@ namespace NiceDockCad.UI
                     // ★ 按 SortKey 排序（与资源管理器一致）
                     result.Sort((a, b) => string.Compare(a.SortKey, b.SortKey, StringComparison.OrdinalIgnoreCase));
 
+                    // Dispose 可能恰好发生在排序期间，此处再兜一次
+                    if (Aborted(cancellationToken, _disposed)) return AbortNow();
                     return result;
                 });
 
+                // #9：异步返回后弹窗可能已被释放。此时不得写缓存、不得回 UI，
+                //     并释放本轮扫描创建的所有 COM 指针。
+                if (Aborted(cancellationToken, _disposed))
+                {
+                    ReleaseIcons(icons);
+                    return new List<CachedIcon>();
+                }
+
                 if (icons.Count > 0)
                 {
-                    // ★ 释放旧的 ShellItemPtr（如果有的话）
-                    if (_iconData.TryGetValue(_pageMeta.Id, out var oldList))
-                    {
-                        foreach (var oldIcon in oldList)
-                        {
-                            if (oldIcon.ShellItemPtr != IntPtr.Zero)
-                            {
-                                ShellItemService.Instance.ReleaseShellItem(oldIcon.ShellItemPtr);
-                            }
-                        }
-                    }
+                    // ★ 替换列表前释放旧的 ShellItemPtr（ReleaseIcons 会置零，避免二次释放）
+                    if (_iconData.TryGetValue(_pageMeta.Id, out var oldList)
+                        && !ReferenceEquals(oldList, icons))
+                        ReleaseIcons(oldList);
 
                     // 更新缓存
                     _iconData[_pageMeta.Id] = icons;
@@ -579,7 +638,7 @@ namespace NiceDockCad.UI
                         $"向页面(ID={_pageMeta.Id})拖入新增 {files.Length} 个文件/文件夹");
                     _iconData[_pageMeta.Id] = existingList;
                     // 重新渲染（会重新分配槽位并保存布局）
-                    _ = Dispatcher.InvokeAsync(() => RenderIcons(existingList), DispatcherPriority.Render);
+                    _ = Dispatcher.InvokeAsync(() => { if (!_disposed) RenderIcons(existingList); }, DispatcherPriority.Render);
                     // 持久化图标数据
                     _ = SaveIconCacheAsync(existingList);
                 }
@@ -680,13 +739,14 @@ namespace NiceDockCad.UI
 
         private async Task RefreshIconsAsync()
         {
+            if (_disposed) return;
             RefreshBtn.IsEnabled = false;
             RefreshBtn.Content = "刷新中...";
 
             try
             {
-                // ★ 清除内存缓存，强制重新加载
-                _iconData.TryRemove(_pageMeta.Id, out _);
+                // ★ 清除内存缓存，强制重新加载（先释放旧列表的 COM 指针）
+                if (_iconData.TryRemove(_pageMeta.Id, out var discarded)) ReleaseIcons(discarded);
 
                 // ★ 刷新=重新扫描文件夹（反映实际文件系统状态）
                 if (!string.IsNullOrEmpty(_pageMeta.FolderPath) && Directory.Exists(_pageMeta.FolderPath))
@@ -694,13 +754,13 @@ namespace NiceDockCad.UI
                     var icons = await ScanIconsBackgroundAsync();
                     if (icons.Count > 0)
                     {
-                        await Dispatcher.InvokeAsync(() => RenderIcons(icons), DispatcherPriority.Render);
+                        await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderIcons(icons); }, DispatcherPriority.Render);
                         AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：扫描到 {icons.Count} 个图标");
                         return;
                     }
                     // 文件夹为空：也清空页面显示
                     _iconData[_pageMeta.Id] = new List<CachedIcon>();
-                    await Dispatcher.InvokeAsync(() => RenderIcons(new List<CachedIcon>()), DispatcherPriority.Render);
+                    await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderIcons(new List<CachedIcon>()); }, DispatcherPriority.Render);
                     AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：文件夹为空");
                     return;
                 }
@@ -716,7 +776,7 @@ namespace NiceDockCad.UI
                         if (deserialized?.Count > 0)
                         {
                             _iconData[_pageMeta.Id] = deserialized;
-                            await Dispatcher.InvokeAsync(() => RenderIcons(deserialized), DispatcherPriority.Render);
+                            await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderIcons(deserialized); }, DispatcherPriority.Render);
                             AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：从缓存恢复 {deserialized.Count} 个图标");
                             return;
                         }
@@ -728,7 +788,7 @@ namespace NiceDockCad.UI
                 }
 
                 // ★ 都失败了：渲染空列表
-                await Dispatcher.InvokeAsync(() => RenderIcons(new List<CachedIcon>()), DispatcherPriority.Render);
+                await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderIcons(new List<CachedIcon>()); }, DispatcherPriority.Render);
             }
             catch (Exception ex)
             {
@@ -737,14 +797,18 @@ namespace NiceDockCad.UI
                 AppLog.Error(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})失败", ex);
                 try
                 {
-                    await Dispatcher.InvokeAsync(() => ShowEmptyTip("刷新失败，请重试"), DispatcherPriority.Render);
+                    await Dispatcher.InvokeAsync(() => { if (!_disposed) ShowEmptyTip("刷新失败，请重试"); }, DispatcherPriority.Render);
                 }
                 catch { /* 弹窗已释放时忽略 UI 回写 */ }
             }
             finally
             {
-                RefreshBtn.IsEnabled = true;
-                RefreshBtn.Content = "刷新";
+                // #9：释放后控件虽仍在对象树里，但不应再回写状态
+                if (!_disposed)
+                {
+                    RefreshBtn.IsEnabled = true;
+                    RefreshBtn.Content = "刷新";
+                }
             }
         }
 
@@ -807,6 +871,8 @@ namespace NiceDockCad.UI
                     string key = icon.FilePath ?? icon.Name;
                     if (seen.Add(key))
                         deduped.Add(icon);
+                    else
+                        ReleaseIcons(new[] { icon }); // 被去重丢弃的图标也要释放 COM 指针
                 }
                 int removedCount = icons.Count - deduped.Count;
 

@@ -92,7 +92,8 @@ namespace NiceDockCad.Config
         //窗口位置（用double?，避免首次运行无值）
         public double? WindowLeft { get; set; }
         public double? WindowTop { get; set; }
-        // 布局模式（存为字符串，避免WPF依赖）
+        // 布局模式：用字符串转换器持久化，避免枚举重排后旧配置被解释成别的模式
+        [JsonConverter(typeof(JsonStringEnumConverter))]
         public LayoutMode CurrentLayoutMode { get; set; } = LayoutMode.Bottom;
         // 图标排列方向（存字符串）
         [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -144,9 +145,11 @@ namespace NiceDockCad.Config
         public string? PreferredScreenDeviceName { get; set; }
 
         /// <summary>
-        /// 弹出页面（IconPage）背景不透明度（0.0~1.0，默认0.20）
+        /// 弹出页面（IconPage）背景不透明度（0.0~1.0）。
+        /// ★ 旧默认 0.20 让面板几乎全透明，图标文字/加载提示直接压在壁纸上，可读性很差；
+        ///   通透感改由亚克力 DWM 层承担，底色需保证文字对比度。
         /// </summary>
-        public double PopupOpacity { get; set; } = 0.20;
+        public double PopupOpacity { get; set; } = 0.88;
 
         /// <summary>
         /// 是否启用亚克力毛玻璃效果（DWM 实时背景模糊 + 皮肤色着色）。
@@ -156,6 +159,65 @@ namespace NiceDockCad.Config
         /// </para>
         /// </summary>
         public bool AcrylicEnabled { get; set; } = true;
+
+        /// <summary>
+        /// 主界面是否始终置顶（默认 true，与历史行为一致）。
+        /// <para>#18：原为 MainWindow.xaml 里写死的 <c>Topmost="True"</c>，用户无法关闭。
+        /// 关闭后退化为普通窗口，会被其它应用遮挡，但仍可通过托盘菜单 / 全局热键唤出。</para>
+        /// </summary>
+        public bool AlwaysOnTop { get; set; } = true;
+
+        #region 设置草稿（#18：设置对话框不再直接持有主窗口的配置实例）
+
+        /// <summary>
+        /// 创建完整副本（<c>PagesOrder</c> 单独复制列表，避免两实例共享同一个 List 引用）。
+        /// 供 SettingsDialog 打开时生成「草稿」与「打开前快照」。
+        /// </summary>
+        public AppConfig Clone()
+        {
+            var copy = (AppConfig)MemberwiseClone();
+            copy.PagesOrder = new List<string>(PagesOrder);
+            return copy;
+        }
+
+        /// <summary>
+        /// 只把「设置对话框管辖」的字段从 <paramref name="source"/> 复制到本实例。
+        /// <para>
+        /// ★ 刻意【不】复制运行时状态：<c>PagesOrder</c> / <c>WindowLeft</c> / <c>WindowTop</c> /
+        /// <c>CurrentLayoutMode</c> / <c>IconOrientation</c> / <c>IconPagePlacement</c> /
+        /// <c>IsLocked</c> / <c>IconPageMaxHeightRatio</c> / <c>ConfigVersion</c>。
+        /// 这些字段由主窗口、拖拽层、页面管理器各自维护；若一并回滚，
+        /// 用户「点取消」时窗口位置、页面顺序、锁定状态会意外退回打开设置之前。
+        /// </para>
+        /// </summary>
+        public void ApplySettingsFrom(AppConfig source)
+        {
+            if (source == null || ReferenceEquals(this, source)) return;
+
+            ShowAddButton = source.ShowAddButton;
+            ShowLogo = source.ShowLogo;
+            AutoStart = source.AutoStart;
+            HotkeyMainToggle = source.HotkeyMainToggle;
+            IconScale = source.IconScale;
+            PageButtonSize = source.PageButtonSize;
+            CurrentTheme = source.CurrentTheme;
+            SkinThemeEnabled = source.SkinThemeEnabled;
+            ActiveSkinId = source.ActiveSkinId;
+            CustomBackgroundColor = source.CustomBackgroundColor;
+            MainWindowOpacity = source.MainWindowOpacity;
+            PopupOpacity = source.PopupOpacity;
+            AcrylicEnabled = source.AcrylicEnabled;
+            MultiMonitorEnabled = source.MultiMonitorEnabled;
+            PreferredScreenDeviceName = source.PreferredScreenDeviceName;
+            AlwaysOnTop = source.AlwaysOnTop;
+        }
+
+        /// <summary>
+        /// 把本页可设置的选项恢复为出厂默认；运行时状态（页面列表 / 窗口位置 / 布局方向）保持不动。
+        /// </summary>
+        public void ResetSettingsToDefaults() => ApplySettingsFrom(new AppConfig());
+
+        #endregion
     }
     // ✅ 必须：定义Orientation和PlacementMode（否则AppConfig不认识）
     public enum Orientation

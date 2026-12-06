@@ -36,6 +36,15 @@
     <!-- 选中态：Accent.500 以 22% 不透明度合成到 Base 上的等效实色 -->
     <SolidColorBrush x:Key="Surface.Selected" Color="#FF1D314F"/>
 
+    <!-- ========== 玻璃层交互态 / 提示底板 ==========
+         与 Theme.Light.xaml 键名一一对应；深色下强调色取 400 级（更亮），
+         提示底板取深色外壳而非白色 —— 白底板在深色玻璃上会刺眼。 -->
+    <SolidColorBrush x:Key="Glass.Hover" Color="#3A60A5FA"/>
+    <SolidColorBrush x:Key="Glass.Selected" Color="#3060A5FA"/>
+    <SolidColorBrush x:Key="Glass.SelectedHover" Color="#4560A5FA"/>
+    <SolidColorBrush x:Key="Glass.SelectedBorder" Color="#9960A5FA"/>
+    <SolidColorBrush x:Key="Tip.Backplate" Color="#B01F2227"/>
+
     <!-- ========== 文字（Text）========== -->
     <SolidColorBrush x:Key="Text.Primary" Color="{StaticResource Neutral.975}"/>
     <SolidColorBrush x:Key="Text.Secondary" Color="{StaticResource Neutral.300}"/>

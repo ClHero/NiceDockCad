@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using static NiceDockCad.Core.Helpers.NativeMethods;
 
 namespace NiceDockCad.UI
 {
@@ -17,16 +18,8 @@ namespace NiceDockCad.UI
     public partial class IconPage
     {
         #region Win32 文件拖放（解决 AllowsTransparency=True 的 Popup 不支持 OLE 拖放）
-
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "DragQueryFileW")]
-        private static extern uint DragQueryFile(IntPtr hDrop, uint iFile, IntPtr lpszFile, uint cch);
-
-        [DllImport("shell32.dll")]
-        private static extern void DragAcceptFiles(IntPtr hWnd, bool fAccept);
-
-        [DllImport("shell32.dll")]
-        private static extern void DragFinish(IntPtr hDrop);
-
+        // ★ P/Invoke 声明统一收拢在 Core/Helpers/NativeMethods.cs（本文件通过 using static 调用），
+        //   避免同一 Win32 函数在多处各写一份签名、日后分叉。
         private const int WM_DROPFILES = 0x0233;
 
         private HwndSource? _fileDropHwndSource;

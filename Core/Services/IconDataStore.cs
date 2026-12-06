@@ -30,10 +30,14 @@ namespace NiceDockCad.Core.Services
         public bool TryGetValue(string pageId, [MaybeNullWhen(false)] out List<CachedIcon> icons)
             => _data.TryGetValue(pageId, out icons);
 
-        /// <summary>读写指定页面的图标列表（写 null 等同于移除语义，请勿如此调用）</summary>
+        /// <summary>
+        /// 读写指定页面的图标列表。读取不存在的键时<b>自动登记</b>空列表：
+        /// 旧实现返回一个临时 List，调用方 Add 之后数据会静默丢失。
+        /// setter 写 null 等同于移除语义，请勿如此调用。
+        /// </summary>
         public List<CachedIcon> this[string pageId]
         {
-            get => _data.TryGetValue(pageId, out var list) ? list : new List<CachedIcon>();
+            get => _data.GetOrAdd(pageId, _ => new List<CachedIcon>());
             set => _data[pageId] = value;
         }
 

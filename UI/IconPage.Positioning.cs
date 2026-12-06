@@ -102,6 +102,14 @@ namespace NiceDockCad.UI
             var workArea = MonitorService.Default.GetWorkAreaForWindow(
                 System.Windows.Application.Current?.MainWindow);
 
+            // ★ 单位统一：PointToScreen 返回物理像素，而 btnW/H、popupW/H、workArea、
+            //   Popup.HorizontalOffset 全部是 DIP。旧代码把两者直接相加，末尾再整体除以 scale，
+            //   在 125% / 150% / 混合 DPI 下必然偏移、错误缩小或越界。
+            //   这里一次性把按钮左上角换算为 DIP，之后全链路只使用 DIP。
+            var dpi = VisualTreeHelper.GetDpi(_targetButton);
+            double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+
             WinPoint btnScreen;
             try
             {
@@ -112,8 +120,8 @@ namespace NiceDockCad.UI
                 return;
             }
 
-            double btnLeft = btnScreen.X;
-            double btnTop = btnScreen.Y;
+            double btnLeft = IconPageMetrics.PhysicalToDip(btnScreen.X, sx);
+            double btnTop = IconPageMetrics.PhysicalToDip(btnScreen.Y, sy);
             double btnRight = btnLeft + btnW;
             double btnBottom = btnTop + btnH;
 
@@ -158,12 +166,9 @@ namespace NiceDockCad.UI
                 }
             }
 
-            // ===== 按可用空间约束弹窗尺寸（防覆盖按钮/主界面、防超屏）=====
-            // 用「按钮到屏幕边缘的实际可用空间」重算视口行/列数：高度取「图标高度的整数倍」，
-            // 装不下的图标走滚动查看（滚动条隐藏，与 >36 图标时一致）；宽度同理，防低分辨率下弹窗超屏。
-            var dpi = VisualTreeHelper.GetDpi(_targetButton);
+            // ===== 按可用空间约束弹窗尺寸（坐标与尺寸统一为 DIP）=====
             ApplySizeConstraints(ref popupW, ref popupH, placement,
-                btnLeft, btnTop, btnRight, btnBottom, workArea, dpi);
+                btnLeft, btnTop, btnRight, btnBottom, workArea);
 
             double popupLeft, popupTop;
 
@@ -188,26 +193,29 @@ namespace NiceDockCad.UI
                     break;
             }
 
-            // 边界校正：popupLeft/popupTop 源自 PointToScreen，是「物理像素」；
-            // 而 workArea 是 DIP。这里先把工作区换算到物理像素再比较，避免高 DPI 下钳制错位。
-            // （dpi 已在「按可用空间约束弹窗尺寸」阶段取得）
-            double waLeftPx = workArea.Left * dpi.DpiScaleX;
-            double waTopPx = workArea.Top * dpi.DpiScaleY;
-            double waRightPx = workArea.Right * dpi.DpiScaleX;
-            double waBottomPx = workArea.Bottom * dpi.DpiScaleY;
+            // 边界校正（全部 DIP）：ScreenMargin / PopupGap 也是 DIP，不再乘缩放
+            double waLeft = workArea.Left + ScreenMargin;
+            double waTop = workArea.Top + ScreenMargin;
+            double waRight = workArea.Right - ScreenMargin;
+            double waBottom = workArea.Bottom - ScreenMargin;
 
-            if (popupLeft < waLeftPx + ScreenMargin)
-                popupLeft = waLeftPx + ScreenMargin;
-            else if (popupLeft + popupW > waRightPx - ScreenMargin)
-                popupLeft = waRightPx - ScreenMargin - popupW;
+            if (popupLeft < waLeft)
+                popupLeft = waLeft;
+            else if (popupLeft + popupW > waRight)
+                popupLeft = waRight - popupW;
 
-            if (popupTop < waTopPx + ScreenMargin)
-                popupTop = waTopPx + ScreenMargin;
-            else if (popupTop + popupH > waBottomPx - ScreenMargin)
-                popupTop = waBottomPx - ScreenMargin - popupH;
+            if (popupTop < waTop)
+                popupTop = waTop;
+            else if (popupTop + popupH > waBottom)
+                popupTop = waBottom - popupH;
 
-            HorizontalOffset = popupLeft / dpi.DpiScaleX;
-            VerticalOffset = popupTop / dpi.DpiScaleY;
+            // 弹窗比工作区还大时，右/下对齐会把左上角推成负数，二次兜底
+            if (popupLeft < waLeft) popupLeft = waLeft;
+            if (popupTop < waTop) popupTop = waTop;
+
+            // Absolute 模式下 HorizontalOffset/VerticalOffset 是 DIP，直接赋值，不再除以 scale
+            HorizontalOffset = popupLeft;
+            VerticalOffset = popupTop;
         }
 
         /// <summary>
@@ -224,47 +232,41 @@ namespace NiceDockCad.UI
         /// <param name="popupW">弹窗期望宽度（DIP），约束后回写实际宽度</param>
         /// <param name="popupH">弹窗期望高度（DIP），约束后回写实际高度</param>
         /// <param name="placement">最终弹出方向（已含智能翻转）</param>
-        /// <param name="btnLeft/btnTop/btnRight/btnBottom">按钮屏幕坐标（物理像素，PointToScreen）</param>
+        /// <param name="btnLeft/btnTop/btnRight/btnBottom">按钮屏幕坐标（<b>DIP</b>，已在 UpdatePosition 统一换算）</param>
         /// <param name="workArea">弹窗所在屏幕工作区（DIP）</param>
-        /// <param name="dpi">按钮所在 DPI 缩放（DIP↔物理换算）</param>
         private void ApplySizeConstraints(ref double popupW, ref double popupH,
             Config.PlacementMode placement,
             double btnLeft, double btnTop, double btnRight, double btnBottom,
-            Rect workArea, DpiScale dpi)
+            Rect workArea)
         {
-            double sx = dpi.DpiScaleX, sy = dpi.DpiScaleY;
-            double waLeftPx = workArea.Left * sx;
-            double waTopPx = workArea.Top * sy;
-            double waRightPx = workArea.Right * sx;
-            double waBottomPx = workArea.Bottom * sy;
-
-            // 各方向的实际可用空间（物理像素）：弹窗不能越过「按钮 ↔ 屏幕边缘」之外的区域
-            double availWpx, availHpx;
+            // 全链路 DIP：按钮坐标 / 工作区 / 弹窗尺寸同处一个坐标系，
+            // 不再出现「物理像素 - DIP」相减或末尾 /scale 的混合运算。
+            double availW, availH;
             switch (placement)
             {
                 case Config.PlacementMode.Top:    // 向上弹出：垂直受「按钮上边 ↔ 工作区顶」限制
-                    availHpx = btnTop - waTopPx - (PopupGap + ScreenMargin) * sy;
-                    availWpx = waRightPx - waLeftPx - 2 * ScreenMargin * sx;
+                    availH = btnTop - workArea.Top - (PopupGap + ScreenMargin);
+                    availW = workArea.Width - 2 * ScreenMargin;
                     break;
                 case Config.PlacementMode.Bottom: // 向下弹出：垂直受「按钮下边 ↔ 工作区底」限制
-                    availHpx = waBottomPx - btnBottom - (PopupGap + ScreenMargin) * sy;
-                    availWpx = waRightPx - waLeftPx - 2 * ScreenMargin * sx;
+                    availH = workArea.Bottom - btnBottom - (PopupGap + ScreenMargin);
+                    availW = workArea.Width - 2 * ScreenMargin;
                     break;
                 case Config.PlacementMode.Left:   // 向左弹出：水平受「按钮左边 ↔ 工作区左」限制
-                    availWpx = btnLeft - waLeftPx - (PopupGap + ScreenMargin) * sx;
-                    availHpx = waBottomPx - waTopPx - 2 * ScreenMargin * sy;
+                    availW = btnLeft - workArea.Left - (PopupGap + ScreenMargin);
+                    availH = workArea.Height - 2 * ScreenMargin;
                     break;
                 case Config.PlacementMode.Right:  // 向右弹出：水平受「按钮右边 ↔ 工作区右」限制
                 default:
-                    availWpx = waRightPx - btnRight - (PopupGap + ScreenMargin) * sx;
-                    availHpx = waBottomPx - waTopPx - 2 * ScreenMargin * sy;
+                    availW = workArea.Right - btnRight - (PopupGap + ScreenMargin);
+                    availH = workArea.Height - 2 * ScreenMargin;
                     break;
             }
 
-            // 可用空间（物理）→ DIP，再换算成「图标尺寸整数倍」的行/列数（至少 1 行 1 列）
+            // 可用空间（DIP）→ 换算成「图标尺寸整数倍」的行/列数（至少 1 行 1 列）
             double scrollBarWidth = SystemParameters.VerticalScrollBarWidth; // DIP（Hidden 模式仍占位）
-            double availW = Math.Max(0, availWpx) / sx;
-            double availH = Math.Max(0, availHpx) / sy;
+            availW = Math.Max(0, availW);
+            availH = Math.Max(0, availH);
 
             int rows = Math.Clamp(
                 (int)Math.Floor((availH - RootPadding * 2 - HeaderAreaHeight) / _itemSize), 1, GridRows);

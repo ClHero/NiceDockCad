@@ -95,18 +95,30 @@
                        Grid.Row="1"
                        Text="加载中..."
                        Style="{StaticResource ND.Text.Subtitle}"
+                       Foreground="{DynamicResource Text.Primary}"
+                       Background="{DynamicResource Tip.Backplate}"
+                       Padding="16,8"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="Visible"/>
 
             <!-- 空状态提示（仅当无图标时显示）
-                 注意：本弹窗背景是「皮肤色 + PopupOpacity(默认 0.20)」的高透明底，
-                 文字直接压在近乎透明的面板上。若日后反馈看不清，正确解法是
-                 给提示文字加一层半透明底板，而不是继续加深文字颜色。 -->
+                 可读性方案（#17）：PopupOpacity 默认已从 0.20 提到 0.88，底色本身足够实；
+                 但用户仍可把滑块拉到接近 0，此时整块面板透明、文字直接压在壁纸上。
+                 故两块提示各自带一层 Tip.Backplate 半透明底板（由 SkinThemeManager
+                 从外壳底色派生，深浅主题都可读），而不是继续加深文字颜色 ——
+                 后者在深色壁纸上会越改越糟。底板挂在 TextBlock 自身，
+                 代码里切换 LoadingTip/EmptyTip.Visibility 时会连带隐藏，不会留空色块。 -->
             <TextBlock x:Name="EmptyTip"
                        Grid.Row="1"
                        Text="文件夹为空，点击刷新或添加程序"
                        Style="{StaticResource ND.Text.BodySecondary}"
+                       Foreground="{DynamicResource Text.Primary}"
+                       Background="{DynamicResource Tip.Backplate}"
+                       Padding="16,8"
+                       TextWrapping="Wrap"
+                       MaxWidth="420"
+                       TextAlignment="Center"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        Visibility="Collapsed"/>

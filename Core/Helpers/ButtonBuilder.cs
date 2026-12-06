@@ -30,8 +30,9 @@ namespace NiceDockCad.Core.Helpers
         //   用户壁纸上，换成不透明底色就会变成一排实心方块，玻璃感全失；且壁纸颜色不可控，
         //   任何单一实色都无法保证可读。白色半透明在任意壁纸、任意主题下都读作"玻璃"，
         //   因此这两支画刷与主题无关是【正确设计】，不要"顺手"改成令牌。
-        //   真正需要跟随主题的是交互色（悬停高亮 / 选中环），已在 PageButtonDropRegistry
-        //   改走 Accent.Default，与全应用强调色统一。
+        //   真正需要跟随主题的是交互色（悬停高亮 / 选中环）：PageButtonDropRegistry 已改走
+        //   Accent.Default，本文件的「+」按钮悬停与 IconPage 选中态则改走 Glass.* 语义令牌
+        //   （由 SkinThemeManager 从 Accent.Default 派生），全应用强调色因此完全统一。
         private static readonly SolidColorBrush GlassButtonBackground =
             new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
         private static readonly SolidColorBrush GlassButtonBorder =
@@ -83,6 +84,7 @@ namespace NiceDockCad.Core.Helpers
 
                 // 圆形毛玻璃模板
                 var addTemplate = new ControlTemplate(typeof(Button));
+                var addRoot = new FrameworkElementFactory(typeof(Grid));
                 var border = new FrameworkElementFactory(typeof(Border), "Border");
                 border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
                 border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
@@ -94,12 +96,25 @@ namespace NiceDockCad.Core.Helpers
                 addContent.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
                 addContent.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
                 border.AppendChild(addContent);
+                addRoot.AppendChild(border);
+
+                // ★ #20：悬停不再写死「纯白 alpha 直接替换 Border.Background」。
+                //   改为铺一层独立的 Glass.Hover 叠加层，用 SetResourceReference 做 DynamicResource：
+                //   · 不覆盖 Border 的底色（玻璃质感保留，只是叠一层强调色）；
+                //   · 皮肤 / 深浅主题切换会整体替换资源字典，动态引用会跟着重算，
+                //     而把画刷对象塞进 Setter 会把旧引用缓存住，换肤后悬停色纹丝不动；
+                //   · 与页面按钮拖拽高亮、IconPage 图标选中态共用同一支强调色。
+                var hoverOverlay = new FrameworkElementFactory(typeof(Border), "HoverOverlay");
+                hoverOverlay.SetValue(Border.CornerRadiusProperty, new CornerRadius(20));
+                hoverOverlay.SetValue(Border.IsHitTestVisibleProperty, false);
+                hoverOverlay.SetValue(UIElement.OpacityProperty, 0.0);
+                hoverOverlay.SetResourceReference(Border.BackgroundProperty, "Glass.Hover");
+                addRoot.AppendChild(hoverOverlay);
 
                 var addHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-                addHover.Setters.Add(new Setter(Border.BackgroundProperty,
-                    new SolidColorBrush(Color.FromArgb(0x50, 0xFF, 0xFF, 0xFF)), "Border"));
+                addHover.Setters.Add(new Setter(UIElement.OpacityProperty, 1.0, "HoverOverlay"));
 
-                addTemplate.VisualTree = border;
+                addTemplate.VisualTree = addRoot;
                 addTemplate.Triggers.Add(addHover);
                 addButton.Template = addTemplate;
 

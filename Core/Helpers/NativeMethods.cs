@@ -512,6 +512,274 @@ namespace NiceDockCad.Core.Helpers
 
         #endregion
 
+        #region Win32 文件拖放（P/Invoke 唯一声明地：IconPage.FileDrop 经 using static 调用）
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "DragQueryFileW")]
+        public static extern uint DragQueryFile(IntPtr hDrop, uint iFile, IntPtr lpszFile, uint cch);
+
+        [DllImport("shell32.dll")]
+        public static extern void DragAcceptFiles(IntPtr hWnd, bool fAccept);
+
+        [DllImport("shell32.dll")]
+        public static extern void DragFinish(IntPtr hDrop);
+        #endregion
+
+        // ============================================================================
+        // 以下为 #10「P/Invoke 收拢」第二批：原先散落在 MonitorService / WindowDragService /
+        // ShellContextMenuService / IconPage.KeyboardHook / IconExtractService / ShellItemService
+        // 里的本地 [DllImport] 及其依赖的 struct / delegate / 常量，全部集中到本文件。
+        // 业务文件只用 using static 引用，不再重复声明。
+        //
+        // ★ 类型命名刻意带模块前缀（MonitorRECT / DragRECT / HookRECT …）：
+        //   多个模块各自有字段名大小写不同的 RECT，共用一个名字会串味；
+        //   业务文件通过 using 别名保持原有短名，调用点一行都不用改。
+        // ============================================================================
+
+        #region 图标提取 / Shell 内存（IconExtractService、ShellItemService）
+
+        /// <summary>IconExtractService 曾用本地 SHGetFileInfo/SHFILEINFO，现复用「Win32 API」region 中已有的同一组声明。</summary>
+        [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory", SetLastError = false)]
+        public static extern void CopyMemory(IntPtr dest, IntPtr src, uint count);
+
+        #endregion
+
+        #region 显示器拓扑 / Per-Monitor DPI（MonitorService）
+
+        [DllImport("shcore.dll")]
+        public static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromPoint(System.Drawing.Point pt, int dwFlags);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr MonitorFromRect(ref MonitorRECT lprc, uint dwFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
+
+        public delegate bool MonitorEnumProc(IntPtr hmonitor, IntPtr hdcMonitor, ref MonitorRECT lprcMonitor, IntPtr dwData);
+
+        /// <summary>Win32 RECT（物理像素，小写字段名，与 MonitorService 原本地定义一致）。</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MonitorRECT
+        {
+            public int left, top, right, bottom;
+        }
+
+        /// <summary>Win32 MONITORINFOEX（含设备名，用于比较「最近屏是否为自身」）。</summary>
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        public struct MONITORINFOEX
+        {
+            public int cbSize;
+            public MonitorRECT rcMonitor;
+            public MonitorRECT rcWork;
+            public uint dwFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+            public string szDevice;
+        }
+
+        #endregion
+
+        #region 窗口拖拽 / 命中测试（WindowDragService）
+
+        [DllImport("user32.dll")]
+        public static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
+        public static extern bool ScreenToClient(IntPtr hWnd, ref DragPOINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetCursorPos(out DragPOINT lpPoint);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out DragRECT lpRect);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DragPOINT
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct DragRECT
+        {
+            public int left;
+            public int top;
+            public int right;
+            public int bottom;
+            public int Width => right - left;
+            public int Height => bottom - top;
+        }
+
+        #endregion
+
+        #region 低层键盘钩子 / QuickLook 预览窗置顶 / 窗口子类化（IconPage.*、ShellContextMenuService）
+
+        public delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        public delegate IntPtr WindowProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KBDLLHOOKSTRUCT
+        {
+            public int vkCode;
+            public int scanCode;
+            public int flags;
+            public int time;
+            public IntPtr dwExtraInfo;
+        }
+
+        /// <summary>Win32 RECT（大写字段名，与 IconPage.KeyboardHook / QuickLook 原本地定义一致）。</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct HookRECT
+        {
+            public int Left, Top, Right, Bottom;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+        public static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetFocus();
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out HookRECT lpRect);
+
+        // ★ 64 位安全：GetWindowLong 在 x64 下返回 32 位 LONG，取扩展样式 / 窗口过程指针会被截断。
+        //   KeyboardHook 与 ShellContextMenuService 原先各存一份完全相同的声明，这里合并为一处。
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, WindowProcDelegate dwNewLong);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern IntPtr CallWindowProc(
+            IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetWindowPos(
+            IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+
+        public const int WH_KEYBOARD_LL = 13;
+        public const int WM_KEYDOWN = 0x0100;
+        public const int WM_SYSKEYDOWN = 0x0104;
+        public const int GWL_EXSTYLE = -20;
+        public const int GWLP_WNDPROC = -4;
+        public const int WS_EX_TOPMOST = 0x00000008;
+        public const uint SWP_NOSIZE = 0x0001;
+        public const uint SWP_NOMOVE = 0x0002;
+        public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint SWP_SHOWWINDOW = 0x0040;
+        public static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+
+        #endregion
+
+        #region Shell 右键菜单（ShellContextMenuService）
+
+        [DllImport("shell32.dll")]
+        public static extern int SHGetDesktopFolder(out IShellFolder ppshf);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr CreatePopupMenu();
+
+        [DllImport("user32.dll")]
+        public static extern bool DestroyMenu(IntPtr hMenu);
+
+        [DllImport("user32.dll")]
+        public static extern int GetMenuItemCount(IntPtr hMenu);
+
+        [DllImport("user32.dll")]
+        public static extern uint TrackPopupMenuEx(
+            IntPtr hmenu, uint fuFlags, int x, int y, IntPtr hwnd, IntPtr lptpm);
+
+        [DllImport("user32.dll")]
+        public static extern int GetSystemMetrics(int nIndex);
+
+        /// <summary>STRRET（IShellFolder.GetDisplayNameOf 用，随接口一并从业务文件收拢）。</summary>
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct STRRET
+        {
+            public uint uType;
+            public IntPtr pOleStr;
+            public uint uOffset;
+            public IntPtr cStr;
+        }
+
+        /// <summary>
+        /// IShellFolder COM 接口。SHGetDesktopFolder 的签名需要它，故从 ShellContextMenuService
+        /// 一并移入；业务文件通过 using static 继续用短名，调用点不变。
+        /// </summary>
+        [ComImport]
+        [Guid("000214E6-0000-0000-C000-000000000046")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IShellFolder
+        {
+            void ParseDisplayName(IntPtr hwnd, IntPtr pbc,
+                [MarshalAs(UnmanagedType.LPWStr)] string pszDisplayName,
+                out uint pchEaten, out IntPtr ppidl, ref uint pdwAttributes);
+            void EnumObjects(IntPtr hwnd, uint grfFlags, out IntPtr ppenumIDList);
+            void BindToObject(IntPtr pidl, IntPtr pbc, [In] ref Guid riid, out IntPtr ppv);
+            void BindToStorage(IntPtr pidl, IntPtr pbc, [In] ref Guid riid, out IntPtr ppv);
+            [PreserveSig]
+            int CompareIDs(IntPtr lParam, IntPtr pidl1, IntPtr pidl2);
+            void CreateViewObject(IntPtr hwndOwner, [In] ref Guid riid, out IntPtr ppv);
+            void GetAttributesOf(uint cidl, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] apidl, ref uint rgfInOut);
+            void GetUIObjectOf(IntPtr hwndOwner, uint cidl,
+                [MarshalAs(UnmanagedType.LPArray)] IntPtr[] apidl,
+                [In] ref Guid riid, uint rgfReserved, out IntPtr ppv);
+            void GetDisplayNameOf(IntPtr pidl, uint uFlags, out STRRET pName);
+            void SetNameOf(IntPtr hwnd, IntPtr pidl,
+                [MarshalAs(UnmanagedType.LPWStr)] string pszName, uint uFlags, out IntPtr ppidlOut);
+        }
+
+        #endregion
+
         #region CFSTR 常量 - 剪贴板格式名称
 
         /// <summary>

@@ -39,7 +39,9 @@ namespace NiceDockCad.Config
     }
 
     /// <summary>
-    /// 图标内存缓存管理器（线程安全）
+    /// 图标内存缓存管理器（线程安全）。
+    /// ★ 页面实例与位图缓存的清理入口已拆开：旧实现 CleanupUnused 把「图标路径」
+    ///   当作 pageId 传入，导致每次刷新都 Dispose 并移除全部 IconPage 实例。
     /// </summary>
     public static class IconCacheManager
     {
@@ -47,8 +49,12 @@ namespace NiceDockCad.Config
         public static ConcurrentDictionary<string, IconPage> PageInstances { get; } = new();
         // 缓存所有图标数据（字节级缓存）
         public static ConcurrentDictionary<string, List<CachedIcon>> IconData { get; } = new();
-        //图标BitmapSource缓存
-        private static readonly ConcurrentDictionary<string, BitmapSource> _iconBitmapCache = new();
+
+        /// <summary>位图缓存上限：长期运行不再单调增长，超出按最近使用时间淘汰（LRU）。</summary>
+        private const int MaxBitmapCacheEntries = 256;
+        /// <summary>值里的 LastUsed 是访问序号（Interlocked 自增），越大越新。</summary>
+        private static readonly ConcurrentDictionary<string, (BitmapSource Bitmap, long LastUsed)> _iconBitmapCache = new();
+        private static long _accessCounter;
 
         /// <summary>
         /// 获取缓存的图标BitmapSource（如果不存在则加载并缓存）
@@ -58,27 +64,41 @@ namespace NiceDockCad.Config
             if (string.IsNullOrWhiteSpace(iconPath))
                 return null;
 
-            // 1. 优先从缓存获取
-            if (_iconBitmapCache.TryGetValue(iconPath, out var cachedBitmap))
-                return cachedBitmap;
-
-            // 2. 加载图标
-            var bitmap = IconHelper.LoadBitmapSource(iconPath);
-            if (bitmap != null)
+            if (_iconBitmapCache.TryGetValue(iconPath, out var entry))
             {
-                // 冻结BitmapSource以便跨线程/跨元素安全共享
-                if (bitmap.CanFreeze && !bitmap.IsFrozen)
-                {
-                    bitmap.Freeze();
-                }
-                _iconBitmapCache.TryAdd(iconPath, bitmap);
+                _iconBitmapCache.TryUpdate(iconPath,
+                    (entry.Bitmap, Interlocked.Increment(ref _accessCounter)), entry);
+                return entry.Bitmap;
             }
+
+            var bitmap = IconHelper.LoadBitmapSource(iconPath);
+            if (bitmap == null) return null;
+
+            // 冻结BitmapSource以便跨线程/跨元素安全共享
+            if (bitmap.CanFreeze && !bitmap.IsFrozen)
+                bitmap.Freeze();
+
+            _iconBitmapCache.TryAdd(iconPath, (bitmap, Interlocked.Increment(ref _accessCounter)));
+            TrimBitmapCache();
             return bitmap;
         }
-        /// <summary>
-        /// 清理不再使用的IconPage实例（降低内存占用）
-        /// </summary>
-        public static void CleanupUnused(IEnumerable<string> activePageIds)
+
+        private static void TrimBitmapCache()
+        {
+            if (_iconBitmapCache.Count <= MaxBitmapCacheEntries) return;
+            int overflow = _iconBitmapCache.Count - MaxBitmapCacheEntries;
+            foreach (var key in _iconBitmapCache
+                         .OrderBy(kv => kv.Value.LastUsed)
+                         .Take(overflow)
+                         .Select(kv => kv.Key)
+                         .ToList())
+            {
+                _iconBitmapCache.TryRemove(key, out _);
+            }
+        }
+
+        /// <summary>清理不再使用的 IconPage 实例。参数必须是 <b>pageId</b> 集合。</summary>
+        public static void CleanupUnusedPages(IEnumerable<string> activePageIds)
         {
             var activeSet = new HashSet<string>(activePageIds);
             foreach (var key in PageInstances.Keys.ToList())
@@ -96,24 +116,27 @@ namespace NiceDockCad.Config
             }
         }
 
+        /// <summary>清理不再使用的图标位图缓存。参数必须是 <b>图标路径</b> 集合。</summary>
+        public static void CleanupUnusedBitmaps(IEnumerable<string> activeIconPaths)
+        {
+            var activeSet = new HashSet<string>(activeIconPaths, StringComparer.OrdinalIgnoreCase);
+            foreach (var key in _iconBitmapCache.Keys.ToList())
+            {
+                if (!activeSet.Contains(key))
+                    _iconBitmapCache.TryRemove(key, out _);
+            }
+        }
+
         /// <summary>
         /// 清空全部内存图标缓存（IconPage 实例 / 图标数据 / 位图缓存）。
-        /// 供「清空图标缓存」类强制重置场景调用，需与磁盘缓存清理（IconCacheService.ClearAllCache）配合：
-        /// IconPage 打开时优先命中本类的 IconData 内存缓存，若只清磁盘而漏清这里，
-        /// 已打开过的页面重开后仍会读到内存旧数据，导致「清了个寂寞」。
+        /// 供「清空图标缓存」类强制重置场景调用，需与磁盘缓存清理（IconCacheService.ClearAllCache）配合。
         /// </summary>
         public static void ClearAll()
         {
             foreach (var page in PageInstances.Values.ToList())
             {
-                try
-                {
-                    page.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    Debug.WriteLine($"[IconCacheManager] 释放图标页失败：{ex.Message}");
-                }
+                try { page.Dispose(); }
+                catch (Exception ex) { Debug.WriteLine($"[IconCacheManager] 释放图标页失败：{ex.Message}"); }
             }
             PageInstances.Clear();
             IconData.Clear();

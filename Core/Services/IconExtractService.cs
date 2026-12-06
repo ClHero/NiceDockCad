@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using static NiceDockCad.Core.Helpers.NativeMethods;
 
 namespace NiceDockCad.Core.Services
 {
@@ -14,21 +15,9 @@ namespace NiceDockCad.Core.Services
     /// </summary>
     public class IconExtractService
     {
-        [DllImport("shell32.dll", CharSet = CharSet.Auto)]
-        private static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes,
-            ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
-
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        private struct SHFILEINFO
-        {
-            public IntPtr hIcon;
-            public int iIcon;
-            public uint dwAttributes;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-            public string szDisplayName;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
-            public string szTypeName;
-        }
+        // ★ #10：SHGetFileInfo / SHFILEINFO 已统一取用 NativeMethods 中同一组声明
+        //   （CharSet.Unicode 与旧本地 CharSet.Auto 在 Windows 上等价，布局完全相同）。
+        //   本文件不再出现任何 [DllImport]。
 
         private const uint SHGFI_ICON = 0x100;
         private const uint SHGFI_LARGEICON = 0x0;

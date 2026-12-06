@@ -14,7 +14,30 @@ namespace NiceDockCad.Dialogs
 {
     public partial class SettingsDialog : Window
     {
+        /// <summary>
+        /// 草稿配置（#18）：所有控件编辑只作用于它，不直接改主窗口持有的实例。
+        /// 保留变量名 _config，使下方既有逻辑无需逐行改写。
+        /// </summary>
         private readonly AppConfig _config;
+
+        /// <summary>主窗口持有的共享配置实例；仅在广播 SettingsChanged 前同步，保证即时预览拿到新值。</summary>
+        private readonly AppConfig _live;
+
+        /// <summary>打开对话框瞬间的快照；「取消」时用它整体回滚。</summary>
+        private readonly AppConfig _snapshot;
+
+        /// <summary>控件事件是否已订阅（SyncUIFromDraft 可能被「恢复默认」重复调用，不能叠加订阅）。</summary>
+        private bool _eventsSubscribed;
+
+        /// <summary>程序化回填 UI 期间抑制「值变化即保存」，避免恢复默认时把每个控件写一遍盘。</summary>
+        private bool _suppressEvents;
+
+        /// <summary>
+        /// 由主窗口注入：读取最近一次全局热键注册结果（null=成功）。
+        /// 用委托而非强引用 MainWindow，保持对话框可独立构造。
+        /// </summary>
+        public Func<string?>? HotkeyStatusProvider { get; set; }
+
         private readonly IConfigService _configService;
         private readonly IconCacheService _iconCache;
         private readonly LoggerService _logger;
@@ -66,7 +89,11 @@ namespace NiceDockCad.Dialogs
             IconCacheService iconCache, LoggerService logger, bool openRewardTab = false)
         {
             InitializeComponent();
-            _config = config;
+            _live = config;
+            // ★ 深拷贝两份：草稿供 UI 编辑，快照供「取消」回滚。
+            //   Clone() 会单独复制 PagesOrder 列表，杜绝草稿与主实例共享同一个 List 引用。
+            _config = config.Clone();
+            _snapshot = config.Clone();
             _configService = configService;
             _iconCache = iconCache;
             _logger = logger;
@@ -90,6 +117,9 @@ namespace NiceDockCad.Dialogs
                 try
                 {
                     await _configService.SaveAppConfigAsync(_config);
+                    // 防抖写盘同样要把草稿同步给主实例：滑块的即时预览走的是 SettingsChanged，
+                    // 主窗口读自己的 _appConfig，不同步会一直显示旧透明度。
+                    _live.ApplySettingsFrom(_config);
                     _logger.Action(LogCategory.Settings,
                         $"设置透明度｜主窗口={_config.MainWindowOpacity:P0}，弹窗={_config.PopupOpacity:P0}");
                 }
@@ -99,8 +129,7 @@ namespace NiceDockCad.Dialogs
                 }
             };
 
-            LoadSettings();
-            LoadSkinList();
+            LoadSettings();   // 内部完成 UI 回填 + 一次性事件订阅 + 皮肤卡片刷新
 
             // 打赏选项卡默认隐藏（TabControl 自动跳过 Collapsed 的 TabItem）；
             // 仅当调用方显式请求（如后续业务触发）时才显示并定位到该选项卡。
@@ -124,65 +153,116 @@ namespace NiceDockCad.Dialogs
             SettingsTabs.SelectedItem = RewardTab;
         }
 
+        /// <summary>
+        /// 初始化设置界面：UI 回填 + 一次性事件订阅。
+        /// §18：拆成两步，使「恢复默认 / 取消回滚」可以只重跑回填而不重复订阅事件。
+        /// </summary>
         private void LoadSettings()
         {
-            // 缩放
-            switch (_config.IconScale)
+            SyncUIFromDraft();
+            SubscribeSettingEvents();
+        }
+
+        /// <summary>
+        /// 把草稿配置回填到全部控件。可重复调用（恢复默认、取消回滚后即时刷新界面）。
+        /// 回填期间 <c>_suppressEvents=true</c>，所有保存入口短路，避免触发连锁写盘与噪声日志。
+        /// </summary>
+        private void SyncUIFromDraft()
+        {
+            _suppressEvents = true;
+            try
             {
-                case 1.0: Scale1.IsChecked = true; break;
-                case 1.5: Scale15.IsChecked = true; break;
-                case 2.0: Scale2.IsChecked = true; break;
-            }
-
-            // 页面按钮大小
-            switch (_config.PageButtonSize)
-            {
-                case ButtonSize.Small: BtnSizeSmall.IsChecked = true; break;
-                case ButtonSize.Medium: BtnSizeMedium.IsChecked = true; break;
-                case ButtonSize.Large: BtnSizeLarge.IsChecked = true; break;
-            }
-
-            ShowAddButtonCheck.IsChecked = _config.ShowAddButton;
-            ShowLogoCheck.IsChecked = _config.ShowLogo;
-
-            // 全局热键：按钮初始显示当前组合
-            HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(_config.HotkeyMainToggle);
-
-            // 开机自启（默认未勾选；从配置读取持久化状态）
-            AutoStartCheck.IsChecked = _config.AutoStart;
-
-            // 透明度滑块初始化
-            MainOpacitySlider.Value = _config.MainWindowOpacity;
-            PopupOpacitySlider.Value = _config.PopupOpacity;
-            UpdateOpacityDisplay();
-
-            // ===== 主题模式（浅色 / 深色 / 跟随系统 —— 与上方皮肤互斥的一组单选）=====
-            // 先赋值再订阅：避免 Load 阶段 Checked 触发一次无谓的保存。
-            // 皮肤启用时三个单选都不选（皮肤卡片高亮代表当前外观）；主题模式启用时才勾选对应项。
-            if (!_config.SkinThemeEnabled)
-            {
-                switch (_config.CurrentTheme)
+                // 缩放
+                switch (_config.IconScale)
                 {
-                    case AppTheme.Dark: ThemeDarkRadio.IsChecked = true; break;
-                    case AppTheme.System: ThemeSystemRadio.IsChecked = true; break;
-                    default: ThemeLightRadio.IsChecked = true; break;
+                    case 1.5: Scale15.IsChecked = true; break;
+                    case 2.0: Scale2.IsChecked = true; break;
+                    default: Scale1.IsChecked = true; break;
                 }
+
+                // 页面按钮大小
+                switch (_config.PageButtonSize)
+                {
+                    case ButtonSize.Small: BtnSizeSmall.IsChecked = true; break;
+                    case ButtonSize.Large: BtnSizeLarge.IsChecked = true; break;
+                    default: BtnSizeMedium.IsChecked = true; break;
+                }
+
+                ShowAddButtonCheck.IsChecked = _config.ShowAddButton;
+                ShowLogoCheck.IsChecked = _config.ShowLogo;
+                AlwaysOnTopCheck.IsChecked = _config.AlwaysOnTop;
+
+                // 全局热键：按钮初始显示当前组合
+                HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(_config.HotkeyMainToggle);
+
+                // 开机自启（默认未勾选；从配置读取持久化状态）
+                AutoStartCheck.IsChecked = _config.AutoStart;
+
+                // 透明度滑块初始化
+                MainOpacitySlider.Value = _config.MainWindowOpacity;
+                PopupOpacitySlider.Value = _config.PopupOpacity;
+                UpdateOpacityDisplay();
+
+                // 主题模式（浅 / 深 / 跟随系统）与皮肤互斥：皮肤启用时三项都不勾选。
+                bool skinMode = _config.SkinThemeEnabled;
+                ThemeLightRadio.IsChecked = !skinMode && _config.CurrentTheme == AppTheme.Light;
+                ThemeDarkRadio.IsChecked = !skinMode && _config.CurrentTheme == AppTheme.Dark;
+                ThemeSystemRadio.IsChecked = !skinMode && _config.CurrentTheme == AppTheme.System;
+                UpdateThemeModeHint();
+
+                // 亚克力：说明文字只在系统不支持时出现（正常情况一行勾选框，不占空间）
+                AcrylicCheck.IsChecked = _config.AcrylicEnabled;
+                AcrylicCheck.IsEnabled = AcrylicService.IsSupported;
+                if (!AcrylicService.IsSupported)
+                {
+                    AcrylicHint.Text = $"{AcrylicService.SupportSummary}。已自动退回实色背景。";
+                    AcrylicHint.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    AcrylicHint.Visibility = Visibility.Collapsed;
+                }
+
+                // 多显示器
+                MultiMonitorCheck.IsChecked = _config.MultiMonitorEnabled;
+                _suppressScreenChange = true;
+                LoadScreenOptions();
+                _suppressScreenChange = false;
+
+                // 单屏环境下整组多屏选项无意义：禁用并替换提示，避免用户误以为设置无效
+                bool multiScreen = _monitor.IsMultiMonitor;
+                MultiMonitorCheck.IsEnabled = multiScreen;
+                ScreenSelectPanel.IsEnabled = multiScreen;
+                if (!multiScreen)
+                {
+                    MultiMonitorCheck.ToolTip = HelpContent.Settings.MultiMonitorSingleScreen;
+                    ScreenSelectPanel.ToolTip = HelpContent.Settings.MultiMonitorSingleScreen;
+                }
+                // 下拉框仅在「多屏支持关闭」时可用：开启时为自由跨屏，无需选屏
+                ScreenCombo.IsEnabled = multiScreen && !_config.MultiMonitorEnabled;
+
+                // 皮肤卡片高亮 + 全局自定义色预览
+                RefreshSkinCards();
             }
-            UpdateThemeModeHint();
+            finally
+            {
+                _suppressEvents = false;
+            }
+            UpdateHotkeyStatusHint();
+        }
+
+        /// <summary>
+        /// 控件事件只订阅一次。所有写入口内部均带 <c>_suppressEvents</c> 守卫，
+        /// 因此 SyncUIFromDraft 的程序化赋值（含 RadioButton 互斥引发的 Checked）不会误触发保存。
+        /// </summary>
+        private void SubscribeSettingEvents()
+        {
+            if (_eventsSubscribed) return;
+            _eventsSubscribed = true;
 
             ThemeLightRadio.Checked += (_, _) => SaveThemeMode(AppTheme.Light);
             ThemeDarkRadio.Checked += (_, _) => SaveThemeMode(AppTheme.Dark);
             ThemeSystemRadio.Checked += (_, _) => SaveThemeMode(AppTheme.System);
-
-            // ===== 亚克力效果 =====
-            // 说明文字只在系统不支持时出现（正常情况一行勾选框，不占空间）
-            AcrylicCheck.IsChecked = _config.AcrylicEnabled;
-            AcrylicCheck.IsEnabled = AcrylicService.IsSupported;
-            if (!AcrylicService.IsSupported)
-            {
-                AcrylicHint.Text = $"{AcrylicService.SupportSummary}。已自动退回实色背景。";
-                AcrylicHint.Visibility = Visibility.Visible;
-            }
 
             AcrylicCheck.Checked += (_, _) => SaveAcrylic(true);
             AcrylicCheck.Unchecked += (_, _) => SaveAcrylic(false);
@@ -195,56 +275,60 @@ namespace NiceDockCad.Dialogs
             BtnSizeMedium.Checked += (_, _) => SaveButtonSize(ButtonSize.Medium);
             BtnSizeLarge.Checked += (_, _) => SaveButtonSize(ButtonSize.Large);
 
-            ShowAddButtonCheck.Checked += (_, _) => { _config.ShowAddButton = true; SaveAndNotify(); _logger.Action(LogCategory.Settings, "显示新增页面按钮：开"); };
-            ShowAddButtonCheck.Unchecked += (_, _) => { _config.ShowAddButton = false; SaveAndNotify(); _logger.Action(LogCategory.Settings, "显示新增页面按钮：关"); };
-
-            // 显示 Logo：勾选即显示，与"显示新增页面 + 按钮"同为"勾选显示"语义，即时保存并通知主界面重建
-            ShowLogoCheck.Checked += (_, _) => { _config.ShowLogo = true; SaveAndNotify(); _logger.Action(LogCategory.Settings, "显示Logo：开"); };
-            ShowLogoCheck.Unchecked += (_, _) => { _config.ShowLogo = false; SaveAndNotify(); _logger.Action(LogCategory.Settings, "显示Logo：关"); };
-
+            // 勾选即显示 / 开启：统一走带守卫的小方法，避免恢复默认时叠加保存
+            ShowAddButtonCheck.Checked += (_, _) => SetShowAddButton(true);
+            ShowAddButtonCheck.Unchecked += (_, _) => SetShowAddButton(false);
+            ShowLogoCheck.Checked += (_, _) => SetShowLogo(true);
+            ShowLogoCheck.Unchecked += (_, _) => SetShowLogo(false);
+            AlwaysOnTopCheck.Checked += (_, _) => SetAlwaysOnTop(true);
+            AlwaysOnTopCheck.Unchecked += (_, _) => SetAlwaysOnTop(false);
             AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
             AutoStartCheck.Unchecked += (_, _) => ApplyAutoStart(false);
 
-            // ===== 多显示器支持 =====
-            MultiMonitorCheck.IsChecked = _config.MultiMonitorEnabled;
-            _suppressScreenChange = true;
-            LoadScreenOptions();
-            _suppressScreenChange = false;
+            MultiMonitorCheck.Checked += (_, _) => SetMultiMonitor(true);
+            MultiMonitorCheck.Unchecked += (_, _) => SetMultiMonitor(false);
+        }
 
-            // 单屏环境下整组多屏选项无意义：禁用并替换提示，避免用户误以为设置无效
-            bool multiScreen = _monitor.IsMultiMonitor;
-            MultiMonitorCheck.IsEnabled = multiScreen;
-            ScreenSelectPanel.IsEnabled = multiScreen;
-            if (!multiScreen)
+        private void SetShowAddButton(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.ShowAddButton = value;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"显示新增页面按钮：{(value ? "开" : "关")}");
+        }
+
+        private void SetShowLogo(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.ShowLogo = value;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"显示Logo：{(value ? "开" : "关")}");
+        }
+
+        private void SetAlwaysOnTop(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.AlwaysOnTop = value;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"始终置顶：{(value ? "开" : "关")}");
+        }
+
+        private void SetMultiMonitor(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.MultiMonitorEnabled = value;
+            ScreenCombo.IsEnabled = !value && _monitor.IsMultiMonitor;
+            // 若尚未选定屏幕，默认落到主显示器
+            if (!value && string.IsNullOrEmpty(_config.PreferredScreenDeviceName))
             {
-                MultiMonitorCheck.ToolTip = HelpContent.Settings.MultiMonitorSingleScreen;
-                ScreenSelectPanel.ToolTip = HelpContent.Settings.MultiMonitorSingleScreen;
+                var primary = _monitor.Primary;
+                _config.PreferredScreenDeviceName = primary.DeviceName;
+                SyncScreenComboSelection(primary.DeviceName);
             }
-
-            // 下拉框仅在“多屏支持关闭”时可用：开启时为自由跨屏，无需选屏
-            ScreenCombo.IsEnabled = multiScreen && !_config.MultiMonitorEnabled;
-
-            MultiMonitorCheck.Checked += (_, _) =>
-            {
-                _config.MultiMonitorEnabled = true;
-                ScreenCombo.IsEnabled = false;
-                SaveAndNotify();
-                _logger.Action(LogCategory.Settings, "多显示器支持：开（主界面可在主副屏间移动）");
-            };
-            MultiMonitorCheck.Unchecked += (_, _) =>
-            {
-                _config.MultiMonitorEnabled = false;
-                ScreenCombo.IsEnabled = true;
-                // 若尚未选定屏幕，默认落到主显示器
-                if (string.IsNullOrEmpty(_config.PreferredScreenDeviceName))
-                {
-                    var primary = _monitor.Primary;
-                    _config.PreferredScreenDeviceName = primary.DeviceName;
-                    SyncScreenComboSelection(primary.DeviceName);
-                }
-                SaveAndNotify();
-                _logger.Action(LogCategory.Settings, "多显示器支持：关（主界面锁定在所选屏幕）");
-            };
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings,
+                value ? "多显示器支持：开（主界面可在主副屏间移动）"
+                      : "多显示器支持：关（主界面锁定在所选屏幕）");
         }
 
         /// <summary>
@@ -289,7 +373,7 @@ namespace NiceDockCad.Dialogs
         /// </summary>
         private void ScreenCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
-            if (_suppressScreenChange) return;
+            if (_suppressScreenChange || _suppressEvents) return;
             if (ScreenCombo.SelectedItem is not ScreenComboItem item) return;
             if (_config.PreferredScreenDeviceName == item.DeviceName) return;
             _config.PreferredScreenDeviceName = item.DeviceName;
@@ -303,6 +387,7 @@ namespace NiceDockCad.Dialogs
         /// </summary>
         private void ApplyAutoStart(bool enable)
         {
+            if (_suppressEvents) return;
             bool ok = AutoStartHelper.SetAutoStart(enable);
             if (!ok)
             {
@@ -336,15 +421,17 @@ namespace NiceDockCad.Dialogs
         /// </summary>
         private void OpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            // 防止初始化时触发
-            if (!IsLoaded) return;
+            // 防止初始化时触发；SyncUIFromDraft 回填期间也不得触发保存
+            if (!IsLoaded || _suppressEvents) return;
 
             UpdateOpacityDisplay();
             _config.MainWindowOpacity = MainOpacitySlider.Value;
             _config.PopupOpacity = PopupOpacitySlider.Value;
 
-            // 立即通知UI更新预览（不写文件）
-            SettingsChanged?.Invoke();
+            // 立即通知 UI 更新预览（不写文件）。
+            // ★ 必须走 NotifyLive：主窗口的 SettingsChanged 处理器读的是自己的 _appConfig，
+            //   不先同步草稿，滑块预览会一直显示旧透明度（#17）。
+            NotifyLive();
 
             // 防抖：重置定时器，停止拖动350ms后才真正写文件
             _saveDebounceTimer.Stop();
@@ -423,7 +510,11 @@ namespace NiceDockCad.Dialogs
         #region 皮肤设置
         private SkinDefinition? _selectedSkin;
 
-        private void LoadSkinList()
+        /// <summary>
+        /// 刷新皮肤卡片与全局自定义色预览（纯 UI 回填，不订阅任何事件，可重复调用）。
+        /// 旧名 LoadSkinList 里混了初始化语义，改名以免与 LoadSettings 混淆。
+        /// </summary>
+        private void RefreshSkinCards()
         {
             _selectedSkin = SkinCatalog.FindById(_config.ActiveSkinId);
 
@@ -565,7 +656,7 @@ namespace NiceDockCad.Dialogs
                 $"切换主题：{oldSkinName} → {skin.Name}（已清除自定义全局颜色）");
 
             // 刷新选中状态
-            LoadSkinList();
+            RefreshSkinCards();
         }
         #endregion
 
@@ -581,12 +672,13 @@ namespace NiceDockCad.Dialogs
         /// 主题模式与皮肤互斥：选中任一项即退出皮肤配色，皮肤卡片高亮随之清除。</summary>
         private void SaveThemeMode(AppTheme theme)
         {
+            if (_suppressEvents) return;
             if (!_config.SkinThemeEnabled && _config.CurrentTheme == theme) return;
 
             _config.CurrentTheme = theme;
             _config.SkinThemeEnabled = false;   // 退出皮肤配色
             UpdateThemeModeHint();
-            LoadSkinList();                      // 清除皮肤卡片高亮（IsSelected 依赖 SkinThemeEnabled）
+            RefreshSkinCards();                  // 清除皮肤卡片高亮（IsSelected 依赖 SkinThemeEnabled）
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"切换主题模式：{ThemeName(theme)}");
         }
@@ -594,6 +686,7 @@ namespace NiceDockCad.Dialogs
         /// <summary>保存亚克力开关并通知主界面立即生效（开启/关闭都不需要重启）。</summary>
         private void SaveAcrylic(bool enabled)
         {
+            if (_suppressEvents) return;
             if (_config.AcrylicEnabled == enabled) return;
 
             _config.AcrylicEnabled = enabled;
@@ -624,6 +717,7 @@ namespace NiceDockCad.Dialogs
 
         private void SaveScale(double scale)
         {
+            if (_suppressEvents) return;
             _config.IconScale = scale;
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"设置图标缩放={scale}x");
@@ -631,18 +725,52 @@ namespace NiceDockCad.Dialogs
 
         private void SaveButtonSize(ButtonSize size)
         {
+            if (_suppressEvents) return;
             _config.PageButtonSize = size;
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"设置页面按钮大小={size}");
         }
 
+        /// <summary>
+        /// 把草稿同步到主窗口的共享配置实例，再广播变更。
+        /// <para>
+        /// ★ 顺序不能反：MainWindow 的 SettingsChanged 处理器读自己的 <c>_appConfig</c>，
+        /// 先广播后同步会让外观 / 热键 / 置顶 / 多屏约束全部使用上一帧的值。
+        /// 同步只覆盖「设置管辖字段」，页面列表、窗口位置、布局方向等运行时状态不受影响
+        /// （见 AppConfig.ApplySettingsFrom）。
+        /// </para>
+        /// </summary>
+        private void NotifyLive()
+        {
+            _live.ApplySettingsFrom(_config);
+            SettingsChanged?.Invoke();
+            // 热键注册在 SettingsChanged 处理器里同步执行，故此时读到的已是最新结果
+            UpdateHotkeyStatusHint();
+        }
+
+        /// <summary>
+        /// 显示 / 隐藏热键注册失败的内联提示（#18）。
+        /// 旧实现只写日志，用户在设置里看到按钮文字已变，却不知道组合其实没生效。
+        /// </summary>
+        private void UpdateHotkeyStatusHint()
+        {
+            string? error = null;
+            try { error = HotkeyStatusProvider?.Invoke(); }
+            catch { /* 宿主未注入或读取失败时按「无错误」处理 */ }
+
+            bool hasError = !string.IsNullOrEmpty(error);
+            HotkeyErrorTip.Text = hasError ? error! : string.Empty;
+            HotkeyErrorTip.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         private async void SaveAndNotify()
         {
+            if (_suppressEvents) return;
             // async void：异常无法被调用方捕获，会直接冒到 Dispatcher，故自带 try-catch
             try
             {
                 await _configService.SaveAppConfigAsync(_config);
-                SettingsChanged?.Invoke();
+                NotifyLive();
             }
             catch (Exception ex)
             {
@@ -833,21 +961,87 @@ namespace NiceDockCad.Dialogs
 
         private async void CloseBtn_Click(object sender, RoutedEventArgs e)
         {
-            // 关闭前：如果防抖定时器还有待保存内容，立即停止定时器并保存。
+            // 「确定」：改动在编辑时已实时写盘，这里只补齐防抖定时器尚未落盘的最后一次。
             // 用 await 而非 GetAwaiter().GetResult()——后者会在 UI 同步上下文上阻塞，有死锁风险。
-            if (_saveDebounceTimer.IsEnabled)
+            // async void 事件处理器自带 try-catch，异常不得冒到 Dispatcher。
+            try
             {
-                _saveDebounceTimer.Stop();
-                try
+                if (_saveDebounceTimer.IsEnabled)
                 {
+                    _saveDebounceTimer.Stop();
                     await _configService.SaveAppConfigAsync(_config);
                 }
-                catch (Exception ex)
-                {
-                    _logger.Error("关闭设置时保存配置失败", ex);
-                }
+                _live.ApplySettingsFrom(_config);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("关闭设置时保存配置失败", ex);
             }
             Close();
+        }
+
+        /// <summary>
+        /// 「取消」（#18）：把打开对话框瞬间的快照写回草稿、主实例与磁盘，并通知主界面重应用外观。
+        /// <para>
+        /// 旧实现边改边即时写盘且没有任何回滚入口，误触开关只能手动一项项改回。
+        /// 这里只回滚「设置管辖字段」，页面顺序、窗口位置、布局方向等运行时状态不受影响。
+        /// 开机自启是注册表副作用，配置回滚的同时必须同步 Registry，避免勾选框与系统状态不一致。
+        /// </para>
+        /// </summary>
+        private async void CancelBtn_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                _saveDebounceTimer.Stop();
+                _suppressEvents = true;   // 阻止回滚过程中的 UI 回填再次触发保存
+                _config.ApplySettingsFrom(_snapshot);
+                _live.ApplySettingsFrom(_snapshot);
+                SyncUIFromDraft();
+
+                try { NiceDockCad.Core.Helpers.AutoStartHelper.SyncRegistryWithConfig(_snapshot.AutoStart); }
+                catch (Exception ex) { _logger.Error("取消设置时同步开机自启失败", ex); }
+
+                // 写 _live 而非草稿：它包含最新的运行时状态（页面顺序 / 窗口位置等）
+                await _configService.SaveAppConfigAsync(_live);
+                SettingsChanged?.Invoke();
+                _logger.Action(LogCategory.Settings, "取消设置：已回滚本次全部改动");
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("取消设置并回滚配置失败", ex);
+            }
+            finally
+            {
+                _suppressEvents = false;
+            }
+            Close();
+        }
+
+        /// <summary>
+        /// 「恢复默认设置」（#18）：只把本页可设置的选项恢复为出厂值，
+        /// 页面列表、窗口位置、布局方向、锁定状态一律保留（见 AppConfig.ResetSettingsToDefaults）。
+        /// </summary>
+        private void ResetDefaultsBtn_Click(object sender, RoutedEventArgs e)
+        {
+            if (!ConfirmDialog.Show("恢复默认设置",
+                    "将把本页所有选项恢复为出厂默认值（页面列表、窗口位置与布局方向不变）。\n\n确定继续吗？"))
+                return;
+
+            try
+            {
+                _saveDebounceTimer.Stop();
+                _config.ResetSettingsToDefaults();
+                // 开机自启是注册表副作用，需同步；其余外观 / 热键 / 置顶由 NotifyLive 重应用
+                NiceDockCad.Core.Helpers.AutoStartHelper.SyncRegistryWithConfig(_config.AutoStart);
+                SyncUIFromDraft();
+                SaveAndNotify();
+                _logger.Action(LogCategory.Settings, "恢复默认设置（保留页面列表与窗口位置）");
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("恢复默认设置失败", ex);
+                ConfirmDialog.Show("错误", $"恢复默认设置失败：{ex.Message}", showCancel: false);
+            }
         }
 
         protected override void OnClosed(EventArgs e)

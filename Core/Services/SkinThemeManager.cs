@@ -13,13 +13,14 @@ namespace NiceDockCad.Core.Services
     public static class SkinThemeManager
     {
         /// <summary>
-        /// 皮肤配色变化后触发（参数：当前皮肤 Id）。
-        /// </summary>
-        public static event EventHandler<string>? SkinChanged;
-
-        /// <summary>
         /// 根据配置中的激活皮肤，重新计算并应用所有皮肤画刷到 Application 资源字典。
         /// 应在配置加载完成后、以及皮肤设置变化时调用。
+        /// <para>
+        /// ★ 原 <c>SkinChanged</c> 事件全项目零订阅者，是只写不读的死逻辑，已移除。
+        /// 皮肤切换的统一入口是 MainWindow.ApplyAppearance()：它先换 UI 主题字典、
+        /// 再调用本方法整体替换画刷（DynamicResource 自动重算），
+        /// 最后重建代码创建的右键菜单并重绘已打开的 IconPage，无需额外事件广播。
+        /// </para>
         /// </summary>
         public static void Apply(AppConfig config)
         {
@@ -46,8 +47,6 @@ namespace NiceDockCad.Core.Services
             //    ★ 集中派生：所有界面组件只引用语义令牌，不各自从皮肤色计算。
             //      这样"换皮肤 → 整个 UI 一致跟随"，且配色规则只有这一处。
             ApplyShellPalette(baseColor);
-
-            SkinChanged?.Invoke(null, config.ActiveSkinId);
         }
 
         /// <summary>
@@ -119,7 +118,9 @@ namespace NiceDockCad.Core.Services
             // 浮层朝"更亮"方向，凹陷朝"更暗"方向 —— 两种模式下层次关系一致
             SetBrush("Surface.Dialog", surface);
             SetBrush("Surface.Base", surface);
-            SetBrush("Surface.Raised", Mix(surface, lightSurface ? Colors.White : Colors.White, 0.05));
+            // 亮底→朝白微提亮做出浮起感；暗底→朝文字色（浅色）方向混合，
+            // 旧实现三元两支都写 Colors.White，暗色皮肤下的 Raised 层实际没有实现。
+            SetBrush("Surface.Raised", Mix(surface, lightSurface ? Colors.White : text, 0.05));
             SetBrush("Surface.Sunken", Mix(surface, Colors.Black, lightSurface ? 0.04 : 0.12));
             SetBrush("Surface.Disabled", Mix(surface, Colors.Black, lightSurface ? 0.06 : 0.16));
 
@@ -148,6 +149,32 @@ namespace NiceDockCad.Core.Services
             // 亮底 → 深色半透明叠加（变暗）；暗底 → 浅色半透明叠加（变亮）。
             SetBrush("Surface.Hover", Color.FromArgb(0x14, text.R, text.G, text.B));
             SetBrush("Surface.Pressed", Color.FromArgb(0x22, text.R, text.G, text.B));
+
+            // ---- 玻璃层交互态（dock 栏 / IconPage / 「+」按钮）----
+            // 这些表面直接压在壁纸上，必须是半透明叠加层；用强调色的不同 alpha 表达
+            // 悬停 / 选中 / 选中+悬停 / 选中边框四级，取代原先散落在代码里的硬编码 #0078D7。
+            // 强调色刻意不随皮肤变（见本类说明），但随浅深主题取 600 / 400 级，这里读的是
+            // ThemeManager 刚应用完的 Accent.Default，故深色下自动变亮。
+            Color accent = AccentColor();
+            SetBrush("Glass.Hover", Color.FromArgb(0x30, accent.R, accent.G, accent.B));
+            SetBrush("Glass.Selected", Color.FromArgb(0x30, accent.R, accent.G, accent.B));
+            SetBrush("Glass.SelectedHover", Color.FromArgb(0x45, accent.R, accent.G, accent.B));
+            SetBrush("Glass.SelectedBorder", Color.FromArgb(0x99, accent.R, accent.G, accent.B));
+
+            // 提示文字底板：与外壳同色系、高不透明。用户把「弹出页面不透明度」拉到 0 时，
+            // 弹窗会整块透明，此时加载中/空状态提示仍需要一块底才能读清（见 #17）。
+            SetBrush("Tip.Backplate", Color.FromArgb(0xB0, surface.R, surface.G, surface.B));
+        }
+
+        /// <summary>
+        /// 取当前主题强调色（<c>Accent.Default</c>）；字典未加载时退回浅色下的 600 级蓝。
+        /// 玻璃交互色统一以它为基准，避免各控件各写一支蓝导致全应用强调色不统一。
+        /// </summary>
+        private static Color AccentColor()
+        {
+            if (Application.Current?.TryFindResource("Accent.Default") is SolidColorBrush brush)
+                return brush.Color;
+            return Color.FromRgb(0x25, 0x63, 0xEB);
         }
 
         /// <summary>
@@ -254,7 +281,7 @@ namespace NiceDockCad.Core.Services
         /// 阈值取 0.55（而非 0.5）：在中间灰区域略偏向使用浅色文字，
         /// 因为人眼对"浅字压深底"的边界更敏感，对比度冗余更大。
         /// </summary>
-        private static Color TextOn(Color bg)
+        public static Color TextOn(Color bg)
         {
             return Luminance(bg) > 0.55
                 ? Color.FromRgb(0x16, 0x1A, 0x20)   // 近黑，非纯黑（纯黑在浅底上过于生硬）
@@ -314,7 +341,7 @@ namespace NiceDockCad.Core.Services
         /// <summary>
         /// 感知亮度（Rec. 601），返回 0.0（黑）～ 1.0（白）。
         /// </summary>
-        private static double Luminance(Color c)
+        public static double Luminance(Color c)
         {
             return (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
         }
@@ -324,7 +351,7 @@ namespace NiceDockCad.Core.Services
         /// （0 = 完全 a，1 = 完全 b）。用于所有派生计算，取代历史实现的乘法系数，
         /// 因为混合天然有边界（不会溢出也不会褪成纯黑/纯白）。
         /// </summary>
-        private static Color Mix(Color a, Color b, double t)
+        public static Color Mix(Color a, Color b, double t)
         {
             t = Math.Clamp(t, 0.0, 1.0);
             return Color.FromRgb(

@@ -79,6 +79,20 @@ namespace NiceDockCad.Config
             }
         }
 
+        /// <summary>删除指定页面的布局文件（页面删除时清理，避免孤儿文件残留）。</summary>
+        public static void Delete(string pageId)
+        {
+            try
+            {
+                string path = GetFilePath(pageId);
+                if (File.Exists(path)) File.Delete(path);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[IconLayoutStore] 删除布局失败：{ex.Message}");
+            }
+        }
+
         /// <summary>
         /// 加载指定页面的图标布局。返回以 Key 为索引的字典。
         /// 若文件不存在或格式错误，返回空字典（回退到默认排列）。

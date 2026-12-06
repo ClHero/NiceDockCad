@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Forms;
 using System.Windows.Media;
+using static NiceDockCad.Core.Helpers.NativeMethods;
+using RECT = NiceDockCad.Core.Helpers.NativeMethods.MonitorRECT;
 
 namespace NiceDockCad.Core.Services
 {
@@ -51,47 +53,23 @@ namespace NiceDockCad.Core.Services
     /// </summary>
     public class MonitorService
     {
+        /// <summary>屏幕拓扑缓存：拖拽时每帧都要查询，避免重复枚举 WinForms 屏幕 + 每屏两次 Win32 调用。</summary>
+        private readonly object _screenCacheLock = new();
+        private IReadOnlyList<ScreenInfo>? _screenCache;
+
+        /// <summary>显示器插拔 / 分辨率 / DPI 变化后调用，下次查询会重新枚举。</summary>
+        public void RefreshScreens()
+        {
+            lock (_screenCacheLock) { _screenCache = null; }
+        }
+
         #region Win32（Per-Monitor DPI 查询 / 显示器拓扑）
-        [DllImport("shcore.dll")]
-        private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr MonitorFromPoint(System.Drawing.Point pt, int dwFlags);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
-
-        [DllImport("user32.dll", CharSet = CharSet.Auto)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
-
-        [DllImport("user32.dll")]
-        private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
-
-        /// <summary>显示器枚举回调（Win32 物理像素矩形）</summary>
-        private delegate bool MonitorEnumProc(IntPtr hmonitor, IntPtr hdcMonitor, ref RECT lprcMonitor, IntPtr dwData);
-
+        // ★ #10：全部 [DllImport]、MonitorEnumProc、MonitorRECT、MONITORINFOEX
+        //   已收拢到 Core/Helpers/NativeMethods.cs。本文件只保留两个业务常量，
+        //   通过文件顶部的 using static + RECT 别名继续用原来的短名调用，
+        //   因此下方所有 Win32 调用点一行未改。
         private const int MDT_EFFECTIVE_DPI = 0;
         private const int MONITOR_DEFAULTTONEAREST = 2;
-
-        /// <summary>Win32 RECT（left/top/right/bottom，物理像素）</summary>
-        [StructLayout(LayoutKind.Sequential)]
-        private struct RECT
-        {
-            public int left, top, right, bottom;
-        }
-
-        /// <summary>Win32 MONITORINFOEX（含设备名，用于比较“最近屏是否为自身”）</summary>
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-        private struct MONITORINFOEX
-        {
-            public int cbSize;
-            public RECT rcMonitor;
-            public RECT rcWork;
-            public uint dwFlags;
-            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
-            public string szDevice;
-        }
         #endregion
 
         /// <summary>
@@ -119,6 +97,13 @@ namespace NiceDockCad.Core.Services
         /// </para>
         /// </summary>
         public IReadOnlyList<ScreenInfo> GetScreens()
+        {
+            lock (_screenCacheLock)
+                return _screenCache ??= EnumerateScreens();
+        }
+
+        /// <summary>真正枚举屏幕（只在缓存失效时执行）。</summary>
+        private IReadOnlyList<ScreenInfo> EnumerateScreens()
         {
             var list = new List<ScreenInfo>();
             foreach (var s in Screen.AllScreens)
@@ -288,9 +273,14 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 整个虚拟桌面（所有屏幕工作区并集，<b>排除任务栏</b>）的边界（DIP）。
-        /// 用于多屏开启时把窗口夹回“不脱离任何屏幕的工作区”，同时允许窗口跨屏、跨 seam 自由停留；
-        /// 与 <see cref="GetTotalBounds"/> 不同，这里用的是工作区（WorkArea），因此窗口不会被夹进任务栏区域。
+        /// 所有屏幕工作区的<b>外接矩形</b>（DIP，取各屏 WorkingArea 的 min/max 边界）。
+        /// <para>
+        /// ★ 注意：这是「包围盒」而不是「并集」，当各屏分辨率/高度不同时，矩形内部包含
+        /// 根本没有屏幕的空洞。<b>不得</b>用它来钳制窗口位置——否则窗口会被夹到矮屏任务栏
+        /// 以下或屏幕之外（历史上跨屏误锚定的根因之一）。需要按窗口钳制时一律使用
+        /// <see cref="GetScreenForWindow"/> / <see cref="GetWorkAreaForWindow"/>，
+        /// 与 Win32 拖拽层的选屏口径保持同源。本方法仅用于「虚拟桌面大致范围」类展示/诊断。
+        /// </para>
         /// </summary>
         public Rect GetTotalWorkArea()
         {
@@ -308,15 +298,14 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 取指定屏幕的工作区（<b>物理像素</b>，不做 DPI 换算）。
-        /// 专供 Win32 消息层（如 WM_WINDOWPOSCHANGING 里的 WINDOWPOS.x/y/cx/cy）使用——
+        /// 取指定屏幕的工作区（<b>物理像素</b>，排除任务栏，不做 DPI 换算）。
+        /// <para>
+        /// 专供 Win32 消息层（如 WM_WINDOWPOSCHANGING 里的 WINDOWPOS.x/y/cx/cy）与拖拽层夹取使用——
         /// 那里的坐标都是物理像素，直接和 DIP 比较会在缩放屏上算错。
-        /// 设备名为空或已断开时回退主屏，保证调用方永远拿得到一个可用边界。
-        /// </summary>
-        /// <summary>
-        /// 取指定屏幕的物理像素工作区（排除任务栏），专供 Win32 拖拽层夹取。
         /// 通过屏幕中心 <see cref="MonitorFromPoint"/> + <see cref="GetMonitorInfo"/> 取得，
-        /// 与 WM_WINDOWPOSCHANGING 的 wp 处于同一物理像素坐标系，避免与 DPI 换算不一致。
+        /// 与 wp 处于同一物理像素坐标系。设备名为空或已断开时回退主屏，
+        /// 保证调用方永远拿得到一个可用边界。
+        /// </para>
         /// </summary>
         public Rect GetPhysicalWorkArea(string? deviceName)
         {

@@ -731,8 +731,8 @@ namespace NiceDockCad.Core.Services
         /// <summary>
         /// 内存复制
         /// </summary>
-        [DllImport("kernel32.dll", EntryPoint = "RtlMoveMemory", SetLastError = false)]
-        private static extern void CopyMemory(IntPtr dest, IntPtr src, uint count);
+        // ★ #10：CopyMemory 已统一取用 NativeMethods（本文件顶部 using static），
+        //   业务文件不再重复声明 [DllImport]。
 
         #endregion
 

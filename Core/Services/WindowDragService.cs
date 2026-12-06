@@ -5,6 +5,9 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
+using static NiceDockCad.Core.Helpers.NativeMethods;
+using POINT = NiceDockCad.Core.Helpers.NativeMethods.DragPOINT;
+using RECT = NiceDockCad.Core.Helpers.NativeMethods.DragRECT;
 
 namespace NiceDockCad.Core.Services
 {
@@ -60,40 +63,11 @@ namespace NiceDockCad.Core.Services
         #endregion
 
         #region Win32 API
-        [DllImport("user32.dll")]
-        private static extern short GetAsyncKeyState(int vKey);
-
-        [DllImport("user32.dll")]
-        private static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int Msg, IntPtr wParam, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetCursorPos(out POINT lpPoint);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct POINT
-        {
-            public int x;
-            public int y;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct RECT
-        {
-            public int left;
-            public int top;
-            public int right;
-            public int bottom;
-            public int Width => right - left;
-            public int Height => bottom - top;
-        }
+        // ★ #10：GetAsyncKeyState / ScreenToClient / SendMessage / GetCursorPos /
+        //   GetWindowRect 及 DragPOINT / DragRECT 已收拢到 Core/Helpers/NativeMethods.cs。
+        //   本文件通过 using static + POINT/RECT 别名维持原有调用点不变。
+        //   注意 WINDOWPOS（本文件下方）只用于 Marshal.PtrToStructure 解析消息，
+        //   不是 P/Invoke 签名的一部分，故按原样留在业务层。
         #endregion
 
         /// <summary>

@@ -26,10 +26,22 @@ namespace NiceDockCad.Core.Services
             if (!config.MultiMonitorEnabled && monitor.IsMultiMonitor)
             {
                 var allowed = monitor.ResolvePreferred(config.PreferredScreenDeviceName);
+                // ★ 保存位置可能来自另一块屏（用户换过屏 / 上次在多屏开启时保存）。
+                //   直接夹回会把窗口压到 allowed 屏最右侧，出现「贴右的怪位置」；
+                //   只有窗口中心确实落在允许屏内才沿用，否则回退「底部居中」。
+                bool savedOnAllowedScreen = false;
                 if (config.WindowLeft.HasValue && config.WindowTop.HasValue)
                 {
-                    window.Left = config.WindowLeft.Value;
-                    window.Top = config.WindowTop.Value;
+                    var center = new Point(
+                        config.WindowLeft.Value + window.ActualWidth / 2,
+                        config.WindowTop.Value + window.ActualHeight / 2);
+                    savedOnAllowedScreen = allowed.WorkingArea.Contains(center);
+                }
+
+                if (savedOnAllowedScreen)
+                {
+                    window.Left = config.WindowLeft!.Value;
+                    window.Top = config.WindowTop!.Value;
                     // 保留已保存的布局模式，仅把位置夹回所选屏幕
                 }
                 else
@@ -126,29 +138,50 @@ namespace NiceDockCad.Core.Services
         {
             try
             {
-                double winW = window.ActualWidth;
-                double winH = window.ActualHeight;
-                if (winW <= 0 || winH <= 0 || double.IsNaN(window.Left) || double.IsNaN(window.Top))
-                    return EdgeAnchor.None;
-
-                var wa = screen.WorkingArea;
-                double gapLeft = window.Left - wa.Left;
-                double gapRight = wa.Right - (window.Left + winW);
-                double gapTop = window.Top - wa.Top;
-                double gapBottom = wa.Bottom - (window.Top + winH);
-
-                bool anchorRight = gapRight < gapLeft;
-                bool anchorBottom = gapBottom < gapTop;
-                return new EdgeAnchor(
-                    true,
-                    anchorRight, anchorRight ? gapRight : gapLeft,
-                    anchorBottom, anchorBottom ? gapBottom : gapTop);
+                return ComputeEdgeAnchor(window.Left, window.Top,
+                    window.ActualWidth, window.ActualHeight, screen.WorkingArea);
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[WindowPosition] CaptureEdgeAnchor失败: {ex.Message}");
                 return EdgeAnchor.None;
             }
+        }
+
+        /// <summary>
+        /// 纯计算版「就近边缘锚点」：不依赖 Window / Win32，供单元测试直接验证。
+        /// 哪一侧离工作区边更近就锚哪一侧，保证横竖排切换（宽高互换）时窗口不漂移。
+        /// </summary>
+        public static EdgeAnchor ComputeEdgeAnchor(
+            double left, double top, double width, double height, Rect workArea)
+        {
+            if (width <= 0 || height <= 0 || double.IsNaN(left) || double.IsNaN(top))
+                return EdgeAnchor.None;
+
+            double gapLeft = left - workArea.Left;
+            double gapRight = workArea.Right - (left + width);
+            double gapTop = top - workArea.Top;
+            double gapBottom = workArea.Bottom - (top + height);
+
+            bool anchorRight = gapRight < gapLeft;
+            bool anchorBottom = gapBottom < gapTop;
+            return new EdgeAnchor(true,
+                anchorRight, anchorRight ? gapRight : gapLeft,
+                anchorBottom, anchorBottom ? gapBottom : gapTop);
+        }
+
+        /// <summary>纯计算版锚点还原：按锚点返回新的窗口左上角（DIP）。</summary>
+        public static (double left, double top) ApplyEdgeAnchor(
+            EdgeAnchor anchor, double width, double height, Rect workArea)
+        {
+            if (!anchor.IsValid) return (double.NaN, double.NaN);
+            double left = anchor.AnchorRight
+                ? workArea.Right - anchor.GapX - width
+                : workArea.Left + anchor.GapX;
+            double top = anchor.AnchorBottom
+                ? workArea.Bottom - anchor.GapY - height
+                : workArea.Top + anchor.GapY;
+            return (left, top);
         }
 
         /// <summary>
@@ -176,14 +209,17 @@ namespace NiceDockCad.Core.Services
 
                 if (anchor.IsValid)
                 {
-                    var wa = screen.WorkingArea;
-                    window.Left = anchor.AnchorRight ? wa.Right - anchor.GapX - winW : wa.Left + anchor.GapX;
-                    window.Top = anchor.AnchorBottom ? wa.Bottom - anchor.GapY - winH : wa.Top + anchor.GapY;
+                    var (left, top) = ApplyEdgeAnchor(anchor, winW, winH, screen.WorkingArea);
+                    window.Left = left;
+                    window.Top = top;
                 }
 
-                // 边界校正：开启多屏可跨屏停留（夹回虚拟桌面工作区，排除任务栏），否则夹回决策屏工作区
-                Rect clampBounds = config.MultiMonitorEnabled ? monitor.GetTotalWorkArea() : screen.WorkingArea;
-                ClampToBounds(window, clampBounds);
+                // ★ 边界校正与拖拽夹取层同源：一律按「窗口中心所在屏」的工作区钳制。
+                //   旧实现在多屏开启时用 GetTotalWorkArea()（所有屏工作区的外接矩形），
+                //   该矩形包含根本没有屏幕的空洞：两屏高度/分辨率不同时，窗口会被钳到
+                //   矮屏任务栏以下或屏幕之外。GetDecisionScreen 在多屏开启时本身即
+                //   GetScreenForWindow 的结果，与 Win32 拖拽层 GetDragBoundsPhysical 选屏一致。
+                ClampToBounds(window, screen.WorkingArea);
 
                 // 保存新位置到配置
                 config.WindowLeft = window.Left;
@@ -271,11 +307,9 @@ namespace NiceDockCad.Core.Services
                         break;
                 }
 
-                // 统一夹回边界：
-                //  - 多屏开启：夹回整个虚拟桌面工作区（排除任务栏，允许跨屏/跨 seam 停留，seam 不被夹成吸附边界）；
-                //  - 其余（关闭多屏 / 单屏）：夹回决策屏幕（关闭多屏即所选锁定屏）工作区。
-                Rect clampBounds = multiMonitorEnabled ? monitor.GetTotalWorkArea() : screen.WorkingArea;
-                ClampToBounds(window, clampBounds);
+                // ★ 同上：夹取口径与拖拽层同源，按决策屏（窗口中心所在屏）工作区钳制，
+                //   不再用所有屏工作区的外接矩形（含无屏幕空洞，会把窗口夹到屏幕之外）。
+                ClampToBounds(window, screen.WorkingArea);
 
                 Debug.WriteLine($"[WindowPosition] SnapToEdge: Mode={mode}, Pos=({window.Left:F0},{window.Top:F0}), Screen={screen.DeviceName}");
             }

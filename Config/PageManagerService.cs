@@ -15,20 +15,26 @@ namespace NiceDockCad.Config
     public class PageManagerService : IPageManagerService
     {
         private readonly IConfigService _configService;
-        private readonly string _hashMapPath = Path.Combine(
-            PathHelper.AppDataDir, "Config", "icon_hash_map.json");
-        private Dictionary<string, string>? _iconHashMap;
+        private readonly string _hashMapPath;
+        // ★ static：调用点「即用即 new」，实例字段会让每个实例各持一份 hashmap 并互相覆盖写盘
+        private static Dictionary<string, string>? _iconHashMap;
+        private static readonly object HashMapLock = new();
 
         /// <summary>
         /// 图标哈希映射表（惰性加载）。
         /// 不在构造函数中读取：删除/编辑等路径并不使用该表，而本服务在各调用点是即用即 new，
         /// 急切加载会让每次删除都白白多一次文件 IO。
         /// </summary>
-        private Dictionary<string, string> IconHashMap => _iconHashMap ??= LoadHashMap();
+        private Dictionary<string, string> IconHashMap
+        {
+            get { lock (HashMapLock) return _iconHashMap ??= LoadHashMap(); }
+        }
 
         public PageManagerService(IConfigService configService)
         {
             _configService = configService;
+            // 路径统一经配置接口获取，不再硬编码 AppDataDir/Config 拼接
+            _hashMapPath = Path.Combine(configService.GetConfigFolderPath(), "icon_hash_map.json");
         }
         /// <summary>
         /// 加载图标哈希映射表（明文JSON，符合数据独立可查）
@@ -331,14 +337,9 @@ namespace NiceDockCad.Config
             {
                 AppLog.Info(LogCategory.Page, $"开始删除页面｜ID={pageId}｜标题={title}");
 
-                // 1. 删除页面元数据 %LOCALAPPDATA%\NiceDockCad\Config\Pages\page_{pageId}.json
-                string pagesDir = Path.Combine(PathHelper.AppDataDir, "Config", "Pages");
-                string pageFilePath = Path.Combine(pagesDir, $"page_{pageId}.json");
-                if (File.Exists(pageFilePath))
-                {
-                    File.Delete(pageFilePath);
-                    Debug.WriteLine($"[PageManager] 删除元数据文件：{pageFilePath}");
-                }
+                // 1. 删除页面元数据：统一走配置服务，路径不再手工拼接
+                await _configService.DeletePageMetaAsync(pageId);
+                Debug.WriteLine($"[PageManager] 删除元数据文件：ID={pageId}");
 
                 // 2. 更新 AppConfig
                 AppConfig appConfig = await _configService.LoadAppConfigAsync();
@@ -348,18 +349,17 @@ namespace NiceDockCad.Config
                     Debug.WriteLine($"[PageManager] 从AppConfig移除页面ID：{pageId}");
                 }
 
-                // 3. 清理内存缓存
+                // 3. 清理内存缓存（页面实例 / 图标数据 / 布局条目）
                 IconPageRegistry.Shared.TryRemove(pageId, out _);
+                IconDataStore.Shared.TryRemove(pageId, out _);
+                IconCacheManager.IconData.TryRemove(pageId, out _);
                 Debug.WriteLine($"[PageManager] 清理内存缓存：{pageId}");
 
-                // 4. 删除文件缓存 %LOCALAPPDATA%\NiceDockCad\Config\Cache\page_{pageId}_cache.bin
-                string cacheDir = Path.Combine(PathHelper.AppDataDir, "Config", "Cache");
-                string cacheFilePath = Path.Combine(cacheDir, $"page_{pageId}_cache.bin");
-                if (File.Exists(cacheFilePath))
-                {
-                    File.Delete(cacheFilePath);
-                    Debug.WriteLine($"[PageManager] 清理文件缓存：{cacheFilePath}");
-                }
+                // 4. 删除文件缓存：旧实现手工拼 _cache.bin，而 v1.0.4 起实际文件已是
+                //    _cache.json → 孤儿文件永久残留。统一走 DeletePageCache（同时清历史 .bin）。
+                _configService.DeletePageCache(pageId);
+                IconLayoutStore.Delete(pageId);
+                Debug.WriteLine($"[PageManager] 清理文件缓存：ID={pageId}");
 
                 AppLog.Action(LogCategory.Page, $"删除页面｜ID={pageId}｜标题={title}");
                 return true;

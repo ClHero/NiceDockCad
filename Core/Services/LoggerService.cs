@@ -10,17 +10,20 @@ namespace NiceDockCad.Core.Services
     /// 设计要点：
     /// 1. Action 级别专用于「用户操作审计」（新增/删除了哪个页面、移动到哪里、切换了什么主题），
     ///    与 Info（程序状态）区分开，方便事后按级别筛查用户到底做了什么。
-    /// 2. 每条日志可带「分类」（见 <see cref="LogCategory"/>），输出形如
-    ///    [21:03:11.204] [Action] [页面] 新增页面「CAD工具」｜ID=xxx｜文件夹=D:\CAD
-    /// 3. MinLevel 控制写入门槛，默认 Info（Debug 仅进调试器输出，不落盘，避免日志过噪）。
-    /// 4. 构造时后台清理超过保留天数的旧日志，避免长期运行无限增长。
+    /// 2. 每条日志可带「分类」（见 <see cref="LogCategory"/>）。
+    /// 3. MinLevel 控制写入门槛，默认 Info（Debug 仅进调试器输出，不落盘）。
+    /// 4. 常驻 StreamWriter + 1 秒定时 Flush，避免每条日志开关一次文件（QuickLook 诊断等高频路径）。
+    /// 5. Error 完整写出 ex.ToString()（堆栈 + InnerException），用户反馈附日志时可直接定位根因。
     /// </summary>
-    public class LoggerService
+    public class LoggerService : IDisposable
     {
         private readonly string _logDir;
         private readonly object _lockObj = new();
         private string _currentLogFile = string.Empty;
         private string _currentDate = string.Empty;
+        private StreamWriter? _writer;
+        private readonly Timer _flushTimer;
+        private bool _disposed;
 
         /// <summary>日志保留天数，超过则在启动时自动清理</summary>
         private const int RetainDays = 30;
@@ -39,16 +42,13 @@ namespace NiceDockCad.Core.Services
             Error = 4
         }
 
-        /// <summary>
-        /// 最低写盘级别，低于该级别的日志不写入文件（默认 Info）。
-        /// </summary>
         public LogLevel MinLevel { get; set; } = LogLevel.Info;
 
         public LoggerService(string logDir)
         {
             _logDir = logDir;
             Directory.CreateDirectory(_logDir);
-
+            _flushTimer = new Timer(_ => Flush(), null, 1000, 1000);
             // 后台清理旧日志，不阻塞启动
             _ = Task.Run(CleanupOldLogs);
         }
@@ -58,7 +58,7 @@ namespace NiceDockCad.Core.Services
         public void Debug(string message) => WriteLog(LogLevel.Debug, null, message);
         public void Warn(string message) => WriteLog(LogLevel.Warn, null, message);
         public void Error(string message, Exception? ex = null)
-            => WriteLog(LogLevel.Error, null, ex != null ? $"{message} | 异常：{ex.Message}" : message);
+            => WriteLog(LogLevel.Error, null, message + FormatException(ex));
         #endregion
 
         #region 带分类重载
@@ -69,8 +69,14 @@ namespace NiceDockCad.Core.Services
         public void Debug(string category, string message) => WriteLog(LogLevel.Debug, category, message);
         public void Warn(string category, string message) => WriteLog(LogLevel.Warn, category, message);
         public void Error(string category, string message, Exception? ex)
-            => WriteLog(LogLevel.Error, category, ex != null ? $"{message} | 异常：{ex.Message}" : message);
+            => WriteLog(LogLevel.Error, category, message + FormatException(ex));
         #endregion
+
+        /// <summary>
+        /// ★ 旧实现只写 ex.Message，日志没有堆栈 / InnerException，用户反馈附日志也定位不到根因。
+        /// </summary>
+        private static string FormatException(Exception? ex)
+            => ex == null ? string.Empty : $" | 异常：{ex}";
 
         /// <summary>
         /// 写入一条会话启动分隔横幅，便于在同一天的日志里区分多次启动。
@@ -83,7 +89,6 @@ namespace NiceDockCad.Core.Services
 
         private void WriteLog(LogLevel level, string? category, string message)
         {
-            // Debug 级别始终输出到调试器，但按 MinLevel 决定是否落盘
             if (level == LogLevel.Debug || level == LogLevel.Error)
                 System.Diagnostics.Debug.WriteLine($"[Logger:{level}] {message}");
 
@@ -94,23 +99,25 @@ namespace NiceDockCad.Core.Services
             WriteRaw($"[{timestamp}] [{level}] {tag}{message}");
         }
 
-        /// <summary>
-        /// 原样写入一行（自动按日期切换文件）。写入失败不影响主流程。
-        /// </summary>
+        /// <summary>原样写入一行（自动按日期切换文件）。写入失败不影响主流程。</summary>
         private void WriteRaw(string line)
         {
             try
             {
-                var today = DateTime.Now.ToString("yyyyMMdd");
-                if (_currentDate != today)
-                {
-                    _currentDate = today;
-                    _currentLogFile = Path.Combine(_logDir, $"{today}.log");
-                }
-
                 lock (_lockObj)
                 {
-                    File.AppendAllText(_currentLogFile, line + Environment.NewLine);
+                    // ★ 日期切换与 _currentDate/_currentLogFile 一并放进锁内，消除旧实现的竞态
+                    string today = DateTime.Now.ToString("yyyyMMdd");
+                    if (_writer == null || !string.Equals(_currentDate, today, StringComparison.Ordinal))
+                    {
+                        CloseWriter();
+                        _currentDate = today;
+                        _currentLogFile = Path.Combine(_logDir, $"{today}.log");
+                        var stream = new FileStream(_currentLogFile, FileMode.Append,
+                            FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                        _writer = new StreamWriter(stream) { AutoFlush = false };
+                    }
+                    _writer.WriteLine(line);
                 }
             }
             catch
@@ -119,9 +126,24 @@ namespace NiceDockCad.Core.Services
             }
         }
 
-        /// <summary>
-        /// 清理超过保留天数的历史日志文件（仅处理本目录下的 yyyyMMdd.log）。
-        /// </summary>
+        private void CloseWriter()
+        {
+            if (_writer == null) return;
+            try { _writer.Flush(); } catch { }
+            try { _writer.Dispose(); } catch { }
+            _writer = null;
+        }
+
+        /// <summary>显式刷新缓冲区（退出 / 打开日志文件夹前调用）。</summary>
+        public void Flush()
+        {
+            lock (_lockObj)
+            {
+                try { _writer?.Flush(); } catch { }
+            }
+        }
+
+        /// <summary>清理超过保留天数的历史日志文件（仅处理本目录下的 yyyyMMdd.log）。</summary>
         private void CleanupOldLogs()
         {
             try
@@ -144,11 +166,10 @@ namespace NiceDockCad.Core.Services
             }
         }
 
-        /// <summary>
-        /// 打开日志文件夹（设置面板调用）
-        /// </summary>
+        /// <summary>打开日志文件夹（设置面板调用）</summary>
         public void OpenLogFolder()
         {
+            Flush();
             try
             {
                 Directory.CreateDirectory(_logDir);
@@ -158,5 +179,13 @@ namespace NiceDockCad.Core.Services
         }
 
         public string GetLogFolderPath() => _logDir;
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _flushTimer.Dispose();
+            lock (_lockObj) { CloseWriter(); }
+        }
     }
 }

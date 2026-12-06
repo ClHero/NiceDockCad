@@ -4,7 +4,6 @@ using NiceDockCad.Core.Services;
 using NiceDockCad.Dialogs;
 using NiceDockCad.Help;
 using System.Diagnostics;
-using System.IO;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
@@ -22,6 +21,8 @@ using WinImage = System.Windows.Controls.Image;
 using WinPoint = System.Windows.Point;
 using WinProcess = System.Diagnostics.Process;
 using WpfPlacementMode = System.Windows.Controls.Primitives.PlacementMode;
+using static NiceDockCad.Core.Helpers.NativeMethods;
+using RECT = NiceDockCad.Core.Helpers.NativeMethods.HookRECT;
 
 namespace NiceDockCad.UI
 {
@@ -39,88 +40,14 @@ namespace NiceDockCad.UI
         //    Keyboard.Focus / RootBorder.PreviewKeyDown 仅在「Popup 窗口持有键盘焦点」时才生效。
         //    右键菜单关闭、点击桌面等场景会让 Popup 失去键盘焦点，导致 F2 / Enter / Escape 全部失效。
         //    低层键盘钩子在任何窗口持有焦点时都能收到按键，彻底绕开 WPF 焦点路由问题。
-        private const int WH_KEYBOARD_LL = 13;
-        private const int WM_KEYDOWN = 0x0100;
-        private const int WM_SYSKEYDOWN = 0x0104;
-
-        private delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
+        //
+        // ★ #10：本分部原有的 14 个 [DllImport]、两个 delegate、KBDLLHOOKSTRUCT / RECT
+        //   及全部 Win32 常量已收拢到 Core/Helpers/NativeMethods.cs；
+        //   文件顶部的 using static + RECT 别名让下方所有调用点保持原样。
+        //   GetWindowLongPtr 原先在 ShellContextMenuService 还有一份完全相同的声明，
+        //   收拢后两处共用 NativeMethods 里的唯一一份（64 位安全）。
         private LowLevelKeyboardProc? _keyboardProc;
         private IntPtr _keyboardHookId = IntPtr.Zero;
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct KBDLLHOOKSTRUCT
-        {
-            public int vkCode;
-            public int scanCode;
-            public int flags;
-            public int time;
-            public IntPtr dwExtraInfo;
-        }
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
-
-        [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
-        private static extern IntPtr GetModuleHandle(string lpModuleName);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool SetForegroundWindow(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetForegroundWindow();
-
-        [DllImport("user32.dll")]
-        private static extern IntPtr GetFocus();
-
-        [DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-        // ── QuickLook 预览窗强制置顶（版本无关兜底）所需 Win32 ──
-        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool IsWindowVisible(IntPtr hWnd);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder lpClassName, int nMaxCount);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct RECT
-        {
-            public int Left, Top, Right, Bottom;
-        }
-
-        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
-        private const int GWL_EXSTYLE = -20;
-        private const int WS_EX_TOPMOST = 0x00000008;
-        private const uint SWP_NOSIZE = 0x0001;
-        private const uint SWP_NOMOVE = 0x0002;
-        private const uint SWP_NOACTIVATE = 0x0010;
-        private const uint SWP_SHOWWINDOW = 0x0040;
 
         /// <summary>当前进程 Id（用于判断前台/焦点窗口是否属于本应用）。</summary>
         private static readonly int _currentProcessId = System.Diagnostics.Process.GetCurrentProcess().Id;
@@ -177,18 +104,42 @@ namespace NiceDockCad.UI
             return CallNextHookEx(_keyboardHookId, nCode, wParam, lParam);
         }
 
-        /// <summary>临时诊断：把一行带时间戳的消息追加到 %LOCALAPPDATA%\NiceDockCad\Logs\qlook_diag.log。</summary>
+        /// <summary>
+        /// QuickLook 链路诊断（#20 降级：不再每次按键都写独立文件）。
+        /// <para>
+        /// 旧实现把每行追加到 <c>%LOCALAPPDATA%\NiceDockCad\Logs\qlook_diag.log</c>。
+        /// 低层键盘钩子在「Popup 打开但焦点判定失败」时会为<b>每一个按键</b>调用一次，
+        /// 该文件可在几秒内膨胀到 MB 级，且不受 LoggerService 的 30 天清理 / 定时 Flush 管辖，
+        /// 常驻应用的磁盘 IO 与句柄开销都不该由诊断日志承担。
+        /// </para>
+        /// <para>
+        /// 现改为走 <see cref="AppLog.Debug"/>（Debug 级默认只输出到调试器、不落盘），
+        /// 并按「消息前缀」做 2 秒节流：同类诊断最多两秒一条，不同诊断互不影响，
+        /// 排障所需的链路信息仍保留。需要落盘排障时把 LoggerService.MinLevel 调到 Debug 即可。
+        /// </para>
+        /// </summary>
         private static readonly object _qlDiagLock = new object();
+        private static readonly Dictionary<string, DateTime> _qlDiagLast = new();
+        private static readonly TimeSpan QlDiagThrottle = TimeSpan.FromSeconds(2);
+
         private static void QlDiag(string msg)
         {
             try
             {
-                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NiceDockCad", "Logs");
-                Directory.CreateDirectory(dir);
+                int sep = msg.IndexOf('：');
+                if (sep < 0) sep = msg.IndexOf(':');
+                string key = sep > 0 ? msg.Substring(0, sep) : msg;
                 lock (_qlDiagLock)
-                    File.AppendAllText(Path.Combine(dir, "qlook_diag.log"), $"[{DateTime.Now:HH:mm:ss.fff}] {msg}\n");
+                {
+                    DateTime now = DateTime.UtcNow;
+                    if (_qlDiagLast.TryGetValue(key, out var last) && now - last < QlDiagThrottle)
+                        return;
+                    if (_qlDiagLast.Count > 64) _qlDiagLast.Clear();
+                    _qlDiagLast[key] = now;
+                }
+                AppLog.Debug(LogCategory.Icon, $"[QuickLook] {msg}");
             }
-            catch { /* 诊断失败不应影响正常逻辑 */ }
+            catch { /* 诊断失败绝不影响正常逻辑 */ }
         }
 
         /// <summary>

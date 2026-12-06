@@ -13,11 +13,26 @@ namespace NiceDockCad.Config
     /// </summary>
     public class JsonConfigService : IConfigService
     {
-        // 单文件自包含兼容：持久化目录统一迁移至 %LOCALAPPDATA%\NiceDockCad
-        private static readonly string BaseDir = PathHelper.AppDataDir;
-        private static readonly string ConfigDir = Path.Combine(BaseDir, "Config");
-        private static readonly string PagesDir = Path.Combine(ConfigDir, "Pages");
-        private static readonly string CacheDir = Path.Combine(ConfigDir, "Cache");
+        // 单文件自包含兼容：持久化目录统一迁移至 %LOCALAPPDATA%\NiceDockCad。
+        // ★ 改为【实例字段】而非 static readonly：原实现把路径焊死在类型上，
+        //   单元测试无法把写盘重定向到临时目录（跑一次测试就会污染用户真实配置）。
+        //   WriteLock 仍保持 static —— 并发保存的串行化语义与实例数量无关。
+        private readonly string _baseDir;
+        private readonly string _configDir;
+        private readonly string _pagesDir;
+        private readonly string _cacheDir;
+
+        /// <summary>
+        /// 默认使用 %LOCALAPPDATA%\NiceDockCad；传入 configRoot 可把整套目录重定向到临时目录，
+        /// 仅供单元测试 / 备份演练。生产代码一律用无参构造，行为与改造前完全一致。
+        /// </summary>
+        public JsonConfigService(string? configRoot = null)
+        {
+            _baseDir = string.IsNullOrWhiteSpace(configRoot) ? PathHelper.AppDataDir : configRoot;
+            _configDir = Path.Combine(_baseDir, "Config");
+            _pagesDir = Path.Combine(_configDir, "Pages");
+            _cacheDir = Path.Combine(_configDir, "Cache");
+        }
 
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
@@ -38,18 +53,18 @@ namespace NiceDockCad.Config
         /// </summary>
         private static readonly SemaphoreSlim WriteLock = new(1, 1);
 
-        private static void EnsureDirectoriesExist()
+        private void EnsureDirectoriesExist()
         {
-            Directory.CreateDirectory(ConfigDir);
-            Directory.CreateDirectory(PagesDir);
-            Directory.CreateDirectory(CacheDir);
+            Directory.CreateDirectory(_configDir);
+            Directory.CreateDirectory(_pagesDir);
+            Directory.CreateDirectory(_cacheDir);
         }
 
         #region 全局配置读写（容错合并版）
         public async Task<AppConfig> LoadAppConfigAsync()
         {
             EnsureDirectoriesExist();
-            string filePath = Path.Combine(ConfigDir, "app.json");
+            string filePath = Path.Combine(_configDir, "app.json");
             string backupPath = filePath + ".bak";
 
             // 1. 文件不存在：首次运行，写入出厂默认
@@ -143,13 +158,13 @@ namespace NiceDockCad.Config
         /// 从磁盘上的 page_*.json 恢复页面 ID 列表（按文件写入时间升序，近似创建顺序）。
         /// 仅作为 PagesOrder 缺失时的安全网，不影响已存在的 PagesOrder。
         /// </summary>
-        private static List<string> RecoverPagesOrderFromDisk()
+        private List<string> RecoverPagesOrderFromDisk()
         {
             var ids = new List<string>();
             try
             {
-                if (!Directory.Exists(PagesDir)) return ids;
-                foreach (var file in Directory.EnumerateFiles(PagesDir, "page_*.json")
+                if (!Directory.Exists(_pagesDir)) return ids;
+                foreach (var file in Directory.EnumerateFiles(_pagesDir, "page_*.json")
                              .OrderBy(f => File.GetLastWriteTimeUtc(f)))
                 {
                     string name = Path.GetFileNameWithoutExtension(file);
@@ -215,7 +230,7 @@ namespace NiceDockCad.Config
         public async Task SaveAppConfigAsync(AppConfig config)
         {
             EnsureDirectoriesExist();
-            string filePath = Path.Combine(ConfigDir, "app.json");
+            string filePath = Path.Combine(_configDir, "app.json");
             string backupPath = filePath + ".bak";
 
             // 写盘串行化：防并发保存互相删除 tmp/backup（见 WriteLock 注释）
@@ -297,7 +312,7 @@ namespace NiceDockCad.Config
         public async Task<PageMeta?> LoadPageMetaAsync(string pageId)
         {
             EnsureDirectoriesExist();
-            string filePath = Path.Combine(PagesDir, $"page_{pageId}.json");
+            string filePath = Path.Combine(_pagesDir, $"page_{pageId}.json");
             if (!File.Exists(filePath)) return null;
 
             try
@@ -314,7 +329,7 @@ namespace NiceDockCad.Config
         public async Task SavePageMetaAsync(PageMeta pageMeta)
         {
             EnsureDirectoriesExist();
-            string filePath = Path.Combine(PagesDir, $"page_{pageMeta.Id}.json");
+            string filePath = Path.Combine(_pagesDir, $"page_{pageMeta.Id}.json");
             string tempPath = filePath + $".{Guid.NewGuid():N}.tmp";
 
             // 与 app.json 共用写锁：同页并发保存时不再互相删除临时文件
@@ -338,7 +353,7 @@ namespace NiceDockCad.Config
 
         public async Task DeletePageMetaAsync(string pageId)
         {
-            string filePath = Path.Combine(PagesDir, $"page_{pageId}.json");
+            string filePath = Path.Combine(_pagesDir, $"page_{pageId}.json");
             if (File.Exists(filePath))
                 File.Delete(filePath);
             await Task.CompletedTask;
@@ -351,12 +366,12 @@ namespace NiceDockCad.Config
         /// 内容是 <c>List&lt;CachedIcon&gt;</c> 的 JSON（<c>IconPage</c> 写入），
         /// 历史上叫 <c>.bin</c> 是沿用了早期二进制方案的命名，长期误导。
         /// </summary>
-        private static string PageCachePath(string pageId)
-            => Path.Combine(CacheDir, $"page_{pageId}_cache.json");
+        private string PageCachePath(string pageId)
+            => Path.Combine(_cacheDir, $"page_{pageId}_cache.json");
 
         /// <summary>历史遗留的同名 .bin 路径（内容与 .json 版一致，仅扩展名不同）</summary>
-        private static string LegacyPageCachePath(string pageId)
-            => Path.Combine(CacheDir, $"page_{pageId}_cache.bin");
+        private string LegacyPageCachePath(string pageId)
+            => Path.Combine(_cacheDir, $"page_{pageId}_cache.bin");
 
         public async Task<byte[]> LoadPageCacheAsync(string pageId)
         {
@@ -439,9 +454,9 @@ namespace NiceDockCad.Config
         #endregion
 
         #region 路径获取（供业务层使用，不硬编码）
-        public string GetConfigFolderPath() => ConfigDir;
-        public string GetCacheFolderPath() => CacheDir;
-        public string GetLogFolderPath() => Path.Combine(BaseDir, "Logs");
+        public string GetConfigFolderPath() => _configDir;
+        public string GetCacheFolderPath() => _cacheDir;
+        public string GetLogFolderPath() => Path.Combine(_baseDir, "Logs");
         #endregion
 
         #region 私有辅助方法

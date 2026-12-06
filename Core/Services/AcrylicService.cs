@@ -39,15 +39,47 @@ namespace NiceDockCad.Core.Services
     public static class AcrylicService
     {
         /// <summary>亚克力所需的最低系统版本：Windows 10 1803 = build 17134。</summary>
-        private const int MinSupportedBuild = 17134;
+        public const int MinSupportedBuild = 17134;
+
+        /// <summary>
+        /// 实际探测到的系统 build 号（#20：修正版本误判）。
+        /// <para>
+        /// ★ <c>Environment.OSVersion.Version</c> 在应用没有声明 Win10/11 支持清单时会命中
+        /// Windows 的「版本兼容层」，把 Windows 10/11 谎报成 6.2 (build 9200)。
+        /// 本项目没有 app.manifest，单靠 OSVersion 会把一台 Windows 11 判成「不支持亚克力」，
+        /// 表现为设置里勾选框被禁用、用户怎么开都没反应。
+        /// 因此以注册表 <c>HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\CurrentBuild</c>
+        /// 为权威值兜底，取 OSVersion 与注册表两者较大者；注册表不可读时静默回退，不影响启动。
+        /// </para>
+        /// </summary>
+        public static int DetectedBuild { get; } = DetectBuild();
 
         /// <summary>当前系统是否支持亚克力实时模糊。</summary>
-        public static bool IsSupported { get; } = Environment.OSVersion.Version.Build >= MinSupportedBuild;
+        public static bool IsSupported { get; } = DetectedBuild >= MinSupportedBuild;
 
         /// <summary>人类可读的支持情况（用于设置界面的提示文案）。</summary>
         public static string SupportSummary => IsSupported
-            ? $"当前系统支持（Windows build {Environment.OSVersion.Version.Build}）"
-            : $"当前系统不支持（需要 Windows 10 1803 / build {MinSupportedBuild} 及以上，当前为 {Environment.OSVersion.Version.Build}）";
+            ? $"当前系统支持（Windows build {DetectedBuild}）"
+            : $"当前系统不支持（需要 Windows 10 1803 / build {MinSupportedBuild} 及以上，当前为 {DetectedBuild}）";
+
+        private static int DetectBuild()
+        {
+            int reported = Environment.OSVersion.Version.Build;
+            if (reported >= MinSupportedBuild) return reported;
+            try
+            {
+                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                    @"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+                if (key == null) return reported;
+                object? raw = key.GetValue("CurrentBuild") ?? key.GetValue("CurrentBuildNumber");
+                if (raw is string s && int.TryParse(s, out int build) && build > reported)
+                    return build;
+                if (raw is int i && i > reported)
+                    return i;
+            }
+            catch { /* 注册表无权限 / 键不存在时静默回退 OSVersion */ }
+            return reported;
+        }
 
         /// <summary>
         /// 亚克力下的玻璃高光描边。比 XAML 里普通状态的 <c>#30FFFFFF</c> 更亮一档：
