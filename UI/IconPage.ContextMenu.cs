@@ -218,9 +218,11 @@ namespace NiceDockCad.UI
                 // 如果鼠标不在页面区域，启动延迟关闭
                 if (!IsMouseOver && !_targetButton.IsMouseOver)
                 {
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () =>
+                    // StartCloseDelay 自带异常兜底并返回 Task，无需再包一层 async void Action
+                    //（async void 的异常无法被调用方捕获，会直接冒到 Dispatcher 终止进程）。
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
                     {
-                        await StartCloseDelay();
+                        _ = StartCloseDelay();
                     }));
                 }
             };
@@ -326,9 +328,11 @@ namespace NiceDockCad.UI
                 }));
                 if (!IsMouseOver && !_targetButton.IsMouseOver)
                 {
-                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(async () =>
+                    // StartCloseDelay 自带异常兜底并返回 Task，无需再包一层 async void Action
+                    //（async void 的异常无法被调用方捕获，会直接冒到 Dispatcher 终止进程）。
+                    _ = Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
                     {
-                        await StartCloseDelay();
+                        _ = StartCloseDelay();
                     }));
                 }
             };

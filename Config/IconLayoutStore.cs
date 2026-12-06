@@ -46,6 +46,10 @@ namespace NiceDockCad.Config
         /// </summary>
         public static void Save(string pageId, IEnumerable<CachedIcon> icons)
         {
+            // ★ 原子写：独立临时文件 + 单步覆盖替换。
+            //   旧实现 File.WriteAllText 直接覆盖目标文件，写入中途异常/断电会截断布局文件；
+            //   临时文件名带 Guid，并发保存同一页面时也不会互相删除对方的文件。
+            string? tempPath = null;
             try
             {
                 var entries = icons.Select(icon => new LayoutEntry
@@ -57,11 +61,20 @@ namespace NiceDockCad.Config
                 }).ToList();
 
                 string json = JsonSerializer.Serialize(entries, _jsonOptions);
-                File.WriteAllText(GetFilePath(pageId), json);
+                string filePath = GetFilePath(pageId);
+                tempPath = filePath + $".{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, filePath, overwrite: true);
+                tempPath = null;
                 Debug.WriteLine($"[IconLayoutStore] 已保存布局，PageId={pageId}，图标数={entries.Count}");
             }
             catch (Exception ex)
             {
+                // 只清理本次自己的临时文件，绝不触碰目标文件（旧布局仍完整可读）
+                if (tempPath != null)
+                {
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                }
                 Debug.WriteLine($"[IconLayoutStore] 保存布局失败：{ex.Message}");
             }
         }

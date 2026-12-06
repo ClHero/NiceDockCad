@@ -64,13 +64,25 @@ namespace NiceDockCad.Config
         /// </summary>
         private void SaveHashMap()
         {
+            // ★ 原子写：独立临时文件 + 单步覆盖替换（与 app.json / 布局文件同一约定）。
+            //   旧实现 File.WriteAllText 直接覆盖目标文件，写入中途异常/断电会截断哈希映射表。
+            string? tempPath = null;
             try
             {
                 string json = JsonSerializer.Serialize(IconHashMap, JsonOptionsCache.Indented);
-                File.WriteAllText(_hashMapPath, json);
+                string? dir = Path.GetDirectoryName(_hashMapPath);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                tempPath = _hashMapPath + $".{Guid.NewGuid():N}.tmp";
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, _hashMapPath, overwrite: true);
+                tempPath = null;
             }
             catch (Exception ex)
             {
+                if (tempPath != null)
+                {
+                    try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                }
                 Debug.WriteLine($"[PageManager] 保存哈希映射表失败：{ex.Message}");
             }
         }

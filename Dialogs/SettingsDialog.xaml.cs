@@ -82,12 +82,21 @@ namespace NiceDockCad.Dialogs
             {
                 Interval = TimeSpan.FromMilliseconds(350)
             };
+            // async void 事件处理器：防抖保存遇文件锁/磁盘满时会抛，必须在此层兜住，
+            // 否则异常冒到 Dispatcher 直接终止进程（调用方无法捕获 async void 的异常）。
             _saveDebounceTimer.Tick += async (s, e) =>
             {
                 _saveDebounceTimer.Stop();
-                await _configService.SaveAppConfigAsync(_config);
-                _logger.Action(LogCategory.Settings,
-                    $"设置透明度｜主窗口={_config.MainWindowOpacity:P0}，弹窗={_config.PopupOpacity:P0}");
+                try
+                {
+                    await _configService.SaveAppConfigAsync(_config);
+                    _logger.Action(LogCategory.Settings,
+                        $"设置透明度｜主窗口={_config.MainWindowOpacity:P0}，弹窗={_config.PopupOpacity:P0}");
+                }
+                catch (Exception ex)
+                {
+                    _logger.Error("防抖保存设置失败", ex);
+                }
             };
 
             LoadSettings();

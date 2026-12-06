@@ -852,14 +852,23 @@ namespace NiceDockCad
             try
             {
                 var dialog = new ManagePagesDialog(_appConfig, _configService, _iconCacheService) { Owner = this };
+                // async void 事件处理器：异常无法被调用方的 try-catch 捕获，会直接冒到 Dispatcher 终止进程，
+                // 因此每个处理器必须自带 try-catch 并落日志（项目硬约束）。
                 dialog.PagesChanged += async () =>
                 {
-                    _iconCacheService.ClearAllCache();
-                    await _layoutCache.InvalidateAllSizesAsync();
-                    IconCacheManager.CleanupUnused(_appConfig.PagesOrder);
-                    await RefreshMainContainerSeamlessAsync();
-                    _ = UpdateButtonOffsetsFromUIAsync();
-                    ErrorPresenter.ShowIfHasErrors();
+                    try
+                    {
+                        _iconCacheService.ClearAllCache();
+                        await _layoutCache.InvalidateAllSizesAsync();
+                        IconCacheManager.CleanupUnused(_appConfig.PagesOrder);
+                        await RefreshMainContainerSeamlessAsync();
+                        _ = UpdateButtonOffsetsFromUIAsync();
+                        ErrorPresenter.ShowIfHasErrors();
+                    }
+                    catch (Exception ex)
+                    {
+                        _loggerService.Error("页面变更后刷新主界面失败", ex);
+                    }
                 };
                 dialog.ShowDialog();
             }
@@ -885,18 +894,26 @@ namespace NiceDockCad
             try
             {
                 var dialog = new SettingsDialog(_appConfig, _configService, _iconCacheService, _loggerService, openRewardTab: openRewardTab) { Owner = this };
+                // 同上：async void 订阅者自带 try-catch，否则 SaveAndNotify 的 catch 拦不住这里的异常。
                 dialog.SettingsChanged += async () =>
                 {
-                    // ★ 外观三件套统一入口：主界面表面（含亚克力开关实时生效）
-                    //   + 全局对话框/菜单画刷 + 停靠栏右键菜单重建
-                    ApplyAppearance();
-                    // ★ 全局热键组合若被修改，立即重新注册使之生效
-                    RegisterMainHotkey();
-                    await _layoutCache.InvalidateAllSizesAsync();
-                    await RefreshMainContainerSeamlessAsync();
-                    _ = UpdateButtonOffsetsFromUIAsync();
-                    // ★ 多屏支持关闭时，将主界面约束到选定/主屏幕（开启或单屏则自由）
-                    EnsureWindowOnAllowedScreen();
+                    try
+                    {
+                        // ★ 外观三件套统一入口：主界面表面（含亚克力开关实时生效）
+                        //   + 全局对话框/菜单画刷 + 停靠栏右键菜单重建
+                        ApplyAppearance();
+                        // ★ 全局热键组合若被修改，立即重新注册使之生效
+                        RegisterMainHotkey();
+                        await _layoutCache.InvalidateAllSizesAsync();
+                        await RefreshMainContainerSeamlessAsync();
+                        _ = UpdateButtonOffsetsFromUIAsync();
+                        // ★ 多屏支持关闭时，将主界面约束到选定/主屏幕（开启或单屏则自由）
+                        EnsureWindowOnAllowedScreen();
+                    }
+                    catch (Exception ex)
+                    {
+                        _loggerService.Error("设置变更后应用外观失败", ex);
+                    }
                 };
                 dialog.ShowDialog();
             }

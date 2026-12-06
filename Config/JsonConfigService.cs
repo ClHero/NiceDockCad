@@ -235,12 +235,10 @@ namespace NiceDockCad.Config
                         // 步骤1：序列化（不再计算 Checksum —— 见方法末注释）
                         var finalJson = JsonSerializer.Serialize(config, JsonOptions);
 
-                        // 步骤2：备份原文件
+                        // 步骤2：备份原文件。单步覆盖，禁止「先删后拷」——
+                        // 删除与拷贝之间若失败（文件锁/磁盘满），.bak 会凭空消失且旧配置再也无法回滚。
                         if (File.Exists(filePath))
-                        {
-                            if (File.Exists(backupPath)) File.Delete(backupPath);
-                            File.Copy(filePath, backupPath);
-                        }
+                            File.Copy(filePath, backupPath, overwrite: true);
 
                         // 步骤3：写入临时文件
                         await File.WriteAllTextAsync(tempPath, finalJson);
@@ -271,12 +269,13 @@ namespace NiceDockCad.Config
                         Debug.WriteLine($"[Config] 保存app.json失败：{ex.Message}，回滚中...");
                         // 清理本次临时文件（路径唯一）
                         try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
-                        // 失败回滚：单步覆盖，避免删除后移动失败导致两头空
+                        // 失败回滚：单步覆盖，避免删除后移动失败导致两头空。
+                        // 用 Copy 而非 Move，保留 .bak 供后续启动再次恢复。
                         if (File.Exists(backupPath))
                         {
                             try
                             {
-                                File.Move(backupPath, filePath, overwrite: true);
+                                File.Copy(backupPath, filePath, overwrite: true);
                             }
                             catch { }
                         }
@@ -457,8 +456,11 @@ namespace NiceDockCad.Config
             if (!File.Exists(backupPath)) return false;
             try
             {
-                if (File.Exists(filePath)) File.Delete(filePath);
-                File.Copy(backupPath, filePath);
+                // ★ 单步覆盖回滚：旧实现先 Delete(app.json) 再 Copy，
+                //   Copy 一旦失败（文件锁/权限/磁盘满），app.json 就凭空消失；
+                //   下次启动命中「文件不存在」分支写入出厂默认，用户配置永久丢失
+                //   （.bak 明明还在，却再也不会被读取）。
+                File.Copy(backupPath, filePath, overwrite: true);
                 Debug.WriteLine("[Config] 已从备份回滚配置");
                 return true;
             }

@@ -730,6 +730,17 @@ namespace NiceDockCad.UI
                 // ★ 都失败了：渲染空列表
                 await Dispatcher.InvokeAsync(() => RenderIcons(new List<CachedIcon>()), DispatcherPriority.Render);
             }
+            catch (Exception ex)
+            {
+                // async void 链路上的异常无法被调用方捕获：此处必须吞掉并落日志，
+                // 否则一次扫描失败就会让异常冒到 Dispatcher 终止进程。
+                AppLog.Error(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})失败", ex);
+                try
+                {
+                    await Dispatcher.InvokeAsync(() => ShowEmptyTip("刷新失败，请重试"), DispatcherPriority.Render);
+                }
+                catch { /* 弹窗已释放时忽略 UI 回写 */ }
+            }
             finally
             {
                 RefreshBtn.IsEnabled = true;

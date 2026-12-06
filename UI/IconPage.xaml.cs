@@ -64,7 +64,11 @@ namespace NiceDockCad.UI
 
         #region 公开属性
         public Button OwnerButton { get; }
-        public bool IsDisposed { get; private set; }
+        /// <summary>
+        /// 是否已释放。<b>必须</b>由 <see cref="_disposed"/> 直接驱动：
+        /// 旧实现是可写自动属性却从未赋值，全项目所有判断恒为 false。
+        /// </summary>
+        public bool IsDisposed => _disposed;
         #endregion
 
         #region 私有字段
@@ -78,6 +82,9 @@ namespace NiceDockCad.UI
         /// <summary>弹窗实例注册表访问入口（取代直接操作静态 IconCacheManager.PageInstances）</summary>
         private readonly IconPageRegistry _pageRegistry = new();
         private DispatcherTimer? _closeDelayTimer;
+        /// <summary>释放标志：与「延迟关闭中」<see cref="_isClosing"/> 完全解耦，保证 Dispose 幂等。</summary>
+        private bool _disposed;
+        /// <summary>仅表示「延迟关闭倒计时进行中」，<b>不得</b>兼作释放 guard。</summary>
         private bool _isClosing;
         private bool _isScanning;
         private bool _iconsLoaded;
@@ -178,12 +185,20 @@ namespace NiceDockCad.UI
             // 事件绑定（不再使用 Popup 级 MouseEnter/Leave，改用 RootBorder 级以解决 AllowsTransparency 不可靠问题）
             OpenFolderBtn.Click += (s, e) => OpenFolder();
             OrganizeBtn.Click += (s, e) => OrganizeIcons();
+            // async void 事件处理器：目录权限变化/文件锁会让刷新抛异常，必须自带 try-catch。
             RefreshBtn.Click += async (s, e) =>
             {
-                EmptyTip.Visibility = Visibility.Collapsed;
-                LoadingTip.Visibility = Visibility.Visible;
-                _iconsLoaded = false;
-                await RefreshIconsAsync();
+                try
+                {
+                    EmptyTip.Visibility = Visibility.Collapsed;
+                    LoadingTip.Visibility = Visibility.Visible;
+                    _iconsLoaded = false;
+                    await RefreshIconsAsync();
+                }
+                catch (Exception ex)
+                {
+                    AppLog.Error(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})失败", ex);
+                }
             };
             RootBorder.MouseEnter += (s, e) =>
             {
@@ -1069,90 +1084,113 @@ namespace NiceDockCad.UI
         internal void CancelCloseDelay()
         {
             _isClosing = false;
+            _closeDelayTimer?.Stop();
         }
 
         internal async Task StartCloseDelay()
         {
-            // QuickLook 预览开着期间不启动延迟关闭（鼠标正移到预览窗上交互）
             if (_isClosing || IsDisposed || _suppressAutoClose || _qlHoldOpen) return;
             _isClosing = true;
-            await Task.Delay(CloseDelayMs);
-            if (_isClosing && !_suppressAutoClose && !_qlHoldOpen && !_popupHasMouse && !_targetButton.IsMouseOver)
-                IsOpen = false;
-            _isClosing = false;
+            try
+            {
+                await Task.Delay(CloseDelayMs);
+                // 释放后不得再操作 Popup；同时避免倒计时期间已被 Dispose 的实例被重新打开。
+                if (_isClosing && !IsDisposed && !_suppressAutoClose && !_qlHoldOpen
+                    && !_popupHasMouse && !_targetButton.IsMouseOver)
+                    IsOpen = false;
+            }
+            catch (Exception ex)
+            {
+                // 本方法常被 fire-and-forget 调用（含 UI 事件），异常必须在此兜住。
+                AppLog.Error(LogCategory.Icon, $"延迟关闭弹窗失败(ID={_pageMeta?.Id})", ex);
+            }
+            finally
+            {
+                // 放 finally：任何异常都不得让 _isClosing 永久卡在 true（否则后续关闭判定全部失效）。
+                _isClosing = false;
+            }
         }
         #endregion
 
         #region IDisposable
+        /// <summary>
+        /// 释放弹窗持有的全部非托管资源。
+        /// <para>
+        /// ★ 旧实现用 <c>_isClosing</c> 兼作释放 guard：StartCloseDelay 在那 50ms 窗口内会把它置 true，
+        /// 此时调用 Dispose 会直接 return，跳过全局键盘钩子、Win32 拖放注册、COM 指针、定时器的清理；
+        /// 且 IsDisposed 从未被赋值，导致全项目的释放态判断恒为 false。另有一个调用 Dispose(false)
+        /// 的终结器，其清理分支什么也不做，却已 SuppressFinalize —— 纯属无效，已移除。
+        /// 现改用独立 <c>_disposed</c> 标志，并把每个 Win32/COM 步骤单独保护：
+        /// 任一步失败只记日志，不阻断其余清理。
+        /// </para>
+        /// </summary>
         public void Dispose()
         {
-            Dispose(true);
-            GC.SuppressFinalize(this);
-        }
-
-        protected virtual void Dispose(bool disposing)
-        {
-            if (_isClosing) return;
-            _isClosing = true;
+            if (_disposed) return;
+            _disposed = true;
 
             // 终止 QuickLook 持有监视循环（代数自增使后台轮询自行退出）
             _qlHoldOpen = false;
             _qlHoldGeneration++;
 
-            if (disposing)
+            Debug.WriteLine($"[IconPage] 开始释放，PageId={_pageMeta?.Id}");
+
+            // ★ 释放所有 ShellItem COM 指针
+            SafeCleanup("释放 ShellItem COM 指针", ReleaseShellItems);
+
+            // ★ 取消正在进行的重命名编辑（编辑框位于按钮内，无需关闭独立 Popup）
+            _renameBox = null;
+
+            // ★ 清理 Win32 文件拖放注册 / 卸载全局键盘钩子 / 关闭弹窗
+            SafeCleanup("清理 Win32 文件拖放注册", CleanupFileDropSupport);
+            SafeCleanup("卸载全局键盘钩子", UninstallKeyboardHook);
+            SafeCleanup("关闭弹窗", () => { IsOpen = false; });
+
+            // 注销跨页面移动处理器
+            if (_pageMeta != null)
+                IconDragService.MoveToOtherPageHandlers.TryRemove(_pageMeta.Id, out _);
+
+            if (_closeDelayTimer != null)
             {
-                Debug.WriteLine($"[IconPage] 开始释放，PageId={_pageMeta?.Id}");
+                _closeDelayTimer.Stop();
+                if (_closeDelayTickHandler != null)
+                    _closeDelayTimer.Tick -= _closeDelayTickHandler;
+                _closeDelayTimer = null;
+                _closeDelayTickHandler = null;
+            }
 
-                // ★ 释放所有 ShellItem COM 指针
-                if (_pageMeta != null && _iconData.TryGetValue(_pageMeta.Id, out var icons))
-                {
-                    foreach (var icon in icons)
-                    {
-                        if (icon.ShellItemPtr != IntPtr.Zero)
-                        {
-                            ShellItemService.Instance.ReleaseShellItem(icon.ShellItemPtr);
-                            icon.ShellItemPtr = IntPtr.Zero;
-                        }
-                    }
-                }
+            SafeCleanup("清空图标容器", () => { IconContainer?.Children.Clear(); });
 
-                // ★ 取消正在进行的重命名编辑（编辑框位于按钮内，无需关闭独立 Popup）
-                _renameBox = null;
+            if (_pageMeta != null && _pageRegistry.TryGetValue(_pageMeta.Id, out var cachedPage))
+            {
+                if (cachedPage == this)
+                    _pageRegistry.TryRemove(_pageMeta.Id, out _);
+            }
 
-                // ★ 清理 Win32 文件拖放注册
-                CleanupFileDropSupport();
+            Debug.WriteLine($"[IconPage] 释放完成，PageId={_pageMeta?.Id}");
+        }
 
-                // ★ 卸载全局键盘钩子
-                UninstallKeyboardHook();
-
-                IsOpen = false;
-
-                // 注销跨页面移动处理器
-                if (_pageMeta != null)
-                    IconDragService.MoveToOtherPageHandlers.TryRemove(_pageMeta.Id, out _);
-
-                if (_closeDelayTimer != null)
-                {
-                    _closeDelayTimer.Stop();
-                    if (_closeDelayTickHandler != null)
-                        _closeDelayTimer.Tick -= _closeDelayTickHandler;
-                    _closeDelayTimer = null;
-                    _closeDelayTickHandler = null;
-                }
-
-                IconContainer?.Children.Clear();
-
-                if (_pageMeta != null && _pageRegistry.TryGetValue(_pageMeta.Id, out var cachedPage))
-                {
-                    if (cachedPage == this)
-                        _pageRegistry.TryRemove(_pageMeta.Id, out _);
-                }
-
-                Debug.WriteLine($"[IconPage] 释放完成，PageId={_pageMeta?.Id}");
+        /// <summary>释放当前页面列表中所有图标持有的 IShellItem COM 指针。</summary>
+        private void ReleaseShellItems()
+        {
+            if (_pageMeta == null || !_iconData.TryGetValue(_pageMeta.Id, out var icons)) return;
+            foreach (var icon in icons)
+            {
+                if (icon.ShellItemPtr == IntPtr.Zero) continue;
+                ShellItemService.Instance.ReleaseShellItem(icon.ShellItemPtr);
+                icon.ShellItemPtr = IntPtr.Zero;
             }
         }
 
-        ~IconPage() => Dispose(false);
+        /// <summary>单步清理的异常隔离：Win32/COM 调用失败只记日志，不中断后续释放。</summary>
+        private void SafeCleanup(string step, Action action)
+        {
+            try { action(); }
+            catch (Exception ex)
+            {
+                AppLog.Error(LogCategory.Icon, $"释放图标页(ID={_pageMeta?.Id})：{step}失败", ex);
+            }
+        }
         #endregion
     }
 }

@@ -103,12 +103,21 @@ namespace NiceDockCad.Core.Helpers
                 addTemplate.Triggers.Add(addHover);
                 addButton.Template = addTemplate;
 
+                // async void 事件处理器：必须自带 try-catch，否则 await 之后的异常会冒到 Dispatcher。
                 addButton.Click += async (_, __) =>
                 {
-                    var dialog = new AddPageDialog { Owner = Application.Current.MainWindow };
-                    dialog.ShowDialog();
-                    if (dialog.IsConfirmed)
-                        await onRefresh.Invoke();
+                    try
+                    {
+                        var dialog = new AddPageDialog { Owner = Application.Current.MainWindow };
+                        dialog.ShowDialog();
+                        if (dialog.IsConfirmed)
+                            await onRefresh.Invoke();
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLog.Error(LogCategory.Page, "添加页面按钮流程失败", ex);
+                        ErrorCollector.Collect($"新增页面失败：{ex.Message}");
+                    }
                 };
 
                 // ★ 工具提示：新建页面
@@ -329,13 +338,23 @@ namespace NiceDockCad.Core.Helpers
 
             contextMenu.Items.Add(new Separator());
 
+            // 右键菜单项挂在 RoutedEventHandler 上（async void）：两个 Handle* 方法内没有 try-catch，
+            // 一旦读盘/删除失败，异常会冒到 Dispatcher，故在订阅层兜住。
             contextMenu.Items.Add(CreateMenuItem("修改属性",
-                async (s, e) => await HandleEditClick(pageMeta, configService, onEdited)));
+                async (s, e) =>
+                {
+                    try { await HandleEditClick(pageMeta, configService, onEdited); }
+                    catch (Exception ex) { AppLog.Error(LogCategory.Page, "修改页面属性失败", ex); }
+                }));
 
             contextMenu.Items.Add(new Separator());
 
             contextMenu.Items.Add(CreateMenuItem("删除",
-                async (s, e) => await HandleDeleteClick(pageMeta, configService, onDeleted)));
+                async (s, e) =>
+                {
+                    try { await HandleDeleteClick(pageMeta, configService, onDeleted); }
+                    catch (Exception ex) { AppLog.Error(LogCategory.Page, "删除页面失败", ex); }
+                }));
 
             // ★ 工具提示：页面图标右键菜单各项
             if (contextMenu.Items[0] is MenuItem openFolderMi)
@@ -491,22 +510,30 @@ namespace NiceDockCad.Core.Helpers
                 currentIconPage.IsOpen = true;
             };
 
+            // async void 事件处理器：StartCloseDelay/缓存访问可能抛，必须自带 try-catch。
             btn.MouseLeave += async (s, e) =>
             {
-                if (MainWindow.IsRefreshing)
-                    return;
-
-                // 取消悬停放大，恢复原始尺寸与外观
-                PageButtonDropRegistry.SetHighlight(pageMeta.Id, false);
-
-                if (currentIconPage != null)
+                try
                 {
-                    await currentIconPage.StartCloseDelay();
-                    currentIconPage = null;
+                    if (MainWindow.IsRefreshing)
+                        return;
+
+                    // 取消悬停放大，恢复原始尺寸与外观
+                    PageButtonDropRegistry.SetHighlight(pageMeta.Id, false);
+
+                    if (currentIconPage != null)
+                    {
+                        await currentIconPage.StartCloseDelay();
+                        currentIconPage = null;
+                    }
+                    else if (IconPageRegistry.Shared.TryGetValue(pageMeta.Id, out var cachedPage))
+                    {
+                        await cachedPage.StartCloseDelay();
+                    }
                 }
-                else if (IconPageRegistry.Shared.TryGetValue(pageMeta.Id, out var cachedPage))
+                catch (Exception ex)
                 {
-                    await cachedPage.StartCloseDelay();
+                    AppLog.Error(LogCategory.Icon, "页面按钮移出时关闭弹窗失败", ex);
                 }
             };
 
