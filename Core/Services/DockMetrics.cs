@@ -19,8 +19,15 @@ namespace NiceDockCad.Core.Services
         /// <summary>外壳容器（GlassBorder）圆角。</summary>
         public const double ShellCornerRadius = 16;
 
-        /// <summary>悬停放大倍率。当代桌面工具倾向克制反馈，1.06 比原先的 1.10 更精致。</summary>
-        public const double HoverScale = 1.06;
+        /// <summary>
+        /// 悬停放大倍率。以按钮【底边】为锚点放大：底边不动、顶边上移，
+        /// 视觉上是"变大并向上弹出"（macOS Dock 的经典反馈）。
+        /// 关键：命中区只向上扩展、绝不缩水，鼠标停在按钮下半部不会脱离触发误关弹窗。
+        /// </summary>
+        public const double HoverScale = 1.15;
+
+        /// <summary>悬停放大/缩回的动画时长（秒）。短到跟手、长到能看出位移。</summary>
+        public const double HoverAnimationSeconds = 0.16;
 
         /// <summary>主界面扫光条宽度（DIP）。</summary>
         public const double SweepBarWidth = 72;

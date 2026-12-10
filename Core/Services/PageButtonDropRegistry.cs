@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace NiceDockCad.Core.Services
 {
@@ -31,7 +32,14 @@ namespace NiceDockCad.Core.Services
             public Transform? OriginalRenderTransform;
             /// <summary>原始 RenderTransformOrigin</summary>
             public Point OriginalRenderTransformOrigin;
-            /// <summary>外围选中环 Border（模板内元素，向外留白绘制完整蓝环，不被 ClipToBounds 裁切）</summary>
+            /// <summary>
+            /// 悬停动画专用的持久 ScaleTransform（首帧创建后复用）。
+            /// ★ 必须持久：每次悬停 new 一个新变换会让 DoubleAnimation 的起点丢失、动画无法连贯播放。
+            /// </summary>
+            public ScaleTransform? HoverScale;
+            /// <summary>最近一次挂到按钮上的 HoverScale 实例（用于识别拖拽服务是否已夺回 RenderTransform）。</summary>
+            public ScaleTransform? InstalledHoverScale;
+            /// <summary>模板内选中环 Border（保留字段仅供兼容；蓝边已停用，恒不显示）。</summary>
             public Border? SelectionRing;
             /// <summary>悬停叠加 Border（模板内元素，独立于图标与背景，避免高亮盖掉玻璃质感）</summary>
             public Border? HoverOverlay;
@@ -39,37 +47,6 @@ namespace NiceDockCad.Core.Services
 
         private static readonly List<Entry> _entries = new();
         private static readonly object _lock = new object();
-
-        /// <summary>外围选中环线宽（像素）</summary>
-        private const double RingThickness = 2.0;
-        /// <summary>资源解析失败时的回退色（原硬编码值，保证任何情况下都看得见反馈）</summary>
-        private static readonly Color FallbackAccent = Color.FromRgb(0x33, 0x99, 0xFF);
-
-        /// <summary>
-        /// 解析当前主题的强调色 <c>Accent.Default</c>（浅色 #2563EB / 深色 #60A5FA）。
-        /// </summary>
-        /// <remarks>
-        /// ★ 每次调用都重新解析，不缓存：主题切换时 ThemeManager 会整体替换 Application 资源里的
-        /// 画刷对象，若这里把画刷缓存成 static readonly，切换主题后高亮与选中环会一直停在旧颜色上。
-        /// 解析失败（资源缺失 / 类型不符 / Application 已关闭）时回退固定蓝，保证反馈始终可见。
-        ///
-        /// 背景：原先 RingColor 硬编码 #3399FF、HighlightBg 硬编码 #5040A0FF，
-        /// 与对话框里刚迁移过去的 Accent.Default 是两个不同的蓝 —— 全应用强调色不统一，
-        /// 这正是设计系统要消灭的问题。
-        /// </remarks>
-        private static Color ResolveAccentColor()
-        {
-            try
-            {
-                if (Application.Current?.TryFindResource("Accent.Default") is SolidColorBrush brush)
-                    return brush.Color;
-            }
-            catch
-            {
-                // 资源查找异常时静默回退
-            }
-            return FallbackAccent;
-        }
 
         /// <summary>
         /// 注册一个页面按钮为拖放目标。
@@ -177,7 +154,8 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 对指定页面按钮设置高亮状态（叠加层显隐 + 克制放大）。
+        /// 对指定页面按钮设置高亮状态（叠加层显隐 + 底边锚定的放大/缩回动画）。
+        /// 蓝色描边已从悬停路径移除；放大时按钮向上弹出且命中区只扩不缩。
         /// </summary>
         public static void SetHighlight(string pageId, bool highlight)
         {
@@ -198,19 +176,19 @@ namespace NiceDockCad.Core.Services
                         // ★ 高亮走独立的 HoverOverlay 叠加层，不再替换 Button.Background ——
                         //   直接换背景会把半透明玻璃盖成一块实色，交互瞬间质感断裂。
                         SetOverlayVisual(entry, true);
-                        // 克制放大（以按钮中心为原点）；选中环由 SetRingVisual 在外围 Border 绘制，不会被 ClipToBounds 裁切
-                        entry.Button.RenderTransformOrigin = new Point(0.5, 0.5);
-                        entry.Button.RenderTransform = new ScaleTransform(DockMetrics.HoverScale, DockMetrics.HoverScale);
-                        SetRingVisual(entry, true);
+                        // ★ 蓝边已移除：用户明确要求去掉悬停时的蓝色描边。
+                        //   放大动画以【底边】为锚点（原点 Y=1）：底边固定、顶边上移，
+                        //   视觉上按钮变大并向上弹出，且命中区只向上扩展、不会缩水，
+                        //   从根上避免"按钮上移导致鼠标脱离 → IconPage 误关"（扫光层踩过的同类坑）。
+                        InstallHoverTransform(entry);
+                        AnimateHoverScale(entry, DockMetrics.HoverScale);
                     }
                     else
                     {
                         SetOverlayVisual(entry, false);
 
-                        // 恢复原始变换
-                        entry.Button.RenderTransform = entry.OriginalRenderTransform;
-                        entry.Button.RenderTransformOrigin = entry.OriginalRenderTransformOrigin;
-                        SetRingVisual(entry, false);
+                        // 缩回动画：从当前倍率平滑回到 1.0，再交还给拖拽服务/原始变换。
+                        AnimateHoverScale(entry, 1.0);
                     }
                 }
                 catch (Exception ex)
@@ -232,8 +210,11 @@ namespace NiceDockCad.Core.Services
                     try
                     {
                         SetOverlayVisual(entry, false);
+                        // 全局清理走即时复位（拖拽中断场景不需要动画），并停掉可能正在播放的悬停动画。
+                        StopHoverAnimation(entry);
                         entry.Button.RenderTransform = entry.OriginalRenderTransform;
                         entry.Button.RenderTransformOrigin = entry.OriginalRenderTransformOrigin;
+                        entry.InstalledHoverScale = null;
                         SetRingVisual(entry, false);
                     }
                     catch { }
@@ -241,26 +222,80 @@ namespace NiceDockCad.Core.Services
             }
         }
 
+        #region 悬停放大动画（底边锚定）
+        /// <summary>
+        /// 把持久 ScaleTransform 挂到按钮，并把原点设为底边中心。
+        /// ★ 每次 highligh=true 都重新检查：拖拽服务在 armed 时会把 RenderTransform 换成自己的
+        ///   TransformGroup，此时必须把我们的变换重新挂回，动画才能生效。
+        /// </summary>
+        private static void InstallHoverTransform(Entry entry)
+        {
+            var scale = entry.HoverScale ??= new ScaleTransform(1.0, 1.0);
+            // 自校验：拖拽服务在 armed 时会换成自己的 TransformGroup，不能用布尔标志记忆状态。
+            // 只要当前 RenderTransform 不是我们这一个实例，就重新挂回并设底边原点。
+            if (!ReferenceEquals(entry.Button.RenderTransform, scale))
+            {
+                entry.Button.RenderTransformOrigin = new Point(0.5, 1.0); // 底边锚点：向上弹出
+                entry.Button.RenderTransform = scale;
+            }
+            entry.InstalledHoverScale = scale;
+        }
+
+        /// <summary>
+        /// 把悬停缩放平滑动画到目标倍率。只动 ScaleX/ScaleY（合成路径，不触发布局）。
+        /// 系统开启「减少动态效果」时退化为即时赋值。
+        /// </summary>
+        private static void AnimateHoverScale(Entry entry, double target)
+        {
+            if (entry.HoverScale == null) return;
+            // 动画只作用于确实挂在按钮上的变换；拖拽服务已夺回时不做无害的空动画。
+            // 这里直接校验挂载实例，不依赖 InstalledHoverScale 标志 —— 拖拽 restore 清标志后
+            // 若 transform 仍是本实例，缩回动画必须照常生效，否则会卡在放大态。
+            if (!ReferenceEquals(entry.Button.RenderTransform, entry.HoverScale)) return;
+            var scale = entry.HoverScale;
+
+            if (!SystemParameters.ClientAreaAnimation)
+            {
+                scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                scale.ScaleX = scale.ScaleY = target;
+                return;
+            }
+
+            var duration = TimeSpan.FromSeconds(DockMetrics.HoverAnimationSeconds);
+            var easing = new QuadraticEase { EasingMode = EasingMode.EaseOut };
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty,
+                new DoubleAnimation(target, duration) { EasingFunction = easing });
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty,
+                new DoubleAnimation(target, duration) { EasingFunction = easing });
+        }
+
+        /// <summary>停掉正在播放的悬停动画并固化当前值（拖拽接管前调用）。</summary>
+        private static void StopHoverAnimation(Entry entry)
+        {
+            if (entry.HoverScale == null) return;
+            var scale = entry.HoverScale;
+            double currentX = scale.ScaleX;
+            double currentY = scale.ScaleY;
+            scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            scale.ScaleX = currentX;
+            scale.ScaleY = currentY;
+        }
+        #endregion
+
         #region 外围选中环（模板内 Border，替代会被 ClipToBounds 裁切的内边框）
         /// <summary>
-        /// 显示/隐藏某页面按钮的外围选中环（模板内 SelectionRing Border，向外留白绘制完整蓝环）。
-        /// 该 Border 是按钮子元素，天然跟随按钮的 RenderTransform（含悬停放大/拖拽平移），
-        /// 且 IsHitTestVisible=false 不影响命中测试（不会误触发主窗口拖拽）。
+        /// ★ 蓝边已按用户要求彻底停用：无论 show 为何值，都保持选中环隐藏。
+        /// 保留该方法与 SelectionRing 字段仅为兼容既有调用点（EnsureRing/HideRing/清理路径），
+        /// 不再绘制任何描边。放大反馈改由底边锚定的 ScaleTransform 动画提供。
         /// </summary>
         private static void SetRingVisual(Entry entry, bool show)
         {
             var ring = entry.SelectionRing ??= FindSelectionRing(entry.Button);
             if (ring == null) return;
-            if (show)
-            {
-                ring.BorderBrush = new SolidColorBrush(ResolveAccentColor());
-                ring.BorderThickness = new Thickness(RingThickness);
-            }
-            else
-            {
-                ring.BorderBrush = Brushes.Transparent;
-                ring.BorderThickness = new Thickness(0);
-            }
+            ring.BorderBrush = Brushes.Transparent;
+            ring.BorderThickness = new Thickness(0);
         }
 
         /// <summary>
@@ -349,7 +384,10 @@ namespace NiceDockCad.Core.Services
                 try
                 {
                     SetOverlayVisual(entry, false);
+                    // 拖拽结束的还原：停掉悬停动画，交由拖拽服务按状态重新缩放/复位。
+                    StopHoverAnimation(entry);
                     entry.Button.RenderTransformOrigin = new Point(0.5, 0.5);
+                    entry.InstalledHoverScale = null;
                     SetRingVisual(entry, false);
                 }
                 catch { }

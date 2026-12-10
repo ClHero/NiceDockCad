@@ -500,7 +500,7 @@ namespace NiceDockCad.Core.Helpers
                 if (PageButtonDragService.IsDraggingActive || PageButtonDragService.IsArming)
                     return;
 
-                // 悬停放大10% + 蓝色高亮，与"拖拽图标进入页面按钮"表现形式完全一致
+                // 悬停反馈：底边锚定的放大+上移动画 + 玻璃叠加高亮（蓝边已按用户要求移除）
                 PageButtonDropRegistry.SetHighlight(pageMeta.Id, true);
 
                 // ★ 同时只保留一个 IconPage：鼠标横向划过一排页面按钮时，旧弹窗立即让位，
@@ -575,7 +575,7 @@ namespace NiceDockCad.Core.Helpers
                     if (MainWindow.IsRefreshing)
                         return;
 
-                    // 取消悬停放大，恢复原始尺寸与外观
+                    // 取消悬停：放大平滑缩回（蓝边已移除）
                     PageButtonDropRegistry.SetHighlight(pageMeta.Id, false);
 
                     if (currentIconPage != null)

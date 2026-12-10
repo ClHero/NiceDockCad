@@ -68,10 +68,19 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
-        public void HoverScale_IsBetweenIdentityAndOriginal()
+        public void HoverScale_ProducesVisibleUpwardGrowth()
         {
             Assert.True(DockMetrics.HoverScale > 1.0);
-            Assert.True(DockMetrics.HoverScale < 1.10, "悬停放大须比原先的 1.10 更克制");
+            // 底边锚定：60px 按钮放大后顶边上移约 9px，肉眼可辨但不夸张。
+            double lift = 60.0 * (DockMetrics.HoverScale - 1.0);
+            Assert.True(lift >= 6.0 && lift <= 12.0, "向上弹出高度应落在 6~12px 的感知区间");
+        }
+
+        [Fact]
+        public void HoverAnimation_IsSnappy()
+        {
+            Assert.True(DockMetrics.HoverAnimationSeconds > 0.0);
+            Assert.True(DockMetrics.HoverAnimationSeconds <= 0.3, "悬停动画须短到跟手");
         }
     }
 }
