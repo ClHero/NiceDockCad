@@ -34,7 +34,7 @@ namespace NiceDockCad.Core.Helpers
         //   Accent.Default，本文件的「+」按钮悬停与 IconPage 选中态则改走 Glass.* 语义令牌
         //   （由 SkinThemeManager 从 Accent.Default 派生），全应用强调色因此完全统一。
         // ★ 描边收敛：原 #40FFFFFF + 光晕层 #30FFFFFF 形成两道白边，读作"廉价发光塑料"。
-        //   高级感来自单一锐利高光边（外壳 GlassEdgeBrush 已提供），按钮自身只留一道弱边。
+        //   外壳已彻底不描边（避免与 DWM 模糊层圆角掺成双轮廓），按钮自身只留一道弱边。
         private static readonly SolidColorBrush GlassButtonBackground =
             new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
         private static readonly SolidColorBrush GlassButtonBorder =
@@ -287,7 +287,7 @@ namespace NiceDockCad.Core.Helpers
 
             // === 模板：Grid[ 主体Border[ContentPresenter] | 悬停叠加 | 选中环 ] ===
             // ★ 原「光晕层」已删：略大的半透白描边 + 主体白边形成两道边，是廉价感的来源。
-            //   高级玻璃靠的是单一锐利高光边（外壳 GlassEdgeBrush）+ 克制的交互叠加，不是发光圈。
+            //   质感靠克制的交互叠加 + 圆角秩序，不靠任何可见发光圈/描边。
             var template = new ControlTemplate(typeof(Button));
             var rootGrid = new FrameworkElementFactory(typeof(Grid));
 

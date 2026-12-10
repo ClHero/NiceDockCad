@@ -21,9 +21,10 @@
         >
    
     <!-- 毛玻璃外层容器（背景 / 描边由 SkinService → AcrylicService.PaintSurface 动态设置；
-         此处初值仅为 Loaded 前的一帧兜底，与 PlainEdgeBrush 同色）。 -->
+         此处初值仅为 Loaded 前的一帧兜底，与 PlainEdgeBrush 同色 = 透明）。
+         ★ 不描边：任何可见描边都会与 DWM 模糊层的圆角掺成两条不一致的轮廓。 -->
     <Border x:Name="GlassBorder"
-            BorderBrush="#26FFFFFF"
+            BorderBrush="Transparent"
             BorderThickness="1"
             CornerRadius="16"
             Padding="8">

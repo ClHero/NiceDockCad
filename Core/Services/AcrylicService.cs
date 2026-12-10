@@ -27,8 +27,8 @@ namespace NiceDockCad.Core.Services
     /// <item><b>WPF 层</b>：玻璃高光 + 皮肤色渐变（<see cref="CreateGlassSurface"/>），
     ///       皮肤色 alpha 由不透明度滑块直接驱动 —— 不再刷实色（否则盖掉模糊），
     ///       也不把滑块映射进 DWM（DWM 的 alpha 启用后更新不刷新，会调不动）。</item>
-    /// <item><b>边框层</b>：亚克力下换成更亮的高光描边（<see cref="GlassEdgeBrush"/>），
-    ///       玻璃边缘的这道亮边是"高级感"的关键，没有它看起来就是一块糊掉的色块。</item>
+    /// <item><b>边框层</b>：外壳<b>不描边</b>（描边透明）——亮边会和 DWM 模糊层的圆角
+    ///       掺成两条不一致的轮廓（实测回归）。边界感交给圆角本身 + 皮肤色与壁纸的对比。</item>
     /// </list>
     /// </para>
     ///
@@ -82,15 +82,16 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 亚克力下的玻璃高光描边。比 XAML 里普通状态的 <c>#30FFFFFF</c> 更亮一档：
-        /// 玻璃靠边缘这道亮线才"立"起来，纯色块没有它就会显得糊。
+        /// 外壳描边（亚克力态）：<b>完全透明</b>。
+        /// <para>★ 曾用亮白高光描边，但它与 DWM 模糊层的圆角不重合，会掺成两条突兀轮廓（实测回归）；
+        /// 去掉后边界只由圆角 + 皮肤色与壁纸的对比表达，观感更干净。</para>
         /// </summary>
         public static SolidColorBrush GlassEdgeBrush { get; } =
-            new(Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+            new(Colors.Transparent);
 
-        /// <summary>非亚克力下的原始描边（与 MainWindow.xaml 中 GlassBorder 的默认值保持一致）。</summary>
+        /// <summary>非亚克力（降级）外壳描边：同样透明，与亚克力态保持一致。</summary>
         public static SolidColorBrush PlainEdgeBrush { get; } =
-            new(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+            new(Colors.Transparent);
 
         /// <summary>
         /// DWM 着色层的 alpha（约 0.02，刻意压到近乎透明）。
@@ -288,9 +289,10 @@ namespace NiceDockCad.Core.Services
         /// <summary>
         /// 按「是否真的启用了亚克力」为目标容器上底色，并同步切换边框。
         /// <list type="bullet">
-        /// <item>亚克力生效 → 玻璃层（高光 + 皮肤色，alpha 随滑块）+ 亮边；</item>
-        /// <item>否则 → 退回「皮肤实色 + alpha」+ 原始边。</item>
+        /// <item>亚克力生效 → 玻璃层（皮肤色，alpha 随滑块）+ 透明边；</item>
+        /// <item>否则 → 退回「皮肤实色 + alpha」+ 透明边。</item>
         /// </list>
+        /// <para>★ 两态都不描边：任何可见描边都会与 DWM 模糊层的圆角掺成两条不一致的轮廓。</para>
         /// </summary>
         /// <param name="target">目标容器（MainWindow 的 GlassBorder / IconPage 的 RootBorder）。</param>
         /// <param name="tint">皮肤底色（亚克力下为玻璃层的着色，降级时直接铺实色）。</param>
