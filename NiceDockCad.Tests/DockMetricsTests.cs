@@ -67,6 +67,56 @@ namespace NiceDockCad.Tests
             Assert.True(DockMetrics.SweepDurationSeconds < 5.0);
         }
 
+        [Theory]
+        // 拖 P1(0)：邻居 [P2,P3,P4] 槽位 [80,160,240]，首对连续 → 80
+        [InlineData(0, 80)]
+        // 拖 P2(1)：邻居 [P1,P3,P4] 槽位 [0,160,240]，首对被隔开(0→2)须跳过，P3/P4 连续 → 80
+        [InlineData(1, 80)]
+        // 拖 P3(2)：邻居 [P1,P2,P4] 槽位 [0,80,240]，首对连续 → 80
+        [InlineData(2, 80)]
+        // 拖 P4(3)：邻居 [P1,P2,P3] 槽位 [0,80,160]，首对连续 → 80
+        [InlineData(3, 80)]
+        public void ReflowStep_IsOneSlot_ForEveryDragSource(int fromIndex, double expected)
+        {
+            // 4 个按钮 + 间距 20 → 每格 80；被拖项移除后邻居序列少一项。
+            double[] all = { 0, 80, 160, 240 };
+            var neighbors = new System.Collections.Generic.List<double>();
+            for (int i = 0; i < all.Length; i++)
+                if (i != fromIndex) neighbors.Add(all[i]);
+
+            Assert.Equal(expected, DockMetrics.ResolveReflowStep(neighbors, fromIndex, 60, 20), 6);
+        }
+
+        [Fact]
+        public void ReflowStep_SkipsGapCreatedByDraggedItem()
+        {
+            // 回归用例：拖 P2 时 [P1,P3,P4]=[0,160,240]，旧算法直接取首对得 160（两个身位）→ 重叠。
+            var neighbors = new System.Collections.Generic.List<double> { 0, 160, 240 };
+            double step = DockMetrics.ResolveReflowStep(neighbors, 1, 60, 20);
+            Assert.Equal(80, step, 6);
+            Assert.True(step < 160, "步长必须是一个身位，不能跨过被拖项取到两格");
+        }
+
+        [Fact]
+        public void ReflowStep_FallsBackToSizePlusSpacing()
+        {
+            // 只有一个邻居：没有可比较的一对，回退「按钮宽 + 间距」。
+            var one = new System.Collections.Generic.List<double> { 0 };
+            Assert.Equal(80, DockMetrics.ResolveReflowStep(one, 0, 60, 20), 6);
+            // 空 / null 同样回退。
+            Assert.Equal(80, DockMetrics.ResolveReflowStep(
+                new System.Collections.Generic.List<double>(), 1, 60, 20), 6);
+            Assert.Equal(80, DockMetrics.ResolveReflowStep(null!, 1, 60, 20), 6);
+        }
+
+        [Fact]
+        public void ReflowStep_InvalidSpacing_FallsBackToSize()
+        {
+            var neighbors = new System.Collections.Generic.List<double> { 0 };
+            Assert.Equal(60, DockMetrics.ResolveReflowStep(neighbors, 0, 60, double.NaN), 6);
+            Assert.Equal(60, DockMetrics.ResolveReflowStep(neighbors, 0, 60, -10), 6);
+        }
+
         [Fact]
         public void HoverScale_ProducesVisibleUpwardGrowth()
         {

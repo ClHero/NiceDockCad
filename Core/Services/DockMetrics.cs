@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace NiceDockCad.Core.Services
 {
     /// <summary>
@@ -44,6 +46,45 @@ namespace NiceDockCad.Core.Services
         {
             double w = double.IsFinite(hostWidth) && hostWidth > 0 ? hostWidth : 0;
             return (-SweepBarWidth, w + SweepBarWidth);
+        }
+
+        /// <summary>
+        /// 拖拽补位的「一个身位」步长（纯函数，可单测）。
+        /// <para>
+        /// ★ 关键：<paramref name="neighborOffsets"/> 是<b>去掉被拖按钮之后</b>的邻居槽位序列。
+        /// 直接取相邻两项之差，在被拖项恰好夹在中间时（如拖 P2 时序列为 [P1,P3,P4]），
+        /// P3−P1 会是<b>两个身位</b>——邻居一次跳过两格，落到别人身上重叠（实测 bug）。
+        /// 因此只接受<b>原始列表中真正相邻</b>的一对邻居之差；判断依据是这两个邻居的
+        /// 完整索引（ni &lt; fromIndex ? ni : ni+1）是否连续。找不到连续对（只剩一个邻居，
+        /// 或邻居都被被拖项隔开）时回退到「按钮尺寸 + 间距」。
+        /// </para>
+        /// </summary>
+        /// <param name="neighborOffsets">去掉被拖项后的邻居槽位起点（主轴坐标，递增）。</param>
+        /// <param name="fromIndex">被拖项在完整列表中的索引。</param>
+        /// <param name="buttonSize">按钮边长（回退用）。</param>
+        /// <param name="spacing">按钮间距（回退用，左右或上下 margin 之和）。</param>
+        public static double ResolveReflowStep(
+            IReadOnlyList<double> neighborOffsets, int fromIndex, double buttonSize, double spacing)
+        {
+            double fallback = Resolve(buttonSize)
+                            + (double.IsFinite(spacing) && spacing > 0 ? spacing : 0);
+
+            if (neighborOffsets == null || neighborOffsets.Count < 2 || fromIndex < 0)
+                return fallback;
+
+            for (int i = 0; i < neighborOffsets.Count - 1; i++)
+            {
+                // 把「去项后的邻居下标」还原成「完整列表下标」，判断是否真的相邻。
+                int fullA = i < fromIndex ? i : i + 1;
+                int fullB = (i + 1) < fromIndex ? (i + 1) : (i + 2);
+                if (fullB - fullA != 1) continue;   // 中间夹着被拖项 → 这个差是两个身位，跳过
+
+                double delta = neighborOffsets[i + 1] - neighborOffsets[i];
+                if (delta > 0 && double.IsFinite(delta))
+                    return delta;
+            }
+
+            return fallback;
         }
 
         /// <summary>图标实际绘制边长（DIP）。</summary>

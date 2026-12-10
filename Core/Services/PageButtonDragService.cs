@@ -518,17 +518,13 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 解析一个「身位」的位移量：优先用相邻两个邻居原始槽位的间距（含按钮宽 + 边距），
-        /// 只有一个邻居时退化为按钮宽 + 左右边距。
+        /// 解析一个「身位」的位移量，统一走 <see cref="DockMetrics.ResolveReflowStep"/>。
+        /// ★ 不能直接用 items[1]-items[0]：被拖项夹在这两个邻居中间时，该差值是两个身位，
+        ///   会让补位一次跳两格、落到别人身上重叠（拖第 2 个按钮时必现）。
         /// </summary>
         private static double ResolveStep(DragState state)
         {
             var items = state.ReflowItems;
-            if (items.Count >= 2)
-            {
-                double step = items[1].BaseOffset - items[0].BaseOffset;
-                if (step > 0 && double.IsFinite(step)) return step;
-            }
             var btn = state.Button;
             double margin = state.PanelOrientation == WpfOrientation.Horizontal
                 ? btn.Margin.Left + btn.Margin.Right
@@ -536,7 +532,12 @@ namespace NiceDockCad.Core.Services
             double size = state.PanelOrientation == WpfOrientation.Horizontal
                 ? (btn.ActualWidth > 0 ? btn.ActualWidth : 60)
                 : (btn.ActualHeight > 0 ? btn.ActualHeight : 60);
-            return size + margin;
+
+            var offsets = new double[items.Count];
+            for (int i = 0; i < items.Count; i++) offsets[i] = items[i].BaseOffset;
+            int fromIndex = state.AppConfig.PagesOrder.IndexOf(state.PageId);
+
+            return DockMetrics.ResolveReflowStep(offsets, fromIndex, size, margin);
         }
 
         /// <summary>用 160ms 缓动动画把邻居按钮平移到目标补位（位移 0 或一个身位）。</summary>
