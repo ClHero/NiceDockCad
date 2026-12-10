@@ -72,7 +72,7 @@ namespace NiceDockCad.UI
             if (selected)
             {
                 // 选中态：与未选中同样按图标格宽度换行（不再压成一行），
-                // 且不限制行数 → 完整显示文件名（按钮固定高度会在 SelectIcon 中同步放开）。
+                // 且不限制行数 → 完整显示文件名（按钮高度在 SelectIcon 中以悬停高度为地板放开）。
                 tb.TextWrapping = TextWrapping.Wrap;
                 tb.TextTrimming = TextTrimming.None;
                 tb.MaxWidth = _itemSize - 20;
@@ -102,7 +102,8 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
-        /// 选中图标框时调用：把按钮设为自适应高度（随文件名行数增高），
+        /// 选中图标框时调用：把按钮设为「有地板的自适应高度」——
+        /// 名称≤两行时保持与悬停态相同的固定高度，仅当名称实际渲染高度超过两行才增高；
         /// 并用 ZIndex 置顶，使其向下延展时临时遮挡下方图标（不改变图标本身的 Y 坐标）。
         /// 同时让承载网格的 ScrollViewer 不裁切、并临时调高以容纳增高的按钮。
         /// </summary>
@@ -114,7 +115,10 @@ namespace NiceDockCad.UI
             if (!_svOffsetBeforeGrow.HasValue)
                 _svOffsetBeforeGrow = IconScrollViewer.VerticalOffset;
 
-            // 按钮改为自适应高度：图标顶部锚定不动，标签/编辑框向下延展
+            // 按钮改为「有地板的自适应高度」：图标顶部锚定不动，标签/编辑框向下延展。
+            // ★ 地板 = 悬停时的固定高度：名称≤两行时外框保持与悬停/焦点态一致，
+            //   只有名称实际渲染高度超过两行才自动增高（用户要求：长=高度，不是字符数）。
+            btn.MinHeight = IconPageMetrics.IconButtonFloorHeight(_itemSize);
             btn.Height = double.NaN;
             // 置顶，确保增高的按钮覆盖其下方图标
             Panel.SetZIndex(btn, 100);
@@ -132,7 +136,9 @@ namespace NiceDockCad.UI
         {
             // 用「加高前」的基准位置兜底：若视口曾被撑大，当前 offset 可能已是被夹取后的值。
             double offset = _svOffsetBeforeGrow ?? IconScrollViewer.VerticalOffset;
-            btn.Height = _itemSize - 10;
+            btn.Height = IconPageMetrics.IconButtonFloorHeight(_itemSize);
+            // 清掉自适应地板，恢复为固定高度，避免下次悬停/选中时残留旧下限
+            btn.MinHeight = 0;
             Panel.SetZIndex(btn, 0);
             if (_svHeightBeforeGrow.HasValue)
             {
@@ -185,7 +191,8 @@ namespace NiceDockCad.UI
             var btn = new Button
             {
                 Width = _itemSize - 10,
-                Height = _itemSize - 10,
+                Height = IconPageMetrics.IconButtonFloorHeight(_itemSize),
+                MinHeight = 0,   // 固定高度态无地板；地板只在 GrowSelectedButton 中临时启用
                 Margin = new Thickness(5),
                 Padding = new Thickness(0),
                 // ★ 选中/未选中恒定 1px 边框，仅切换 BorderBrush；避免选中时边框占位导致图标下沉

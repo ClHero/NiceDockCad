@@ -62,6 +62,22 @@ namespace NiceDockCad.Core.Services
         public static double IconTopMargin(double itemSize, double scale, double labelHeight)
             => Math.Max(0, (itemSize - 10 - IconTileHeight(scale) - 2 - labelHeight) / 2 - 1);
 
+        #region 选中态按钮高度地板
+        /// <summary>
+        /// 图标按钮的固定高度（DIP）= 格子尺寸 - 10。悬停、普通、以及名称≤两行的选中态
+        /// 都使用这一高度，保证各状态的外框尺寸一致。
+        /// </summary>
+        public static double IconButtonFloorHeight(double itemSize)
+            => itemSize - 10;
+
+        /// <summary>
+        /// 选中态自适应高度：内容（图标 + 完整名称）高度不超过地板时取地板，
+        /// 超过时才按内容增高。名称「太长」以<b>渲染高度</b>为准，与字符数无关。
+        /// </summary>
+        public static double SelectedButtonHeight(double contentHeight, double itemSize)
+            => Math.Max(IconButtonFloorHeight(itemSize), contentHeight);
+        #endregion
+
         private static double ResolveDouble(double scale)
             => scale <= 0 || double.IsNaN(scale) || double.IsInfinity(scale) ? 1.0 : scale;
         #endregion

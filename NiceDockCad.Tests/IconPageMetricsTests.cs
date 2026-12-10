@@ -95,6 +95,39 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
+        public void IconButtonFloorHeight_EqualsFixedHoverHeight()
+        {
+            // 地板必须与悬停态固定高度一致：80 格 → 70，160 格 → 150
+            Assert.Equal(70, IconPageMetrics.IconButtonFloorHeight(80));
+            Assert.Equal(150, IconPageMetrics.IconButtonFloorHeight(160));
+        }
+
+        [Theory]
+        [InlineData(63, 80, 70)]   // 两行内容低于地板 → 取地板
+        [InlineData(70, 80, 70)]   // 恰好地板
+        [InlineData(83, 80, 83)]   // 三行内容超过地板 → 按内容增高
+        public void SelectedButtonHeight_GrowsOnlyWhenContentExceedsFloor(
+            double contentHeight, double itemSize, double expected)
+        {
+            Assert.Equal(expected, IconPageMetrics.SelectedButtonHeight(contentHeight, itemSize));
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(2.0)]
+        public void SelectedButtonHeight_TwoLineName_StaysAtHoverFloor(double scale)
+        {
+            double itemSize = IconPageMetrics.ItemBaseSize * scale;
+            double twoLineLabelHeight = (12 * scale) * 2 + 6;
+            double contentHeight = IconPageMetrics.IconTopMargin(itemSize, scale, twoLineLabelHeight)
+                                 + IconPageMetrics.IconTileHeight(scale)
+                                 + twoLineLabelHeight;
+            Assert.True(contentHeight < IconPageMetrics.IconButtonFloorHeight(itemSize));
+            Assert.Equal(IconPageMetrics.IconButtonFloorHeight(itemSize),
+                IconPageMetrics.SelectedButtonHeight(contentHeight, itemSize));
+        }
+
+        [Fact]
         public void Calculate_Height_IsIndependentOfIconCount()
         {
             // 弹窗高度固定 6 行：图标再多也不增高（超出在区内滚动）

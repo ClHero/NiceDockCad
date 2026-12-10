@@ -470,10 +470,8 @@ namespace NiceDockCad.UI
                 {
                     if (_selectedIcon == icon)
                     {
-                        btn.Height = double.NaN;
-                        Panel.SetZIndex(btn, 100);
-                        this.UpdateLayout();
-                        FitScrollViewerToSelectedButton(btn);
+                        // 保持「有地板的自适应高度」：短名仍与悬停/焦点态同尺寸，长名才增高
+                        GrowSelectedButton(btn);
                     }
                     else
                     {
