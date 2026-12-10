@@ -28,22 +28,12 @@
             CornerRadius="16"
             Padding="8">
         <Grid>
-            <Grid x:Name="MainContainer" HorizontalAlignment="Left" VerticalAlignment="Top">
-                <Decorator x:Name="CurrentContainer" 
-                           HorizontalAlignment="Left" 
-                           VerticalAlignment="Top"/>
-                <!-- 后台渲染的备用容器（平时隐藏） -->
-                <Decorator x:Name="BackupContainer" 
-                           HorizontalAlignment="Left" 
-                           VerticalAlignment="Top"
-                           Visibility="Collapsed"/>
-            </Grid>
-
             <!-- 原生扫光层：WPF DoubleAnimation 平移高光条（见 DockSweepAnimationService）。
-                 ★ IsHitTestVisible=False：不吃掉按钮点击 / 右键菜单 / 拖拽。
+                 ★ 必须放在 MainContainer【下方】作为玻璃内衬高光：
+                   上方覆盖层即使 IsHitTestVisible=False，RenderTransform 每帧变化仍会让
+                   下层按钮 IsMouseOver 抖动 → MouseLeave → IconPage 被误关（实测回归）。
                  ★ 圆角 Clip 由服务在尺寸变化时设置；XAML 里的 X=-72 只是布局前兜底。 -->
             <Border x:Name="SweepHost"
-                    Panel.ZIndex="1"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     IsHitTestVisible="False">
@@ -64,6 +54,17 @@
                     </Rectangle.RenderTransform>
                 </Rectangle>
             </Border>
+
+            <Grid x:Name="MainContainer" HorizontalAlignment="Left" VerticalAlignment="Top">
+                <Decorator x:Name="CurrentContainer" 
+                           HorizontalAlignment="Left" 
+                           VerticalAlignment="Top"/>
+                <!-- 后台渲染的备用容器（平时隐藏） -->
+                <Decorator x:Name="BackupContainer" 
+                           HorizontalAlignment="Left" 
+                           VerticalAlignment="Top"
+                           Visibility="Collapsed"/>
+            </Grid>
         </Grid>
     </Border>
 </Window>
