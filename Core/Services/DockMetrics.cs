@@ -22,6 +22,23 @@ namespace NiceDockCad.Core.Services
         /// <summary>悬停放大倍率。当代桌面工具倾向克制反馈，1.06 比原先的 1.10 更精致。</summary>
         public const double HoverScale = 1.06;
 
+        /// <summary>主界面扫光条宽度（DIP）。</summary>
+        public const double SweepBarWidth = 72;
+
+        /// <summary>扫光从左扫到右的时长（秒）。</summary>
+        public const double SweepDurationSeconds = 2.6;
+
+        /// <summary>
+        /// 扫光的 X 轴起止点：从容器左外侧开始、到右外侧结束。
+        /// 两端都在圆角裁剪区之外，因此 Forever 循环跳回时不可见。
+        /// 纯函数，供单测锁定「两端在外」这一不变量。
+        /// </summary>
+        public static (double From, double To) SweepBounds(double hostWidth)
+        {
+            double w = double.IsFinite(hostWidth) && hostWidth > 0 ? hostWidth : 0;
+            return (-SweepBarWidth, w + SweepBarWidth);
+        }
+
         /// <summary>图标实际绘制边长（DIP）。</summary>
         public static double RenderIconSize(double buttonSize) => Resolve(buttonSize) * IconRenderRatio;
 

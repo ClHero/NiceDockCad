@@ -40,6 +40,34 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
+        public void SweepBounds_StartsAndEndsOutsideHost()
+        {
+            var (from, to) = DockMetrics.SweepBounds(400);
+            Assert.Equal(-DockMetrics.SweepBarWidth, from);
+            Assert.Equal(400 + DockMetrics.SweepBarWidth, to);
+            Assert.True(to > from);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-100)]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        public void SweepBounds_InvalidWidth_FallsBackToZero(double width)
+        {
+            var (from, to) = DockMetrics.SweepBounds(width);
+            Assert.Equal(-DockMetrics.SweepBarWidth, from);
+            Assert.Equal(DockMetrics.SweepBarWidth, to);
+        }
+
+        [Fact]
+        public void SweepDuration_IsShortEnoughToFeelLikeHighlight()
+        {
+            Assert.True(DockMetrics.SweepDurationSeconds > 1.0);
+            Assert.True(DockMetrics.SweepDurationSeconds < 5.0);
+        }
+
+        [Fact]
         public void HoverScale_IsBetweenIdentityAndOriginal()
         {
             Assert.True(DockMetrics.HoverScale > 1.0);

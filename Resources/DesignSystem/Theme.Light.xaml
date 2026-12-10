@@ -47,6 +47,11 @@
     <SolidColorBrush x:Key="Glass.SelectedBorder" Color="#992563EB"/>
     <SolidColorBrush x:Key="Tip.Backplate" Color="#B0F1F2F4"/>
 
+    <!-- 主界面扫光：浅底上用【深色】半透明高光才可见；与 Dark 文件键名一一对应。
+         皮肤模式下由 SkinThemeManager.ApplyShellPalette 按文字色派生覆盖，
+     朝对比方向取色（深底变亮 / 浅底变暗），保证任何皮肤都能看见但不刺眼。 -->
+    <SolidColorBrush x:Key="Sweep.Brush" Color="#40000000"/>
+
     <!-- 图标瓦片底板（L2 统一底板）：半透明，叠加在皮肤色弹窗之上，
          既不遮住画在 Button.Background 上的选中高亮，也让杂色 Shell 图标有一致的外框。
          由 SkinThemeManager.ApplyShellPalette 按当前皮肤文字色派生覆盖；

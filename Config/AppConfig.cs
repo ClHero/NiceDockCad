@@ -181,6 +181,13 @@ namespace NiceDockCad.Config
         /// </summary>
         public bool EnablePageTransition { get; set; } = true;
 
+        /// <summary>
+        /// 主界面是否启用原生扫光动画（默认开启）。
+        /// 用 WPF DoubleAnimation 平移一条非交互高光；系统开启「减少动态效果」时自动停用。
+        /// 该开关不在设置对话框暴露，改配置文件 app.json 即可，因此不参与 ApplySettingsFrom 复制。
+        /// </summary>
+        public bool EnableDockSweep { get; set; } = true;
+
         #region 设置草稿（#18：设置对话框不再直接持有主窗口的配置实例）
 
         /// <summary>

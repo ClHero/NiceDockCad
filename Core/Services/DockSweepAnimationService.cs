@@ -1,0 +1,85 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
+
+namespace NiceDockCad.Core.Services
+{
+    /// <summary>
+    /// 主界面扫光动画服务：用 WPF 原生 <see cref="DoubleAnimation"/> 平移一条非交互高光。
+    /// <para>
+    /// ★ 只动 <see cref="TranslateTransform.X"/>，不动 Margin / Width / Background：
+    ///   RenderTransform 走 WPF 合成路径，不触发布局，常驻 Dock 上长时间循环也几乎无开销。
+    ///   不使用 CompositionTarget.Rendering 逐帧驱动，避免把动画压在 UI 线程上。
+    /// </para>
+    /// ★ 两端都落在裁剪区外（见 <see cref="DockMetrics.SweepBounds"/>），
+    ///   Forever 循环跳回时看不到断点。
+    /// </summary>
+    public sealed class DockSweepAnimationService : IDisposable
+    {
+        private Border? _host;
+        private Rectangle? _bar;
+        private TranslateTransform? _transform;
+        private bool _enabled;
+        private bool _applied;
+
+        /// <summary>绑定 XAML 中的扫光层；宽度和圆角裁剪均由 DockMetrics 唯一来源驱动。</summary>
+        public void Attach(Border host, Rectangle bar, TranslateTransform transform)
+        {
+            _host = host;
+            _bar = bar;
+            _transform = transform;
+            _bar.Width = DockMetrics.SweepBarWidth;
+            _host.SizeChanged += OnHostSizeChanged;
+        }
+
+        /// <summary>配置变更时调用；值未变则不重启动画，避免设置保存时高光闪一下。</summary>
+        public void SetEnabled(bool enabled)
+        {
+            if (_enabled == enabled && _applied) return;
+            _enabled = enabled;
+            Apply();
+        }
+
+        private void OnHostSizeChanged(object? sender, SizeChangedEventArgs e) => Apply();
+
+        private void Apply()
+        {
+            if (_host == null || _bar == null || _transform == null) return;
+            _applied = true;
+
+            // Border 的 CornerRadius 不会裁剪子元素：必须显式给圆角矩形 Clip，
+            // 否则光条会从外壳四角冒出去。
+            double w = _host.ActualWidth;
+            double h = _host.ActualHeight;
+            _host.Clip = w > 0 && h > 0
+                ? new RectangleGeometry(new Rect(0, 0, w, h), DockMetrics.ShellCornerRadius, DockMetrics.ShellCornerRadius)
+                : null;
+
+            // 配置关闭，或系统开启「减少动态效果」：停表并移到视野外。
+            if (!_enabled || !SystemParameters.ClientAreaAnimation)
+            {
+                _transform.BeginAnimation(TranslateTransform.XProperty, null);
+                _transform.X = -DockMetrics.SweepBarWidth;
+                return;
+            }
+
+            var (from, to) = DockMetrics.SweepBounds(w);
+            var animation = new DoubleAnimation(from, to, TimeSpan.FromSeconds(DockMetrics.SweepDurationSeconds))
+            {
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            _transform.BeginAnimation(TranslateTransform.XProperty, animation);
+        }
+
+        public void Dispose()
+        {
+            if (_host != null) _host.SizeChanged -= OnHostSizeChanged;
+            _transform?.BeginAnimation(TranslateTransform.XProperty, null);
+            _host = null;
+            _bar = null;
+            _transform = null;
+        }
+    }
+}

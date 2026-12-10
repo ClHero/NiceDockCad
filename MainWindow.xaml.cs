@@ -36,6 +36,8 @@ namespace NiceDockCad
         private readonly DockContextMenuService _menuService;
         private readonly MainUiBuilderService _uiBuilder;
         private readonly GlobalHotkeyService _hotkeyService = new();
+        /// <summary>主界面原生扫光：只动 RenderTransform，不触碰按钮与皮肤表面。</summary>
+        private readonly DockSweepAnimationService _sweepService = new();
 
         /// <summary>监听 Windows 浅色 / 深色切换，「跟随系统」模式下实时重应用外观。</summary>
         private readonly SystemThemeWatcher _themeWatcher = new();
@@ -243,6 +245,7 @@ namespace NiceDockCad
                 _dragService.Detach();
                 _trayService.Dispose();
                 _hotkeyService.Dispose();
+                _sweepService.Dispose();
                 DisposeAllIconPages();
             }
             catch (Exception ex)
@@ -282,6 +285,11 @@ namespace NiceDockCad
                 // 应用外观设置（主界面表面 + 全局对话框/菜单画刷 + 亚克力）
                 // 启动路径不重建右键菜单：下方 Dispatcher.InvokeAsync 里会统一创建一次
                 ApplyAppearance(rebuildContextMenu: false);
+
+                // 主界面原生扫光动画：配置关闭 / 系统「减少动态效果」时服务内部自动停用。
+                // 必须在 ApplyAppearance 之后：扫光画刷由 SkinThemeManager 派生，要先完成换肤。
+                _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
+                _sweepService.SetEnabled(_appConfig.EnableDockSweep);
 
                 // 「跟随系统」：监听 Windows 浅色/深色切换，实时重应用外观。
                 // 其余主题模式下事件回调内部会自检（无变化不触发），挂载本身零成本。
@@ -971,6 +979,8 @@ namespace NiceDockCad
                         // ★ 外观三件套统一入口：主界面表面（含亚克力开关实时生效）
                         //   + 全局对话框/菜单画刷 + 停靠栏右键菜单重建
                         ApplyAppearance();
+                        // 扫光开关目前只通过配置文件修改；此处同步以防将来接入设置 UI 后漏更新
+                        _sweepService.SetEnabled(_appConfig.EnableDockSweep);
                         // ★ 全局热键组合若被修改，立即重新注册使之生效
                         RegisterMainHotkey();
                         await _layoutCache.InvalidateAllSizesAsync();
