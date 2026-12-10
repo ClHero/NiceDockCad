@@ -93,18 +93,25 @@ namespace NiceDockCad.Core.Services
             new(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
 
         /// <summary>
-        /// DWM 着色层的固定 alpha（约 0.28）。
+        /// DWM 着色层的 alpha（约 0.02，刻意压到近乎透明）。
         /// <para>
-        /// ★ 只承担"保底玻璃色相"，<b>不承担透明度调节</b>。
-        /// 上一版把滑块值映射进 DWM 的 GradientColor alpha，实测
-        /// <c>ACCENT_ENABLE_ACRYLICBLURBEHIND</c> 启用后再更新该值经常不刷新
-        /// （要等窗口重绘甚至重新开关亚克力才生效）——
-        /// 表现就是「启用亚克力后拖不透明度滑块没反应」。
-        /// 因此透明度全部改由 WPF 层承担（<see cref="CreateGlassSurface"/>，
-        /// WPF 画刷每次赋值立即重绘，拖动即时可见），DWM 只给固定底色。
+        /// ★ 为什么从 0x47 降下来：<c>ACCENT_ENABLE_ACRYLICBLURBEHIND</c> 按 <b>HWND 矩形</b>
+        ///   着色，而 <c>AllowsTransparency=True</c> 的分层窗口无法用 <c>SetWindowRgn</c>
+        ///   裁成 WPF 的圆角。旧值 0x47（28%）会在四个圆角外漏出一圈暗色着色，
+        ///   与 <c>GlassBorder</c> 的白边形成两条不同心的弧线。
+        ///   压到 0x06 后这层漏色肉眼不可见，DWM 仍只负责模糊，
+        ///   色相完全交给有圆角的 WPF 玻璃层（<see cref="CreateGlassSurface"/>）。
+        /// </para>
+        /// <para>
+        /// ★ 不用 0x00：部分系统版本会把全透明 GradientColor 连同模糊一起判为无效；
+        ///   留极小非零值确保亚克力模糊稳定生效。
+        /// </para>
+        /// <para>
+        /// ★ 透明度也不走这里：上一版把滑块映射进 GradientColor alpha，实测启用亚克力后
+        ///   该值经常不刷新（「拖不透明度滑块没反应」）。透明度全部由 WPF 层承担。
         /// </para>
         /// </summary>
-        private const byte BaseTintAlpha = 0x47;
+        private const byte BaseTintAlpha = 0x06;
 
         static AcrylicService()
         {

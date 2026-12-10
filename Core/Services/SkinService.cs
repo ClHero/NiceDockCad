@@ -47,10 +47,11 @@ namespace NiceDockCad.Core.Services
             {
                 if (config.AcrylicEnabled)
                 {
-                    // DWM 只管模糊 + 固定底色着色（不承担透明度，见 BaseTintAlpha 注释）
+                    // DWM 只管模糊 + 极淡底色（不承担色相/透明度，见 BaseTintAlpha 注释）
                     acrylicActive = AcrylicService.TryEnable(handle, tint);
-                    if (acrylicActive)
-                        AcrylicService.TryRoundCorners(handle);   // 尽力修圆四角，失败不影响功能
+                    // ★ 不再调 TryRoundCorners：分层窗口上它即使生效，画的也是系统半径圆角，
+                    //   与 GlassBorder 的 16px 圆角不重合，会和白边形成两条弧线。
+                    //   圆角完全交给有 Clip 的 WPF 层（GlassBorder + SweepHost.Clip）。
                 }
                 else
                 {
