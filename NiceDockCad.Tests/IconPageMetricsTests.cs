@@ -128,6 +128,49 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
+        public void LayoutOrigin_HoverScaleBottomAnchor_RestoresUnscaledTopLeft()
+        {
+            // 按钮 60×60，底边锚点 (0.5,1.0) 放大到 1.15：
+            // 视觉左上角 = 布局左上角 + (0.5*60*(1-1.15), 1.0*60*(1-1.15)) = (-4.5, -9)
+            // 反解必须精确回到 (100, 200)，与动画前 scale=1.0 时读到的值一致。
+            var (left, top) = IconPageMetrics.LayoutOriginFromTransformedTopLeft(
+                100 - 4.5, 200 - 9, 60, 60, 1.15, 1.15, 0.5, 1.0);
+            Assert.Equal(100, left, 6);
+            Assert.Equal(200, top, 6);
+        }
+
+        [Fact]
+        public void LayoutOrigin_NoScale_IsIdentity()
+        {
+            var (left, top) = IconPageMetrics.LayoutOriginFromTransformedTopLeft(
+                100, 200, 60, 60, 1.0, 1.0, 0.5, 1.0);
+            Assert.Equal(100, left, 6);
+            Assert.Equal(200, top, 6);
+        }
+
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(0)]
+        [InlineData(double.NegativeInfinity)]
+        public void LayoutOrigin_InvalidScale_FallsBackToNoCorrection(double scale)
+        {
+            var (left, top) = IconPageMetrics.LayoutOriginFromTransformedTopLeft(
+                100, 200, 60, 60, scale, scale, 0.5, 1.0);
+            Assert.Equal(100, left, 6);
+            Assert.Equal(200, top, 6);
+        }
+
+        [Fact]
+        public void LayoutOrigin_CenterAnchor_OnlyTopMoves()
+        {
+            // 中心锚点 (0.5,0.5) 放大：左右各扩 4.5，上下各扩 4.5（非底边锚点）。
+            var (left, top) = IconPageMetrics.LayoutOriginFromTransformedTopLeft(
+                100 - 4.5, 200 - 4.5, 60, 60, 1.15, 1.15, 0.5, 0.5);
+            Assert.Equal(100, left, 6);
+            Assert.Equal(200, top, 6);
+        }
+
+        [Fact]
         public void Calculate_Height_IsIndependentOfIconCount()
         {
             // 弹窗高度固定 6 行：图标再多也不增高（超出在区内滚动）

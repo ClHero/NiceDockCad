@@ -66,6 +66,52 @@ namespace NiceDockCad.UI
         }
         #endregion
 
+        #region 按钮缩放读取（定位锚点矫正）
+        /// <summary>
+        /// 读取目标按钮当前的缩放与锚点，供 <see cref="IconPageMetrics.LayoutOriginFromTransformedTopLeft"/>
+        /// 反解未变形的布局左上角。
+        /// <para>三种情况：hover 动画挂的是 ScaleTransform；拖拽期间是 TransformGroup（平移+缩放）；
+        /// 无变换时 null。后两者取不到缩放时回退 1.0 / 默认锚点，等价于不矫正。</para>
+        /// </summary>
+        private void ReadButtonScale(out double scaleX, out double scaleY,
+            out double originX, out double originY)
+        {
+            scaleX = scaleY = 1.0;
+            originX = 0.5;
+            originY = 0.5;
+            try
+            {
+                var origin = _targetButton.RenderTransformOrigin;
+                originX = origin.X;
+                originY = origin.Y;
+
+                switch (_targetButton.RenderTransform)
+                {
+                    case ScaleTransform st:
+                        scaleX = st.ScaleX;
+                        scaleY = st.ScaleY;
+                        break;
+                    case TransformGroup group:
+                        // 拖拽服务会挂 TransformGroup，其中可能含 ScaleTransform；取第一个有效的。
+                        foreach (var child in group.Children)
+                        {
+                            if (child is ScaleTransform gst)
+                            {
+                                scaleX = gst.ScaleX;
+                                scaleY = gst.ScaleY;
+                                break;
+                            }
+                        }
+                        break;
+                }
+            }
+            catch
+            {
+                // 视觉树变动期间读变换失败 → 按无缩放处理，定位仍可用。
+            }
+        }
+        #endregion
+
         #region 定位逻辑
         /// <summary>
         /// 计算 Popup 屏幕坐标，严格按照"中点对中点 + 20px间距"规则定位
@@ -122,6 +168,16 @@ namespace NiceDockCad.UI
 
             double btnLeft = IconPageMetrics.PhysicalToDip(btnScreen.X, sx);
             double btnTop = IconPageMetrics.PhysicalToDip(btnScreen.Y, sy);
+
+            // ★ 按钮 hover 放大（底边锚定的 ScaleTransform）会让 PointToScreen(0,0) 随 scale 漂移：
+            //   弹窗 Opened 首定位时 scale≈1.0，切换动画 200ms 收尾再定位时 scale 已到 1.15，
+            //   同一个按钮读出两个锚点 → 弹窗在显示后又向上跳一截（视觉焦点变动）。
+            //   这里反解出「未变形的布局左上角」，让动画前后读到同一坐标；放大只改变按钮视觉，
+            //   不改变弹窗落点。Hover.cs 的走廊判定仍用视觉矩形（语义是命中区），两者不冲突。
+            ReadButtonScale(out double scaleX, out double scaleY, out double originX, out double originY);
+            (btnLeft, btnTop) = IconPageMetrics.LayoutOriginFromTransformedTopLeft(
+                btnLeft, btnTop, btnW, btnH, scaleX, scaleY, originX, originY);
+
             double btnRight = btnLeft + btnW;
             double btnBottom = btnTop + btnH;
 

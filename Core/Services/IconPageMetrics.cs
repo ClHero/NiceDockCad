@@ -92,6 +92,42 @@ namespace NiceDockCad.Core.Services
                 : config.IconScale;
 
         /// <summary>
+        /// 把「按钮经 ScaleTransform 之后的视觉左上角」还原为「未变形的布局左上角」（DIP）。
+        /// <para>★ 页面按钮 hover 放大以底边为锚点（RenderTransformOrigin=(0.5, 1.0)），
+        /// <c>PointToScreen(0,0)</c> 返回的左上角会随 scale 漂移：scale=1.0 时不动，
+        /// scale=1.15 时顶边上移 <c>height×(s-1)</c>。弹窗若在动画前后各定位一次，
+        /// 两次读到不同锚点，就会在显示后再跳一下。定位链路统一用本函数扣除该偏移，
+        /// 使锚点恒等于布局位置 —— 放大只改变按钮视觉，不改变弹窗落点。</para>
+        /// <para>纯几何，不碰 UI；所有参数均为 DIP / 无量纲比例，供单测覆盖。</para>
+        /// </summary>
+        /// <param name="transformedLeft">变换后左上角 X（已换算为 DIP）</param>
+        /// <param name="transformedTop">变换后左上角 Y（已换算为 DIP）</param>
+        /// <param name="width">按钮布局宽度（ActualWidth，不受 RenderTransform 影响）</param>
+        /// <param name="height">按钮布局高度</param>
+        /// <param name="scaleX">当前 X 缩放；非法值回退 1.0（等价于无缩放）</param>
+        /// <param name="scaleY">当前 Y 缩放</param>
+        /// <param name="originX">缩放锚点 X 比例（0..1）</param>
+        /// <param name="originY">缩放锚点 Y 比例</param>
+        public static (double Left, double Top) LayoutOriginFromTransformedTopLeft(
+            double transformedLeft, double transformedTop,
+            double width, double height,
+            double scaleX, double scaleY,
+            double originX, double originY)
+        {
+            // ScaleTransform 作用于本地点 p：p' = origin + (p - origin) × s。
+            // 取 p=(0,0)：p' = origin × (1 - s)，即视觉左上角相对布局左上角的偏移。
+            // 反解布局左上角：layout = visual - origin × (1 - s) = visual + origin × (s - 1)。
+            double sx = ResolveDouble(scaleX);
+            double sy = ResolveDouble(scaleY);
+            double ox = Math.Clamp(originX, 0, 1);
+            double oy = Math.Clamp(originY, 0, 1);
+            return (
+                transformedLeft + ox * width * (sx - 1.0),
+                transformedTop + oy * height * (sy - 1.0)
+            );
+        }
+
+        /// <summary>
         /// 物理像素 → DIP（WPF 逻辑像素）。
         /// <para>
         /// ★ 弹窗定位链路的<b>唯一</b>换算入口：<c>Visual.PointToScreen</c> 返回物理像素，
