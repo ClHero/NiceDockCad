@@ -20,11 +20,12 @@
         ResizeMode="CanMinimize"
         >
    
-    <!-- 毛玻璃外层容器（背景由代码根据皮肤动态设置） -->
+    <!-- 毛玻璃外层容器（背景 / 描边由 SkinService → AcrylicService.PaintSurface 动态设置；
+         此处初值仅为 Loaded 前的一帧兜底，与 PlainEdgeBrush 同色）。 -->
     <Border x:Name="GlassBorder"
-            BorderBrush="#30FFFFFF"
+            BorderBrush="#26FFFFFF"
             BorderThickness="1"
-            CornerRadius="12"
+            CornerRadius="16"
             Padding="8">
         <Grid>
             <Grid x:Name="MainContainer" HorizontalAlignment="Left" VerticalAlignment="Top">

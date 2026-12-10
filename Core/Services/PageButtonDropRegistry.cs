@@ -33,15 +33,15 @@ namespace NiceDockCad.Core.Services
             public Point OriginalRenderTransformOrigin;
             /// <summary>外围选中环 Border（模板内元素，向外留白绘制完整蓝环，不被 ClipToBounds 裁切）</summary>
             public Border? SelectionRing;
+            /// <summary>悬停叠加 Border（模板内元素，独立于图标与背景，避免高亮盖掉玻璃质感）</summary>
+            public Border? HoverOverlay;
         }
 
         private static readonly List<Entry> _entries = new();
         private static readonly object _lock = new object();
 
-        /// <summary>拖拽悬停高亮的叠加不透明度（约 31%）</summary>
-        private const byte HighlightAlpha = 0x50;
         /// <summary>外围选中环线宽（像素）</summary>
-        private const double RingThickness = 2.5;
+        private const double RingThickness = 2.0;
         /// <summary>资源解析失败时的回退色（原硬编码值，保证任何情况下都看得见反馈）</summary>
         private static readonly Color FallbackAccent = Color.FromRgb(0x33, 0x99, 0xFF);
 
@@ -69,13 +69,6 @@ namespace NiceDockCad.Core.Services
                 // 资源查找异常时静默回退
             }
             return FallbackAccent;
-        }
-
-        /// <summary>拖拽悬停高亮画刷：强调色 + 固定不透明度，叠加在玻璃按钮上</summary>
-        private static SolidColorBrush CreateHighlightBrush()
-        {
-            var c = ResolveAccentColor();
-            return new SolidColorBrush(Color.FromArgb(HighlightAlpha, c.R, c.G, c.B));
         }
 
         /// <summary>
@@ -184,7 +177,7 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 对指定页面按钮设置高亮状态（背景变色 + 放大10%）。
+        /// 对指定页面按钮设置高亮状态（叠加层显隐 + 克制放大）。
         /// </summary>
         public static void SetHighlight(string pageId, bool highlight)
         {
@@ -202,15 +195,17 @@ namespace NiceDockCad.Core.Services
                 {
                     if (highlight)
                     {
-                        entry.Button.Background = CreateHighlightBrush();
-                        // 放大10%（以按钮中心为原点）；选中环由 SetRingVisual 在外围 Border 绘制，不会被 ClipToBounds 裁切
+                        // ★ 高亮走独立的 HoverOverlay 叠加层，不再替换 Button.Background ——
+                        //   直接换背景会把半透明玻璃盖成一块实色，交互瞬间质感断裂。
+                        SetOverlayVisual(entry, true);
+                        // 克制放大（以按钮中心为原点）；选中环由 SetRingVisual 在外围 Border 绘制，不会被 ClipToBounds 裁切
                         entry.Button.RenderTransformOrigin = new Point(0.5, 0.5);
-                        entry.Button.RenderTransform = new ScaleTransform(1.1, 1.1);
+                        entry.Button.RenderTransform = new ScaleTransform(DockMetrics.HoverScale, DockMetrics.HoverScale);
                         SetRingVisual(entry, true);
                     }
                     else
                     {
-                        entry.Button.Background = entry.OriginalBg;
+                        SetOverlayVisual(entry, false);
 
                         // 恢复原始变换
                         entry.Button.RenderTransform = entry.OriginalRenderTransform;
@@ -236,7 +231,7 @@ namespace NiceDockCad.Core.Services
                 {
                     try
                     {
-                        entry.Button.Background = entry.OriginalBg;
+                        SetOverlayVisual(entry, false);
                         entry.Button.RenderTransform = entry.OriginalRenderTransform;
                         entry.Button.RenderTransformOrigin = entry.OriginalRenderTransformOrigin;
                         SetRingVisual(entry, false);
@@ -278,6 +273,26 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
+        /// 显示 / 隐藏悬停叠加层（模板内 HoverOverlay Border，背景走 Glass.Hover 动态资源）。
+        /// <para>
+        /// 只改 Opacity，不改 Button.Background —— 玻璃质感在交互全程保持不变。
+        /// 找不到叠加层（模板未套用 / 旧按钮）时静默跳过，不影响其余反馈（选中环 + 缩放）。
+        /// </para>
+        /// </summary>
+        private static void SetOverlayVisual(Entry entry, bool show)
+        {
+            var overlay = entry.HoverOverlay ??= FindHoverOverlay(entry.Button);
+            if (overlay == null) return;
+            overlay.Opacity = show ? 1.0 : 0.0;
+        }
+
+        private static Border? FindHoverOverlay(Button btn)
+        {
+            try { return btn.Template?.FindName("HoverOverlay", btn) as Border; }
+            catch { return null; }
+        }
+
+        /// <summary>
         /// 确保某页面按钮显示外围选中环（拖拽开始/悬停时调用，不受 IsDragModeActive 抑制）。
         /// </summary>
         public static void EnsureRing(string pageId)
@@ -302,7 +317,7 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 仅清除悬停视觉残留（背景色），不改写 RenderTransform——
+        /// 仅清除悬停视觉残留（叠加层），不改写 RenderTransform——
         /// 拖拽服务需自行管理变换（TransformGroup 含跟随位移），此处不应覆盖它。
         /// 选中环保留（拖拽中仍需显示，且由拖拽服务的 TransformGroup 接管变换使其跟随）。
         /// </summary>
@@ -314,14 +329,14 @@ namespace NiceDockCad.Core.Services
                 if (entry == null) return;
                 try
                 {
-                    entry.Button.Background = entry.OriginalBg;
+                    SetOverlayVisual(entry, false);
                 }
                 catch { }
             }
         }
 
         /// <summary>
-        /// 完整还原某页面按钮的原始外观（背景 + 变换 Origin）。
+        /// 完整还原某页面按钮的原始外观（叠加高亮 + 变换 Origin）。
         /// 注意：不强制重置 RenderTransform 为 OriginalRenderTransform，以免破坏拖拽服务的 TransformGroup；
         /// 变换由拖拽服务按状态自行复位。
         /// </summary>
@@ -333,7 +348,7 @@ namespace NiceDockCad.Core.Services
                 if (entry == null) return;
                 try
                 {
-                    entry.Button.Background = entry.OriginalBg;
+                    SetOverlayVisual(entry, false);
                     entry.Button.RenderTransformOrigin = new Point(0.5, 0.5);
                     SetRingVisual(entry, false);
                 }

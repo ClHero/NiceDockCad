@@ -33,14 +33,20 @@ namespace NiceDockCad.Core.Helpers
         //   真正需要跟随主题的是交互色（悬停高亮 / 选中环）：PageButtonDropRegistry 已改走
         //   Accent.Default，本文件的「+」按钮悬停与 IconPage 选中态则改走 Glass.* 语义令牌
         //   （由 SkinThemeManager 从 Accent.Default 派生），全应用强调色因此完全统一。
+        // ★ 描边收敛：原 #40FFFFFF + 光晕层 #30FFFFFF 形成两道白边，读作"廉价发光塑料"。
+        //   高级感来自单一锐利高光边（外壳 GlassEdgeBrush 已提供），按钮自身只留一道弱边。
         private static readonly SolidColorBrush GlassButtonBackground =
-            new SolidColorBrush(Color.FromArgb(0x20, 0xFF, 0xFF, 0xFF));
+            new SolidColorBrush(Color.FromArgb(0x18, 0xFF, 0xFF, 0xFF));
         private static readonly SolidColorBrush GlassButtonBorder =
-            new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-        // 原 GlassButtonCorner（固定 8）已删除：全项目从未使用（页面按钮圆角是按尺寸 15% 动态算的）。
+            new SolidColorBrush(Color.FromArgb(0x28, 0xFF, 0xFF, 0xFF));
 
         // 缓存按钮样式（性能优化）
         private static readonly Thickness ButtonMargin = new Thickness(0, 0, 20, 0);
+
+        // 「+」按钮字形：Segoe Fluent Icons 的 Add（E710），取代文本 "+" —— 文本字形随
+        // 字体/字号漂移，与旁边的位图图标不是一套视觉语言；图标字体笔画粗细统一。
+        private const string AddGlyph = "\uE710";
+        private const string IconFontFamily = "Segoe Fluent Icons, Segoe MDL2 Assets";
 
         /// <summary>
         /// 根据尺寸枚举获取按钮像素大小
@@ -64,14 +70,15 @@ namespace NiceDockCad.Core.Helpers
             {
                 var addButton = new Button
                 {
-                    Content = "+",
+                    Content = AddGlyph,
                     Width = 40,
                     Height = 40,
                     Margin = ButtonMargin,
                     Background = GlassButtonBackground,
                     BorderBrush = GlassButtonBorder,
                     BorderThickness = new Thickness(1),
-                    FontSize = 20,
+                    FontFamily = new FontFamily(IconFontFamily),
+                    FontSize = 16,
                     Cursor = Cursors.Hand,
                     Tag = "AddButton",
                     Padding = new Thickness(0)
@@ -89,7 +96,8 @@ namespace NiceDockCad.Core.Helpers
                 border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
                 border.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
                 border.SetValue(Border.BorderThicknessProperty, new TemplateBindingExtension(Button.BorderThicknessProperty));
-                border.SetValue(Border.CornerRadiusProperty, new CornerRadius(20));
+                // 20 → 12：与页面按钮圆角家族统一（40px 按钮的 12px 圆角 = 0.3，和 60px 的 0.2 同族）
+                border.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
                 border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
 
                 var addContent = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -105,7 +113,7 @@ namespace NiceDockCad.Core.Helpers
                 //     而把画刷对象塞进 Setter 会把旧引用缓存住，换肤后悬停色纹丝不动；
                 //   · 与页面按钮拖拽高亮、IconPage 图标选中态共用同一支强调色。
                 var hoverOverlay = new FrameworkElementFactory(typeof(Border), "HoverOverlay");
-                hoverOverlay.SetValue(Border.CornerRadiusProperty, new CornerRadius(20));
+                hoverOverlay.SetValue(Border.CornerRadiusProperty, new CornerRadius(12));
                 hoverOverlay.SetValue(Border.IsHitTestVisibleProperty, false);
                 hoverOverlay.SetValue(UIElement.OpacityProperty, 0.0);
                 hoverOverlay.SetResourceReference(Border.BackgroundProperty, "Glass.Hover");
@@ -231,7 +239,7 @@ namespace NiceDockCad.Core.Helpers
                 Source = source,
                 Width = size,
                 Height = size,
-                Stretch = Stretch.UniformToFill,
+                Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -242,20 +250,22 @@ namespace NiceDockCad.Core.Helpers
         private static Button CreateBaseButton(PageMeta pageMeta, BitmapSource icon, ButtonSize size)
         {
             var (btnSize, _, _) = GetButtonDimensions(size);
-            var r = btnSize * 0.15;
+            // 圆角比例与度量唯一来源：同心圆角（按钮 r < 外壳 16）。
+            var r = DockMetrics.TileCornerRadius(btnSize);
             var cornerRadius = new CornerRadius(r);
-            var glowMargin = 2.0;
 
-            // === 内容层：图片 + RectangleGeometry 精确裁剪四角 ===
-            var image = CreateHighQualityImage(icon, btnSize);
-            var clipGeometry = new RectangleGeometry(new Rect(0, 0, btnSize, btnSize), r, r);
+            // === 内容层：图标不再铺满按钮，按统一比例居中留白 ===
+            // 原实现 image 尺寸 = btnSize 且 UniformToFill，图标顶满整块按钮、四角被裁剪，
+            // 不同图标的"有效图形占比"差异直接暴露。新实现留 28% 边距、改 Uniform 完整显示，
+            // 与 IconPage L1 的留白策略同源（比例单独定义，因为 dock 图标是用户自有资产）。
+            var iconSize = DockMetrics.RenderIconSize(btnSize);
+            var image = CreateHighQualityImage(icon, iconSize);
             var contentBorder = new Border
             {
                 Width = btnSize,
                 Height = btnSize,
                 CornerRadius = cornerRadius,
                 Child = image,
-                Clip = clipGeometry,
                 ClipToBounds = true
             };
 
@@ -266,7 +276,7 @@ namespace NiceDockCad.Core.Helpers
                 Margin = ButtonMargin,
                 Background = GlassButtonBackground,
                 BorderBrush = GlassButtonBorder,
-                BorderThickness = new Thickness(1.5),
+                BorderThickness = new Thickness(1),
                 Cursor = Cursors.Hand,
                 Tag = pageMeta.Id,
                 SnapsToDevicePixels = true,
@@ -275,26 +285,13 @@ namespace NiceDockCad.Core.Helpers
                 Content = contentBorder
             };
 
-            // === 模板：Grid[ 光晕Border | 主体Border[ContentPresenter] ] ===
-            // 光晕用略大的圆角 Border + 半透白色 Stroke 模拟"发光"，彻底避免 DropShadowEffect 造成的
-            // 非主对角方向渲染偏差，确保四个角全部圆润。
+            // === 模板：Grid[ 主体Border[ContentPresenter] | 悬停叠加 | 选中环 ] ===
+            // ★ 原「光晕层」已删：略大的半透白描边 + 主体白边形成两道边，是廉价感的来源。
+            //   高级玻璃靠的是单一锐利高光边（外壳 GlassEdgeBrush）+ 克制的交互叠加，不是发光圈。
             var template = new ControlTemplate(typeof(Button));
             var rootGrid = new FrameworkElementFactory(typeof(Grid));
 
-            // 光晕层（底层，略大，半透白边框 + 背景）
-            var glowBorder = new FrameworkElementFactory(typeof(Border), "GlowBorder");
-            glowBorder.SetValue(Border.WidthProperty, btnSize + glowMargin * 2);
-            glowBorder.SetValue(Border.HeightProperty, btnSize + glowMargin * 2);
-            glowBorder.SetValue(Border.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            glowBorder.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
-            glowBorder.SetValue(Border.CornerRadiusProperty, new CornerRadius(r + glowMargin));
-            glowBorder.SetValue(Border.BorderBrushProperty,
-                new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)));
-            glowBorder.SetValue(Border.BorderThicknessProperty, new Thickness(glowMargin));
-            glowBorder.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-            glowBorder.SetValue(Border.ClipToBoundsProperty, true);
-
-            // 主体层（上层）
+            // 主体层（底层）
             var mainBorder = new FrameworkElementFactory(typeof(Border), "MainBorder");
             mainBorder.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
             mainBorder.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
@@ -307,6 +304,15 @@ namespace NiceDockCad.Core.Helpers
             contentPresenter.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
             contentPresenter.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
             mainBorder.AppendChild(contentPresenter);
+
+            // 悬停叠加层（中层，盖在图标上但不改 Button.Background）。
+            // ★ DynamicResource 引用 Glass.Hover：换肤 / 换主题时自动重算，不用代码重写画刷；
+            //   IsHitTestVisible=false 保证不抢主窗口拖拽命中；圆角与主体一致。
+            var hoverOverlay = new FrameworkElementFactory(typeof(Border), "HoverOverlay");
+            hoverOverlay.SetValue(Border.CornerRadiusProperty, cornerRadius);
+            hoverOverlay.SetValue(Border.IsHitTestVisibleProperty, false);
+            hoverOverlay.SetValue(UIElement.OpacityProperty, 0.0);
+            hoverOverlay.SetResourceReference(Border.BackgroundProperty, "Glass.Hover");
 
             // 选中环层（最顶层，不被 Clip，向外留 4px 画完整蓝色选中环）。
             // 该 Border 不参与命中测试，且作为按钮子元素，天然跟随按钮的 RenderTransform（含悬停放大/拖拽平移）。
@@ -323,13 +329,13 @@ namespace NiceDockCad.Core.Helpers
             selectionRing.SetValue(Border.IsHitTestVisibleProperty, false);
             selectionRing.SetValue(Border.ClipToBoundsProperty, false);
 
-            rootGrid.AppendChild(glowBorder);
             rootGrid.AppendChild(mainBorder);
+            rootGrid.AppendChild(hoverOverlay);
             rootGrid.AppendChild(selectionRing);
             template.VisualTree = rootGrid;
 
-            // 注：悬停放大效果改由 BindHoverEvents 中的 PageButtonDropRegistry.SetHighlight 统一处理，
-            // 与"拖拽图标进入页面按钮"的表现形式完全一致（放大10% + 蓝色高亮），故此处不再设置模板触发器。
+            // 注：悬停反馈（叠加高亮 + 克制放大）统一由 PageButtonDropRegistry.SetHighlight 处理，
+            // 与"拖拽图标进入页面按钮"的表现完全一致，故此处不设模板触发器。
 
             btn.Template = template;
 

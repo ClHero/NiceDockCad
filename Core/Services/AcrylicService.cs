@@ -90,7 +90,7 @@ namespace NiceDockCad.Core.Services
 
         /// <summary>非亚克力下的原始描边（与 MainWindow.xaml 中 GlassBorder 的默认值保持一致）。</summary>
         public static SolidColorBrush PlainEdgeBrush { get; } =
-            new(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
+            new(Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
 
         /// <summary>
         /// DWM 着色层的固定 alpha（约 0.28）。
