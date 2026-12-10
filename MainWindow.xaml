@@ -32,8 +32,12 @@
                  ★ 必须放在 MainContainer【下方】作为玻璃内衬高光：
                    上方覆盖层即使 IsHitTestVisible=False，RenderTransform 每帧变化仍会让
                    下层按钮 IsMouseOver 抖动 → MouseLeave → IconPage 被误关（实测回归）。
+                 ★ Margin=-8 抵消 GlassBorder 的 Padding=8：Grid 内容区只有按钮高度，
+                   负边距让光条覆盖整个玻璃面板（含上下 Padding），而非局限在按钮那一行。
+                   两者必须同步修改，否则光条高度会退化成按钮高度。
                  ★ 圆角 Clip 由服务在尺寸变化时设置；XAML 里的 X=-72 只是布局前兜底。 -->
             <Border x:Name="SweepHost"
+                    Margin="-8"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     IsHitTestVisible="False">
