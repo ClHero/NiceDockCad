@@ -45,6 +45,11 @@
     <SolidColorBrush x:Key="Glass.SelectedBorder" Color="#9960A5FA"/>
     <SolidColorBrush x:Key="Tip.Backplate" Color="#B01F2227"/>
 
+    <!-- 图标瓦片底板（L2）：与 Theme.Light.xaml 键名一一对应；
+         深色下用【白色】半透明叠加，与 Surface.Hover 的深浅反向规则一致。 -->
+    <SolidColorBrush x:Key="Icon.Tile.Background" Color="#14EDF0F4"/>
+    <SolidColorBrush x:Key="Icon.Tile.Border" Color="#2EEDF0F4"/>
+
     <!-- ========== 文字（Text）========== -->
     <SolidColorBrush x:Key="Text.Primary" Color="{StaticResource Neutral.975}"/>
     <SolidColorBrush x:Key="Text.Secondary" Color="{StaticResource Neutral.300}"/>

@@ -31,6 +31,41 @@ namespace NiceDockCad.Core.Services
         /// <summary>弹窗根容器四周内边距（DIP）</summary>
         public const int RootPadding = 20;
 
+        #region 图标瓦片视觉度量（L1 留白 + L2 底板）
+        /// <summary>图标源/绘制基准边长（DIP，未缩放）。与原 IconPage.DefaultIconSize 一致。</summary>
+        public const int IconSourceSize = 32;
+
+        /// <summary>
+        /// 图标绘制尺寸占图标源尺寸的比例。图标在固定底板内居中绘制，
+        /// 不再顶满边框 —— 让不同来源、不同留白习惯的 Shell 图标获得一致的外轮廓。
+        /// </summary>
+        public const double IconRenderRatio = 0.75;
+
+        /// <summary>图标底板圆角（DIP，未缩放）</summary>
+        public const double IconTileRadius = 8;
+
+        /// <summary>图标底板内边距（DIP，未缩放）。与 IconRenderRatio 共同决定图标四周留白。</summary>
+        public const double IconTilePadding = 2;
+
+        /// <summary>
+        /// 图标底板高度（DIP）= 图标显示尺寸 + 上下内边距 + 上下 1px 边框。
+        /// 渲染与将来的预计算共用，避免两处各写一份。
+        /// </summary>
+        public static double IconTileHeight(double scale)
+            => IconRenderSize(scale) + 2 * IconTilePadding * ResolveDouble(scale) + 2;
+
+        /// <summary>图标绘制边长（DIP，已缩放）。</summary>
+        public static double IconRenderSize(double scale)
+            => IconSourceSize * ResolveDouble(scale) * IconRenderRatio;
+
+        /// <summary>图标在按钮内的顶部留白（DIP），使图标+标签整体垂直居中。</summary>
+        public static double IconTopMargin(double itemSize, double scale, double labelHeight)
+            => Math.Max(0, (itemSize - 10 - IconTileHeight(scale) - 2 - labelHeight) / 2 - 1);
+
+        private static double ResolveDouble(double scale)
+            => scale <= 0 || double.IsNaN(scale) || double.IsInfinity(scale) ? 1.0 : scale;
+        #endregion
+
         /// <summary>
         /// 解析有效的图标缩放比例：配置值非法（≤0 / NaN / Infinity）时回退 1.0。
         /// 渲染与预计算都必须经此取缩放，否则非法配置下两处会算出不同尺寸。

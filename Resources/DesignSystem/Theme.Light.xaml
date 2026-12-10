@@ -47,6 +47,13 @@
     <SolidColorBrush x:Key="Glass.SelectedBorder" Color="#992563EB"/>
     <SolidColorBrush x:Key="Tip.Backplate" Color="#B0F1F2F4"/>
 
+    <!-- 图标瓦片底板（L2 统一底板）：半透明，叠加在皮肤色弹窗之上，
+         既不遮住画在 Button.Background 上的选中高亮，也让杂色 Shell 图标有一致的外框。
+         由 SkinThemeManager.ApplyShellPalette 按当前皮肤文字色派生覆盖；
+         新增/删除键必须与 Theme.Dark.xaml 同步。 -->
+    <SolidColorBrush x:Key="Icon.Tile.Background" Color="#12151A20"/>
+    <SolidColorBrush x:Key="Icon.Tile.Border" Color="#2E151A20"/>
+
     <!-- ========== 文字（Text）========== -->
     <SolidColorBrush x:Key="Text.Primary" Color="{StaticResource Neutral.900}"/>
     <SolidColorBrush x:Key="Text.Secondary" Color="{StaticResource Neutral.700}"/>

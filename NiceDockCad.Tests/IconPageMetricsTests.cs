@@ -62,6 +62,39 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
+        public void IconTileMetrics_RenderRatio_KeepsIconSmallerThanSource()
+        {
+            Assert.Equal(32, IconPageMetrics.IconSourceSize);
+            Assert.True(IconPageMetrics.IconRenderSize(1.0) < IconPageMetrics.IconSourceSize);
+            Assert.Equal(24, IconPageMetrics.IconRenderSize(1.0));
+            Assert.Equal(48, IconPageMetrics.IconRenderSize(2.0));
+        }
+
+        [Fact]
+        public void IconTileMetrics_TileHeight_IncludesPaddingAndBorder()
+        {
+            // 24(图标) + 2*2(内边距) + 2(上下各 1px 边框) = 30
+            Assert.Equal(30, IconPageMetrics.IconTileHeight(1.0));
+            // 48 + 2*4 + 2 = 58
+            Assert.Equal(58, IconPageMetrics.IconTileHeight(2.0));
+        }
+
+        [Fact]
+        public void IconTileMetrics_InvalidScale_FallsBackTo1()
+        {
+            Assert.Equal(IconPageMetrics.IconTileHeight(1.0), IconPageMetrics.IconTileHeight(0));
+            Assert.Equal(IconPageMetrics.IconRenderSize(1.0), IconPageMetrics.IconRenderSize(double.NaN));
+        }
+
+        [Fact]
+        public void IconTileMetrics_TopMargin_NeverNegative()
+        {
+            // 极小格子下也不应产生负 margin（会把图标顶出按钮）
+            double margin = IconPageMetrics.IconTopMargin(10, 1.0, 30);
+            Assert.True(margin >= 0);
+        }
+
+        [Fact]
         public void Calculate_Height_IsIndependentOfIconCount()
         {
             // 弹窗高度固定 6 行：图标再多也不增高（超出在区内滚动）

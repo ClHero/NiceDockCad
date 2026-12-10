@@ -150,6 +150,11 @@ namespace NiceDockCad.Core.Services
             SetBrush("Surface.Hover", Color.FromArgb(0x14, text.R, text.G, text.B));
             SetBrush("Surface.Pressed", Color.FromArgb(0x22, text.R, text.G, text.B));
 
+            // 图标瓦片底板（IconPage L2）：同样取文字色的低透明度版本，
+            // 亮底变暗 / 暗底变亮，恒与当前皮肤形成对比；半透明保证选中高亮可见。
+            SetBrush("Icon.Tile.Background", Color.FromArgb(0x12, text.R, text.G, text.B));
+            SetBrush("Icon.Tile.Border", Color.FromArgb(0x2E, text.R, text.G, text.B));
+
             // ---- 玻璃层交互态（dock 栏 / IconPage / 「+」按钮）----
             // 这些表面直接压在壁纸上，必须是半透明叠加层；用强调色的不同 alpha 表达
             // 悬停 / 选中 / 选中+悬停 / 选中边框四级，取代原先散落在代码里的硬编码 #0078D7。

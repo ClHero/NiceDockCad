@@ -41,7 +41,7 @@ namespace NiceDockCad.UI
         private const int ItemBaseSize = IconPageMetrics.ItemBaseSize;
         private const int HeaderAreaHeight = IconPageMetrics.HeaderAreaHeight;
         private const int RootPadding = IconPageMetrics.RootPadding;
-        private const int DefaultIconSize = 32;
+        private const int DefaultIconSize = IconPageMetrics.IconSourceSize;
         private const int CloseDelayMs = 50;
         private const int ScreenMargin = 5;
         private const int PopupGap = 20;
@@ -75,6 +75,12 @@ namespace NiceDockCad.UI
             => SkinThemeManager.GetBrush("Glass.SelectedHover") ?? FallbackSelectedHoverBrush;
         private static Brush IconSelectedBorderBrush
             => SkinThemeManager.GetBrush("Glass.SelectedBorder") ?? FallbackSelectedBorderBrush;
+
+        // L2 统一底板：刻意做成属性（同 Icon*Brush），换皮肤后即时取新画刷。
+        private static Brush IconTileBackgroundBrush
+            => SkinThemeManager.GetBrush("Icon.Tile.Background") ?? FallbackHoverBrush;
+        private static Brush IconTileBorderBrush
+            => SkinThemeManager.GetBrush("Icon.Tile.Border") ?? FallbackSelectedBorderBrush;
         #endregion
 
         #region 公开属性

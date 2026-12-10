@@ -246,13 +246,40 @@ namespace NiceDockCad.UI
                 }
             }
 
-            // ★ 计算图标顶部偏移，使其与「未选中时垂直居中」的原始视觉位置一致，
-            //    同时保证任何状态下图标都锚定在该固定位置（标签换行不影响图标 Y）。
-            //    因边框恒定 1px，这里额外 -1 补偿，确保选中/未选中图标位置完全一致（不再下沉）。
-            double btnH = _itemSize - 10;
-            double iconH = DefaultIconSize * _scale;
+            // L1：图标按统一比例在底板内绘制，不再顶满 —— Shell 图标自带留白习惯各异，
+            // 统一外框后才能获得一致的视觉尺寸。提取仍用 DefaultIconSize 保证源分辨率，
+            // 仅显示尺寸缩小，缩放由 WPF 高质量降采样完成。
+            double renderSize = IconPageMetrics.IconRenderSize(_scale);
+            double tilePad = IconPageMetrics.IconTilePadding * _scale;
+            double tileH = IconPageMetrics.IconTileHeight(_scale);
+
+            // L2：底板尺寸参与垂直居中原计算 —— 以底板高度（而非裸图标高度）为基准，
+            // 保持"图标+标签"整体在按钮内垂直居中的原有视觉位置。
             double labelH2 = (12 * _scale) * 2 + 6; // 与未选中标签 MaxHeight（两行）一致
-            double iconTopMargin = Math.Max(0, (btnH - iconH - 2 - labelH2) / 2 - 1);
+            double iconTopMargin = IconPageMetrics.IconTopMargin(_itemSize, _scale, labelH2);
+
+            var tile = new Border
+            {
+                Width = tileH,
+                Height = tileH,
+                Padding = new Thickness(tilePad),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(IconPageMetrics.IconTileRadius * _scale),
+                Background = IconTileBackgroundBrush,
+                BorderBrush = IconTileBorderBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, iconTopMargin, 0, 0),
+                Child = new WinImage
+                {
+                    Source = imageSource,
+                    Width = renderSize,
+                    Height = renderSize,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            };
 
             btn.Content = new StackPanel
             {
@@ -260,15 +287,7 @@ namespace NiceDockCad.UI
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Children =
                 {
-                    new WinImage
-                    {
-                        Source = imageSource,
-                        Width = DefaultIconSize * _scale,
-                        Height = DefaultIconSize * _scale,
-                        Stretch = Stretch.Uniform,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        Margin = new Thickness(0, iconTopMargin, 0, 0)
-                    },
+                    tile,
                     CreateIconNameLabel(icon.Name, _selectedIcon == icon)
                 }
             };
