@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using NiceDockCad.Config;
 
 namespace NiceDockCad.Core.Services
 {
@@ -30,6 +31,52 @@ namespace NiceDockCad.Core.Services
 
         /// <summary>悬停放大/缩回的动画时长（秒）。短到跟手、长到能看出位移。</summary>
         public const double HoverAnimationSeconds = 0.16;
+
+        #region 启动入场动画
+        /// <summary>启动入场：整个玻璃面板淡入时长（秒）。</summary>
+        public const double EntranceFadeSeconds = 0.42;
+
+        /// <summary>启动入场：每个按钮之间的错峰间隔（秒）。</summary>
+        public const double EntranceStaggerSeconds = 0.055;
+
+        /// <summary>启动入场：按钮从下方多少 DIP 处浮入（也用于透明度起点）。</summary>
+        public const double EntranceRiseDip = 14;
+
+        /// <summary>
+        /// 第 index 个按钮的入场延迟（秒）。负索引按 0 处理，避免动画库抛异常。
+        /// 纯函数，供单测锁定「错峰递增、无负值」。
+        /// </summary>
+        public static double EntranceDelay(int index)
+            => (index > 0 ? index : 0) * EntranceStaggerSeconds;
+        #endregion
+
+        #region 显隐滑入滑出动画
+        /// <summary>显隐滑入滑出：滑动 + 淡入淡出时长（秒）。</summary>
+        public const double VisibilityDurationSeconds = 0.20;
+
+        /// <summary>显隐动画：滑入起点相对最终停靠位置的最大偏移（DIP，沿布局轴）。</summary>
+        public const double VisibilitySlideDip = 36;
+
+        /// <summary>
+        /// 显隐动画起点：从布局方向的外侧滑入（底部停靠从下方、顶部从上方、左侧从左、右侧从右）。
+        /// <para>
+        /// 返回相对最终 (left, top) 的【偏移量】，不改变窗口持久化的 Left/Top。
+        /// 动画只动 GlassBorder 的 RenderTransform，播放结束归零；这样多处代码读取
+        /// window.Left/Top 作为持久化真实坐标时完全不受动画污染（多屏 DIP 铁律）。
+        /// </para>
+        /// </summary>
+        public static (double Dx, double Dy) VisibilitySlideOffset(LayoutMode mode)
+        {
+            double d = VisibilitySlideDip;
+            return mode switch
+            {
+                LayoutMode.Top => (0, -d),
+                LayoutMode.Left => (-d, 0),
+                LayoutMode.Right => (d, 0),
+                _ => (0, d)  // Bottom / Center：从下方浮入
+            };
+        }
+        #endregion
 
         /// <summary>主界面扫光条宽度（DIP）。</summary>
         public const double SweepBarWidth = 72;

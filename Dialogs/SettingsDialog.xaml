@@ -148,10 +148,18 @@
                             <CheckBox x:Name="UseNativeMenuCheck" Content="图标使用系统原生右键菜单（经典菜单）"
                                       IsChecked="True" Margin="0,8,0,0"
                                       ToolTip="与资源管理器一致：打开、发送到、属性及 7-Zip 等 Shell 扩展；取消勾选可回退到内置菜单。"/>
+                            <!-- 动画总开关：只关"过渡过程"，不关交互本身；关闭后悬停放大等反馈退化为瞬时 -->
+                            <CheckBox x:Name="AnimationsCheck" Content="启用界面动画"
+                                      IsChecked="True" Margin="0,8,0,0"
+                                      ToolTip="总开关：关闭后扫光、启动入场、显隐滑动、图标入场、页面过渡与悬停缩放全部瞬时生效；系统开启「减少动态效果」时也自动退化。"/>
+                            <!-- 子开关随总开关联动禁用；CheckChanged 回调统一由 SetAnimations 触发 -->
+                            <CheckBox x:Name="SweepCheck" Content="主界面扫光（循环高光）"
+                                      Margin="20,8,0,0"
+                                      ToolTip="仅在「启用界面动画」打开时可用。"/>
                             <!-- 页面切换动画：新页从旧页位置滑入 + 旧页淡出；关闭后恢复隐藏→显示 -->
                             <CheckBox x:Name="PageTransitionCheck" Content="页面切换使用滑动过渡动画"
-                                      IsChecked="True" Margin="0,8,0,0"
-                                      ToolTip="切换页面时框架滑到新位置；方向改变或跨屏时自动降级为淡入淡出。"/>
+                                      Margin="20,8,0,0"
+                                      ToolTip="仅在「启用界面动画」打开时可用。切换页面时框架滑到新位置；方向改变或跨屏时自动降级为淡入淡出。"/>
                             <!-- 多显示器支持：开启则主界面可在主副屏间自由拖动；关闭且有多块屏时由下方下拉框选择显示屏幕 -->
                             <CheckBox x:Name="MultiMonitorCheck" Content="允许主界面在主副屏间移动" Margin="0,8,0,0"
                                       ToolTipService.ShowOnDisabled="True"

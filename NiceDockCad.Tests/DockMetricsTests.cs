@@ -1,3 +1,4 @@
+using NiceDockCad.Config;
 using NiceDockCad.Core.Services;
 using Xunit;
 
@@ -131,6 +132,52 @@ namespace NiceDockCad.Tests
         {
             Assert.True(DockMetrics.HoverAnimationSeconds > 0.0);
             Assert.True(DockMetrics.HoverAnimationSeconds <= 0.3, "悬停动画须短到跟手");
+        }
+
+        [Fact]
+        public void EntranceDelay_IncreasesWithoutNegative()
+        {
+            Assert.Equal(0, DockMetrics.EntranceDelay(0), 6);
+            Assert.Equal(DockMetrics.EntranceStaggerSeconds, DockMetrics.EntranceDelay(1), 6);
+            Assert.Equal(3 * DockMetrics.EntranceStaggerSeconds, DockMetrics.EntranceDelay(3), 6);
+            // 负索引不得产生负延迟（动画库会抛异常）
+            Assert.Equal(0, DockMetrics.EntranceDelay(-2), 6);
+        }
+
+        [Fact]
+        public void VisibilitySlideOffset_ComesFromLayoutOuterSide()
+        {
+            var bottom = DockMetrics.VisibilitySlideOffset(LayoutMode.Bottom);
+            Assert.Equal(0, bottom.Dx);
+            Assert.True(bottom.Dy > 0, "底部停靠：从下方滑入");
+
+            var top = DockMetrics.VisibilitySlideOffset(LayoutMode.Top);
+            Assert.Equal(0, top.Dx);
+            Assert.True(top.Dy < 0, "顶部停靠：从上方滑入");
+
+            var left = DockMetrics.VisibilitySlideOffset(LayoutMode.Left);
+            Assert.True(left.Dx < 0);
+            Assert.Equal(0, left.Dy);
+
+            var right = DockMetrics.VisibilitySlideOffset(LayoutMode.Right);
+            Assert.True(right.Dx > 0);
+            Assert.Equal(0, right.Dy);
+        }
+
+        [Fact]
+        public void AnimationSwitches_DefaultOn_AndCopiedToLive()
+        {
+            var defaults = new Config.AppConfig();
+            Assert.True(defaults.EnableAnimations);
+            Assert.True(defaults.EnableDockSweep);
+
+            var draft = new Config.AppConfig { EnableAnimations = false, EnableDockSweep = false };
+            var live = new Config.AppConfig();
+            live.ApplySettingsFrom(draft);
+            Assert.False(live.EnableAnimations);
+            Assert.False(live.EnableDockSweep);
+            // 子开关即使总开关关闭也独立持久化，便于恢复
+            Assert.False(draft.EnableDockSweep);
         }
     }
 }

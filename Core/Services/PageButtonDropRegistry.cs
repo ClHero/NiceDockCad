@@ -49,6 +49,14 @@ namespace NiceDockCad.Core.Services
         private static readonly object _lock = new object();
 
         /// <summary>
+        /// 动画总开关（由 MainWindow 在加载 / 设置变更时同步）。
+        /// 关闭后悬停放大仍生效，只是瞬时到位——用户关的是"动画"不是"反馈"。
+        /// </summary>
+        private static bool _animationsEnabled = true;
+
+        public static void SetAnimationsEnabled(bool enabled) => _animationsEnabled = enabled;
+
+        /// <summary>
         /// 注册一个页面按钮为拖放目标。
         /// </summary>
         /// <param name="btn">页面按钮控件</param>
@@ -254,7 +262,7 @@ namespace NiceDockCad.Core.Services
             if (!ReferenceEquals(entry.Button.RenderTransform, entry.HoverScale)) return;
             var scale = entry.HoverScale;
 
-            if (!SystemParameters.ClientAreaAnimation)
+            if (!SystemParameters.ClientAreaAnimation || !_animationsEnabled)
             {
                 scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);

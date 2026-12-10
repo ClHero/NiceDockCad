@@ -192,7 +192,10 @@ namespace NiceDockCad.Dialogs
                 ShowLogoCheck.IsChecked = _config.ShowLogo;
                 AlwaysOnTopCheck.IsChecked = _config.AlwaysOnTop;
                 UseNativeMenuCheck.IsChecked = _config.UseNativeContextMenu;
+                AnimationsCheck.IsChecked = _config.EnableAnimations;
+                SweepCheck.IsChecked = _config.EnableDockSweep;
                 PageTransitionCheck.IsChecked = _config.EnablePageTransition;
+                UpdateAnimationSubControls();
 
                 // 全局热键：按钮初始显示当前组合
                 HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(_config.HotkeyMainToggle);
@@ -286,6 +289,10 @@ namespace NiceDockCad.Dialogs
             AlwaysOnTopCheck.Unchecked += (_, _) => SetAlwaysOnTop(false);
             UseNativeMenuCheck.Checked += (_, _) => SetUseNativeMenu(true);
             UseNativeMenuCheck.Unchecked += (_, _) => SetUseNativeMenu(false);
+            AnimationsCheck.Checked += (_, _) => SetAnimations(true);
+            AnimationsCheck.Unchecked += (_, _) => SetAnimations(false);
+            SweepCheck.Checked += (_, _) => SetDockSweep(true);
+            SweepCheck.Unchecked += (_, _) => SetDockSweep(false);
             PageTransitionCheck.Checked += (_, _) => SetPageTransition(true);
             PageTransitionCheck.Unchecked += (_, _) => SetPageTransition(false);
             AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
@@ -326,6 +333,36 @@ namespace NiceDockCad.Dialogs
             _config.UseNativeContextMenu = value;
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"系统原生右键菜单：{(value ? "开" : "关")}");
+        }
+
+        /// <summary>
+        /// 动画总开关：关闭只影响过渡过程（瞬时生效），不改交互本身。
+        /// 子开关保持各自的持久化值，仅界面禁用；重新打开总开关时原选择自动恢复。
+        /// </summary>
+        private void SetAnimations(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.EnableAnimations = value;
+            UpdateAnimationSubControls();
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"界面动画总开关：{(value ? "开" : "关")}");
+        }
+
+        /// <summary>扫光独立子开关。总开关关闭时 UI 已禁用，值仍保留以便恢复。</summary>
+        private void SetDockSweep(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.EnableDockSweep = value;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"主界面扫光：{(value ? "开" : "关")}");
+        }
+
+        /// <summary>总开关关闭时禁用两个动画子开关，避免"勾了却没效果"的错觉。</summary>
+        private void UpdateAnimationSubControls()
+        {
+            bool enabled = AnimationsCheck.IsChecked == true;
+            SweepCheck.IsEnabled = enabled;
+            PageTransitionCheck.IsEnabled = enabled;
         }
 
         /// <summary>切换「页面切换滑动过渡动画」。仅影响后续切换，已打开的 IconPage 无需重建。</summary>

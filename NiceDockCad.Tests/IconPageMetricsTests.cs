@@ -178,5 +178,23 @@ namespace NiceDockCad.Tests
             Assert.Equal(6, IconPageMetrics.GridRows);
             Assert.Equal(6, IconPageMetrics.GridColumns);
         }
+
+        [Fact]
+        public void EntranceDelay_IncreasesPerOrder_AndClampsNegative()
+        {
+            Assert.Equal(0, IconPageMetrics.EntranceDelay(0), 6);
+            Assert.Equal(IconPageMetrics.EntranceStaggerSeconds, IconPageMetrics.EntranceDelay(1), 6);
+            Assert.Equal(IconPageMetrics.EntranceStaggerSeconds * 5,
+                IconPageMetrics.EntranceDelay(5), 6);
+            Assert.Equal(0, IconPageMetrics.EntranceDelay(-1), 6);
+        }
+
+        [Fact]
+        public void EntranceDelay_LastGridSlot_StaysUnderOneSecond()
+        {
+            // 6x6 共 36 项，最后一项延迟不得长到让用户觉得"卡住了"
+            double last = IconPageMetrics.EntranceDelay(IconPageMetrics.GridColumns * IconPageMetrics.GridRows - 1);
+            Assert.True(last + IconPageMetrics.EntranceItemSeconds < 1.0);
+        }
     }
 }

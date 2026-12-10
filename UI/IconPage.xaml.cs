@@ -280,6 +280,10 @@ namespace NiceDockCad.UI
                 RootBorder.Opacity = 1.0;
                 RootBorder.BeginAnimation(UIElement.OpacityProperty, null);
 
+                // 0''. 本次打开需要一次图标错峰入场：首次加载在 RenderIcons 后消费，
+                //      缓存命中（图标已就绪）时由 SilentRefresh 路径立即消费。
+                RequestIconEntrance();
+
                 // 0. 安装全局键盘钩子 + 将 Popup 窗口置为前台，确保 F2 等快捷键可靠
                 InstallKeyboardHook();
                 ActivatePopup();
@@ -296,6 +300,9 @@ namespace NiceDockCad.UI
                 else
                 {
                     // 再次打开：先秒开缓存数据，同时后台静默刷新
+                    // ★ 缓存命中不会重建网格，入场闸门在这里直接消费；
+                    //   若 SilentRefresh 随后重建，闸门已清零，不会二次播放。
+                    PlayIconEntranceIfNeeded();
                     _ = SilentRefreshAsync();
                 }
 

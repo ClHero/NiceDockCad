@@ -182,9 +182,17 @@ namespace NiceDockCad.Config
         public bool EnablePageTransition { get; set; } = true;
 
         /// <summary>
+        /// 动画效果总开关（默认开启）。
+        /// ★ 只控制"是否用动画过渡"，不关闭交互本身：悬停放大、高亮等反馈在关闭后退化为瞬时生效。
+        /// 作为所有动画的唯一上位开关——关闭时扫光 / 入场 / 显隐滑动 / 图标错峰 / 页面过渡全部停用。
+        /// 系统开启「减少动态效果」时不论本开关如何，一律退化为瞬时。
+        /// </summary>
+        public bool EnableAnimations { get; set; } = true;
+
+        /// <summary>
         /// 主界面是否启用原生扫光动画（默认开启）。
-        /// 用 WPF DoubleAnimation 平移一条非交互高光；系统开启「减少动态效果」时自动停用。
-        /// 该开关不在设置对话框暴露，改配置文件 app.json 即可，因此不参与 ApplySettingsFrom 复制。
+        /// 用 WPF DoubleAnimation 平移一条非交互高光；受 <see cref="EnableAnimations"/> 上位开关与
+        /// 系统「减少动态效果」双重约束。设置对话框已暴露独立子开关，参与 ApplySettingsFrom 复制。
         /// </summary>
         public bool EnableDockSweep { get; set; } = true;
 
@@ -233,6 +241,8 @@ namespace NiceDockCad.Config
             AlwaysOnTop = source.AlwaysOnTop;
             UseNativeContextMenu = source.UseNativeContextMenu;
             EnablePageTransition = source.EnablePageTransition;
+            EnableAnimations = source.EnableAnimations;
+            EnableDockSweep = source.EnableDockSweep;
         }
 
         /// <summary>

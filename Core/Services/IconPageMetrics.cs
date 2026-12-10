@@ -62,6 +62,24 @@ namespace NiceDockCad.Core.Services
         public static double IconTopMargin(double itemSize, double scale, double labelHeight)
             => Math.Max(0, (itemSize - 10 - IconTileHeight(scale) - 2 - labelHeight) / 2 - 1);
 
+        #region 图标错峰入场动画
+        /// <summary>图标入场：单个图标淡入+上浮时长（秒）。</summary>
+        public const double EntranceItemSeconds = 0.26;
+
+        /// <summary>图标入场：相邻网格序号之间的错峰间隔（秒）。</summary>
+        public const double EntranceStaggerSeconds = 0.018;
+
+        /// <summary>图标入场：上浮起点相对最终位置的偏移（DIP，从下方浮入）。</summary>
+        public const double EntranceRiseDip = 10;
+
+        /// <summary>
+        /// 第 order 个图标的入场延迟（秒）。负序号按 0 处理。
+        /// 纯函数，供单测锁定错峰规则。
+        /// </summary>
+        public static double EntranceDelay(int order)
+            => (order > 0 ? order : 0) * EntranceStaggerSeconds;
+        #endregion
+
         #region 选中态按钮高度地板
         /// <summary>
         /// 图标按钮的固定高度（DIP）= 格子尺寸 - 10。悬停、普通、以及名称≤两行的选中态

@@ -38,6 +38,13 @@ namespace NiceDockCad
         private readonly GlobalHotkeyService _hotkeyService = new();
         /// <summary>主界面原生扫光：只动 RenderTransform，不触碰按钮与皮肤表面。</summary>
         private readonly DockSweepAnimationService _sweepService = new();
+        /// <summary>启动入场：面板淡入 + 按钮错峰浮现，只播一次。</summary>
+        private readonly DockEntranceAnimationService _entranceService = new();
+        /// <summary>显隐滑入滑出：只动 GlassBorder 变换，不改窗口持久化坐标。</summary>
+        private readonly DockVisibilityAnimationService _visibilityService = new();
+
+        /// <summary>动画总开关的便捷读取点（配置变更实时生效）。</summary>
+        private bool AnimationsEnabled => _appConfig.EnableAnimations;
 
         /// <summary>监听 Windows 浅色 / 深色切换，「跟随系统」模式下实时重应用外观。</summary>
         private readonly SystemThemeWatcher _themeWatcher = new();
@@ -160,8 +167,8 @@ namespace NiceDockCad
         private void InitializeTrayIcon()
         {
             _trayService.SetMainWindow(this);
-            _trayService.ShowDockRequested += () => Show();
-            _trayService.HideDockRequested += () => Hide();
+            _trayService.ShowDockRequested += ShowDock;
+            _trayService.HideDockRequested += HideDock;
             _trayService.AddPageRequested += () => MenuAddPage_Click(this, new RoutedEventArgs());
             _trayService.SettingsRequested += () => MenuSettings_Click(this, new RoutedEventArgs());
             _trayService.ManagePagesRequested += () => MenuManagePages_Click(this, new RoutedEventArgs());
@@ -224,16 +231,22 @@ namespace NiceDockCad
         {
             if (Visibility == Visibility.Visible)
             {
-                Hide();
+                HideDock();
                 _loggerService.Action(LogCategory.Window, "隐藏主界面（全局快捷键）");
             }
             else
             {
-                Show();
+                ShowDock();
                 Activate();
                 _loggerService.Action(LogCategory.Window, "显示主界面（全局快捷键）");
             }
         }
+
+        /// <summary>统一显示入口：托盘与热键共用，带布局方向感知的滑入动画。</summary>
+        private void ShowDock() => _visibilityService.AnimatedShow(_appConfig.CurrentLayoutMode);
+
+        /// <summary>统一隐藏入口：托盘与热键共用，带滑出动画；动画播完才真正 Hide()。</summary>
+        private void HideDock() => _visibilityService.AnimatedHide(_appConfig.CurrentLayoutMode);
         #endregion
 
         #region 窗口生命周期
@@ -246,6 +259,8 @@ namespace NiceDockCad
                 _trayService.Dispose();
                 _hotkeyService.Dispose();
                 _sweepService.Dispose();
+                _entranceService.Reset();
+                _visibilityService.Reset();
                 DisposeAllIconPages();
             }
             catch (Exception ex)
@@ -272,6 +287,9 @@ namespace NiceDockCad
                 await _layoutCache.LoadAsync();
                 EnsureConfigDefaults();
 
+                // 悬停缩放的总开关同步（关闭时放大反馈瞬时生效，不播动画）
+                PageButtonDropRegistry.SetAnimationsEnabled(AnimationsEnabled);
+
                 // 会话横幅：一天内多次启动时便于分段，同时快照关键配置，便于复现问题
                 _loggerService.LogSessionStart(
                     $"程序启动｜版本={AppInfo.Version}｜页面数={_appConfig.PagesOrder.Count}" +
@@ -289,7 +307,15 @@ namespace NiceDockCad
                 // 主界面原生扫光动画：配置关闭 / 系统「减少动态效果」时服务内部自动停用。
                 // 必须在 ApplyAppearance 之后：扫光画刷由 SkinThemeManager 派生，要先完成换肤。
                 _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
-                _sweepService.SetEnabled(_appConfig.EnableDockSweep);
+                _sweepService.SetEnabled(AnimationsEnabled && _appConfig.EnableDockSweep);
+
+                // 显隐滑入滑出：attach 后由托盘 / 热键的 ShowDock/HideDock 驱动。
+                _visibilityService.Attach(this, GlassBorder);
+                _visibilityService.SetEnabled(AnimationsEnabled);
+
+                // 启动入场：面板淡入 + 按钮错峰浮入。放在定位完成后、首次绘制前由服务自行排程。
+                _entranceService.Attach(GlassBorder, MainContainer);
+                _entranceService.PlayIfNeeded();
 
                 // 「跟随系统」：监听 Windows 浅色/深色切换，实时重应用外观。
                 // 其余主题模式下事件回调内部会自检（无变化不触发），挂载本身零成本。
@@ -979,8 +1005,11 @@ namespace NiceDockCad
                         // ★ 外观三件套统一入口：主界面表面（含亚克力开关实时生效）
                         //   + 全局对话框/菜单画刷 + 停靠栏右键菜单重建
                         ApplyAppearance();
-                        // 扫光开关目前只通过配置文件修改；此处同步以防将来接入设置 UI 后漏更新
-                        _sweepService.SetEnabled(_appConfig.EnableDockSweep);
+                        // 动画三件套：总开关关闭时全部停表复位；子开关仍保留各自值以便恢复。
+                        _sweepService.SetEnabled(AnimationsEnabled && _appConfig.EnableDockSweep);
+                        _entranceService.SetEnabled(AnimationsEnabled);
+                        _visibilityService.SetEnabled(AnimationsEnabled);
+                        PageButtonDropRegistry.SetAnimationsEnabled(AnimationsEnabled);
                         // ★ 全局热键组合若被修改，立即重新注册使之生效
                         RegisterMainHotkey();
                         await _layoutCache.InvalidateAllSizesAsync();
