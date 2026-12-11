@@ -123,29 +123,37 @@ namespace NiceDockCad.Tests
             => Assert.Equal(1.0, IconPageMetrics.TransitionEndOpacity(false));
         #endregion
 
-        #region 配置开关的草稿 / 恢复默认
+        #region 动画配置的草稿 / 恢复默认（页面过渡已改为恒开，仅背景动画保留配置）
         [Fact]
-        public void CloneCarriesTransitionSwitch()
+        public void DefaultBackgroundAnimationIsSweep()
         {
-            var live = new AppConfig { EnablePageTransition = false };
-            Assert.False(live.Clone().EnablePageTransition);
+            // 旧配置没有本字段时反序列化得到 0 = Sweep，历史行为不变
+            Assert.Equal(0, (int)DockAnimationKind.Sweep);
+            Assert.Equal(DockAnimationKind.Sweep, new AppConfig().ActiveDockAnimation);
         }
 
         [Fact]
-        public void ApplySettingsFromCarriesTransitionSwitch()
+        public void CloneCarriesBackgroundAnimationChoice()
         {
-            var live = new AppConfig { EnablePageTransition = false };
-            var draft = new AppConfig { EnablePageTransition = true };
+            var live = new AppConfig { ActiveDockAnimation = DockAnimationKind.Stardust };
+            Assert.Equal(DockAnimationKind.Stardust, live.Clone().ActiveDockAnimation);
+        }
+
+        [Fact]
+        public void ApplySettingsFromCarriesBackgroundAnimationChoice()
+        {
+            var live = new AppConfig { ActiveDockAnimation = DockAnimationKind.Sweep };
+            var draft = new AppConfig { ActiveDockAnimation = DockAnimationKind.Aurora };
             live.ApplySettingsFrom(draft);
-            Assert.True(live.EnablePageTransition);
+            Assert.Equal(DockAnimationKind.Aurora, live.ActiveDockAnimation);
         }
 
         [Fact]
-        public void ResetDefaultsTurnsTransitionBackOn()
+        public void ResetDefaultsRestoresSweepAnimation()
         {
-            var config = new AppConfig { EnablePageTransition = false };
+            var config = new AppConfig { ActiveDockAnimation = DockAnimationKind.FlowingGradient };
             config.ResetSettingsToDefaults();
-            Assert.True(config.EnablePageTransition);
+            Assert.Equal(DockAnimationKind.Sweep, config.ActiveDockAnimation);
         }
         #endregion
     }

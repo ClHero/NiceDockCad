@@ -49,11 +49,11 @@ namespace NiceDockCad.UI
             _entrancePending = false;
             if (_disposed || !IsOpen) return;
 
-            // ★ 首次真正展现即消费掉入场机会：无论本次是否因开关关闭而跳过动画，
-            //   之后再次打开都不再播放。
+            // ★ 首次真正展现即消费掉入场机会：无论本次是否因系统设置而跳过动画，
+            //   之后再次打开都不再播放。图标入场为基本效果恒开，只尊重系统「减少动态效果」。
             _entrancePlayed = true;
 
-            if (_appConfig == null || !_appConfig.EnableAnimations || !SystemParameters.ClientAreaAnimation)
+            if (!SystemParameters.ClientAreaAnimation)
                 return;
 
             var buttons = CollectIconButtons();

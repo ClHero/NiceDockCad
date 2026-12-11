@@ -60,6 +60,59 @@
                 </Rectangle>
             </Border>
 
+            <!-- 互斥背景动画层（呼吸光晕 / 极光流带 / 渐变流动 / 星尘闪烁）：
+                 与扫光同层，都在 MainContainer 下方、IsHitTestVisible=False；
+                 同一时刻由 DockAmbientAnimationService 只显示并播放一种。
+                 ★ 全部用皮肤派生的 Sweep.Brush 填充 + 渐变遮罩塑形，保证 7 选 1 外观下都协调。
+                 ★ Margin=-8 与 SweepHost 同理，抵消 GlassBorder Padding，铺满整个玻璃面板。 -->
+            <Grid x:Name="AmbientHost" Margin="-8" IsHitTestVisible="False">
+                <!-- 呼吸光晕：径向遮罩的中心柔光，透明度缓慢明灭 -->
+                <Rectangle x:Name="GlowRect" Fill="{DynamicResource Sweep.Brush}"
+                           HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                           Visibility="Collapsed" Opacity="0">
+                    <Rectangle.OpacityMask>
+                        <RadialGradientBrush Center="0.5,0.5" RadiusX="0.62" RadiusY="0.9">
+                            <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                            <GradientStop Color="#CCFFFFFF" Offset="0.45"/>
+                            <GradientStop Color="#00000000" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Rectangle.OpacityMask>
+                </Rectangle>
+                <!-- 极光流带：横向柔光带，两端渐隐，缓慢横移 + 明灭 -->
+                <Rectangle x:Name="AuroraRect" Fill="{DynamicResource Sweep.Brush}"
+                           HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                           Visibility="Collapsed" Opacity="0">
+                    <Rectangle.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#00000000" Offset="0"/>
+                            <GradientStop Color="#FFFFFFFF" Offset="0.5"/>
+                            <GradientStop Color="#00000000" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.OpacityMask>
+                    <Rectangle.RenderTransform>
+                        <TranslateTransform x:Name="AuroraTransform" X="-200"/>
+                    </Rectangle.RenderTransform>
+                </Rectangle>
+                <!-- 渐变流动：对角大色斑缓慢平移，整体质感变化 -->
+                <Rectangle x:Name="FlowRect" Fill="{DynamicResource Sweep.Brush}"
+                           HorizontalAlignment="Left" VerticalAlignment="Stretch"
+                           Visibility="Collapsed" Opacity="0.5">
+                    <Rectangle.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#00000000" Offset="0"/>
+                            <GradientStop Color="#FFFFFFFF" Offset="0.35"/>
+                            <GradientStop Color="#66FFFFFF" Offset="0.65"/>
+                            <GradientStop Color="#00000000" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.OpacityMask>
+                    <Rectangle.RenderTransform>
+                        <TranslateTransform x:Name="FlowTransform" X="-200"/>
+                    </Rectangle.RenderTransform>
+                </Rectangle>
+                <!-- 星尘：光点由服务按面板尺寸动态布置、错峰明灭 -->
+                <Canvas x:Name="StardustCanvas" Visibility="Collapsed"/>
+            </Grid>
+
             <Grid x:Name="MainContainer" HorizontalAlignment="Left" VerticalAlignment="Top">
                 <Decorator x:Name="CurrentContainer" 
                            HorizontalAlignment="Left" 

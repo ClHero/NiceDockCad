@@ -95,6 +95,53 @@ namespace NiceDockCad.Core.Services
             return (-SweepBarWidth, w + SweepBarWidth);
         }
 
+        #region 主界面背景动画（互斥单选：呼吸光晕 / 极光流带 / 渐变流动 / 星尘闪烁）
+        /// <summary>呼吸光晕 / 渐变流动的单周期时长（秒）。</summary>
+        public const double AmbientSlowSeconds = 4.2;
+
+        /// <summary>极光流带横移一个身位的时长（秒）。</summary>
+        public const double AmbientAuroraSeconds = 5.0;
+
+        /// <summary>星尘单个光点明灭的时长（秒）。</summary>
+        public const double StardustTwinkleSeconds = 2.8;
+
+        /// <summary>星尘光点数量（错峰用）。</summary>
+        public const int StardustCount = 7;
+
+        /// <summary>相邻星尘光点的错峰间隔（秒）。</summary>
+        public const double StardustStaggerSeconds = 0.36;
+
+        /// <summary>极光流带宽度占面板宽度的比例。</summary>
+        public const double AuroraBandRatio = 0.6;
+
+        /// <summary>
+        /// 第 index 个星尘光点在面板内的归一化坐标 (0.1~0.9)。
+        /// 用黄金比小数部分铺开，分布均匀且完全确定 —— 不用随机数，便于单测与视觉回归。
+        /// </summary>
+        public static (double Nx, double Ny) StardustPosition(int index, int count)
+        {
+            int n = count > 0 ? count : StardustCount;
+            int i = index > 0 ? index : 0;
+            double nx = (i * 0.61803398875) % 1.0;
+            double ny = (i * 0.38196601125 + 0.25) % 1.0;
+            return (0.1 + nx * 0.8, 0.1 + ny * 0.8);
+        }
+
+        /// <summary>第 index 个星尘光点的错峰延迟（秒）。</summary>
+        public static double StardustDelay(int index)
+            => (index > 0 ? index : 0) * StardustStaggerSeconds;
+
+        /// <summary>
+        /// 极光流带的 X 起止点：与扫光同理，两端都在裁剪区外，Forever 循环无跳变。
+        /// </summary>
+        public static (double From, double To) AuroraBounds(double hostWidth, double bandWidth)
+        {
+            double w = double.IsFinite(hostWidth) && hostWidth > 0 ? hostWidth : 0;
+            double bw = double.IsFinite(bandWidth) && bandWidth > 0 ? bandWidth : 0;
+            return (-bw, w + bw);
+        }
+        #endregion
+
         /// <summary>
         /// 拖拽补位的「一个身位」步长（纯函数，可单测）。
         /// <para>

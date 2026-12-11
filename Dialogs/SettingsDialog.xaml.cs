@@ -193,8 +193,7 @@ namespace NiceDockCad.Dialogs
                 AlwaysOnTopCheck.IsChecked = _config.AlwaysOnTop;
                 UseNativeMenuCheck.IsChecked = _config.UseNativeContextMenu;
                 AnimationsCheck.IsChecked = _config.EnableAnimations;
-                SweepCheck.IsChecked = _config.EnableDockSweep;
-                PageTransitionCheck.IsChecked = _config.EnablePageTransition;
+                SetAnimationKindRadio(_config.ActiveDockAnimation);
                 UpdateAnimationSubControls();
 
                 // 全局热键：按钮初始显示当前组合
@@ -291,10 +290,11 @@ namespace NiceDockCad.Dialogs
             UseNativeMenuCheck.Unchecked += (_, _) => SetUseNativeMenu(false);
             AnimationsCheck.Checked += (_, _) => SetAnimations(true);
             AnimationsCheck.Unchecked += (_, _) => SetAnimations(false);
-            SweepCheck.Checked += (_, _) => SetDockSweep(true);
-            SweepCheck.Unchecked += (_, _) => SetDockSweep(false);
-            PageTransitionCheck.Checked += (_, _) => SetPageTransition(true);
-            PageTransitionCheck.Unchecked += (_, _) => SetPageTransition(false);
+            AnimSweep.Checked += (_, _) => SetAnimationKind(DockAnimationKind.Sweep);
+            AnimBreathingGlow.Checked += (_, _) => SetAnimationKind(DockAnimationKind.BreathingGlow);
+            AnimAurora.Checked += (_, _) => SetAnimationKind(DockAnimationKind.Aurora);
+            AnimFlowingGradient.Checked += (_, _) => SetAnimationKind(DockAnimationKind.FlowingGradient);
+            AnimStardust.Checked += (_, _) => SetAnimationKind(DockAnimationKind.Stardust);
             AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
             AutoStartCheck.Unchecked += (_, _) => ApplyAutoStart(false);
 
@@ -336,8 +336,8 @@ namespace NiceDockCad.Dialogs
         }
 
         /// <summary>
-        /// 动画总开关：关闭只影响过渡过程（瞬时生效），不改交互本身。
-        /// 子开关保持各自的持久化值，仅界面禁用；重新打开总开关时原选择自动恢复。
+        /// 主界面背景动画开关：只管背景光效开/关，不影响恒开的其它动画。
+        /// 关闭时仅禁用单选组，选择值仍保留以便重新打开时恢复。
         /// </summary>
         private void SetAnimations(bool value)
         {
@@ -345,33 +345,32 @@ namespace NiceDockCad.Dialogs
             _config.EnableAnimations = value;
             UpdateAnimationSubControls();
             SaveAndNotify();
-            _logger.Action(LogCategory.Settings, $"界面动画总开关：{(value ? "开" : "关")}");
+            _logger.Action(LogCategory.Settings, $"主界面背景动画：{(value ? "开" : "关")}");
         }
 
-        /// <summary>扫光独立子开关。总开关关闭时 UI 已禁用，值仍保留以便恢复。</summary>
-        private void SetDockSweep(bool value)
+        /// <summary>互斥选择主界面背景动画，选择即时持久化并通知主界面切换。</summary>
+        private void SetAnimationKind(DockAnimationKind kind)
         {
             if (_suppressEvents) return;
-            _config.EnableDockSweep = value;
+            _config.ActiveDockAnimation = kind;
             SaveAndNotify();
-            _logger.Action(LogCategory.Settings, $"主界面扫光：{(value ? "开" : "关")}");
+            _logger.Action(LogCategory.Settings, $"主界面背景动画切换：{kind}");
         }
 
-        /// <summary>总开关关闭时禁用两个动画子开关，避免"勾了却没效果"的错觉。</summary>
+        /// <summary>把枚举值回填到互斥单选组（回调由 _suppressEvents 守卫，不会误存）。</summary>
+        private void SetAnimationKindRadio(DockAnimationKind kind)
+        {
+            AnimSweep.IsChecked = kind == DockAnimationKind.Sweep;
+            AnimBreathingGlow.IsChecked = kind == DockAnimationKind.BreathingGlow;
+            AnimAurora.IsChecked = kind == DockAnimationKind.Aurora;
+            AnimFlowingGradient.IsChecked = kind == DockAnimationKind.FlowingGradient;
+            AnimStardust.IsChecked = kind == DockAnimationKind.Stardust;
+        }
+
+        /// <summary>总开关关闭时禁用互斥单选组，避免"选了却没效果"的错觉。</summary>
         private void UpdateAnimationSubControls()
         {
-            bool enabled = AnimationsCheck.IsChecked == true;
-            SweepCheck.IsEnabled = enabled;
-            PageTransitionCheck.IsEnabled = enabled;
-        }
-
-        /// <summary>切换「页面切换滑动过渡动画」。仅影响后续切换，已打开的 IconPage 无需重建。</summary>
-        private void SetPageTransition(bool value)
-        {
-            if (_suppressEvents) return;
-            _config.EnablePageTransition = value;
-            SaveAndNotify();
-            _logger.Action(LogCategory.Settings, $"页面切换过渡动画：{(value ? "开" : "关")}");
+            AnimationKindPanel.IsEnabled = AnimationsCheck.IsChecked == true;
         }
 
         private void SetMultiMonitor(bool value)

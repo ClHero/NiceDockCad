@@ -165,19 +165,50 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
-        public void AnimationSwitches_DefaultOn_AndCopiedToLive()
+        public void AnimationConfig_DefaultOn_AndCopiedToLive()
         {
             var defaults = new Config.AppConfig();
             Assert.True(defaults.EnableAnimations);
-            Assert.True(defaults.EnableDockSweep);
+            Assert.Equal(Config.DockAnimationKind.Sweep, defaults.ActiveDockAnimation);
 
-            var draft = new Config.AppConfig { EnableAnimations = false, EnableDockSweep = false };
+            var draft = new Config.AppConfig
+            {
+                EnableAnimations = false,
+                ActiveDockAnimation = Config.DockAnimationKind.Stardust
+            };
             var live = new Config.AppConfig();
             live.ApplySettingsFrom(draft);
             Assert.False(live.EnableAnimations);
-            Assert.False(live.EnableDockSweep);
-            // 子开关即使总开关关闭也独立持久化，便于恢复
-            Assert.False(draft.EnableDockSweep);
+            Assert.Equal(Config.DockAnimationKind.Stardust, live.ActiveDockAnimation);
+        }
+
+        [Fact]
+        public void StardustPosition_IsDeterministicAndInsidePanel()
+        {
+            int count = DockMetrics.StardustCount;
+            for (int i = 0; i < count; i++)
+            {
+                var (nx, ny) = DockMetrics.StardustPosition(i, count);
+                Assert.InRange(nx, 0.1, 0.9);
+                Assert.InRange(ny, 0.1, 0.9);
+                Assert.Equal((nx, ny), DockMetrics.StardustPosition(i, count)); // 确定性：无随机数
+            }
+        }
+
+        [Fact]
+        public void StardustDelay_StrictlyIncreases()
+        {
+            Assert.Equal(0, DockMetrics.StardustDelay(0));
+            Assert.True(DockMetrics.StardustDelay(3) > DockMetrics.StardustDelay(2));
+            Assert.Equal(0, DockMetrics.StardustDelay(-1)); // 负索引兜底
+        }
+
+        [Fact]
+        public void AuroraBounds_BothEndsOutsideClip()
+        {
+            var (from, to) = DockMetrics.AuroraBounds(500, 120);
+            Assert.True(from < 0);
+            Assert.True(to > 500);
         }
     }
 }

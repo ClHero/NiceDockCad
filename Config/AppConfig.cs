@@ -175,26 +175,18 @@ namespace NiceDockCad.Config
         public bool UseNativeContextMenu { get; set; } = true;
 
         /// <summary>
-        /// 页面切换时是否使用交叉过渡动画（方案 B：新页从旧页位置滑入、旧页淡出）。
-        /// <para>关闭后退化为原来的「隐藏 → 显示」；方向翻转 / 跨屏 / 超长距离时即使开启
-        /// 也会自动降级为淡入淡出，不会出现弹窗横穿主界面或从另一块屏幕飞入。</para>
-        /// </summary>
-        public bool EnablePageTransition { get; set; } = true;
-
-        /// <summary>
-        /// 动画效果总开关（默认开启）。
-        /// ★ 只控制"是否用动画过渡"，不关闭交互本身：悬停放大、高亮等反馈在关闭后退化为瞬时生效。
-        /// 作为所有动画的唯一上位开关——关闭时扫光 / 入场 / 显隐滑动 / 图标错峰 / 页面过渡全部停用。
-        /// 系统开启「减少动态效果」时不论本开关如何，一律退化为瞬时。
+        /// 主界面背景动画总开关（默认开启）。
+        /// ★ 语义已收缩：仅控制【主界面背景动画】这一组（扫光 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘闪烁）。
+        /// 其余动画（启动入场、显隐滑动、图标错峰、页面切换、按钮悬停缩放）为软件基本效果，恒开、
+        /// 不再受任何软件内开关控制，只尊重 Windows 系统级「减少动态效果」无障碍设置。
         /// </summary>
         public bool EnableAnimations { get; set; } = true;
 
         /// <summary>
-        /// 主界面是否启用原生扫光动画（默认开启）。
-        /// 用 WPF DoubleAnimation 平移一条非交互高光；受 <see cref="EnableAnimations"/> 上位开关与
-        /// 系统「减少动态效果」双重约束。设置对话框已暴露独立子开关，参与 ApplySettingsFrom 复制。
+        /// 当前选中的主界面背景动画（互斥单选）。以【数字】持久化，只能在末尾追加，禁止重排。
+        /// 默认 Sweep=0：旧配置没有本字段时反序列化得到 0，行为与历史一致（仍是扫光）。
         /// </summary>
-        public bool EnableDockSweep { get; set; } = true;
+        public DockAnimationKind ActiveDockAnimation { get; set; } = DockAnimationKind.Sweep;
 
         #region 设置草稿（#18：设置对话框不再直接持有主窗口的配置实例）
 
@@ -240,9 +232,8 @@ namespace NiceDockCad.Config
             PreferredScreenDeviceName = source.PreferredScreenDeviceName;
             AlwaysOnTop = source.AlwaysOnTop;
             UseNativeContextMenu = source.UseNativeContextMenu;
-            EnablePageTransition = source.EnablePageTransition;
             EnableAnimations = source.EnableAnimations;
-            EnableDockSweep = source.EnableDockSweep;
+            ActiveDockAnimation = source.ActiveDockAnimation;
         }
 
         /// <summary>
@@ -265,6 +256,19 @@ namespace NiceDockCad.Config
         Bottom,
         Left,
         Right
+    }
+
+    /// <summary>
+    /// 主界面背景动画类型（互斥单选，同一时刻只播放一种）。
+    /// ★ 以数字持久化，只能在末尾追加新值，禁止重排 / 插入，否则旧配置会被解读成别的动画。
+    /// </summary>
+    public enum DockAnimationKind
+    {
+        Sweep = 0,           // 原生扫光：一条高光从左到右循环
+        BreathingGlow = 1,   // 呼吸光晕：面板中心柔光缓慢明灭
+        Aurora = 2,          // 极光流带：宽而柔的彩色光带横移 + 明灭
+        FlowingGradient = 3, // 渐变流动：底色渐变光斑沿对角线流动
+        Stardust = 4         // 星尘闪烁：几个微光点错峰明灭
     }
 
     /// <summary>

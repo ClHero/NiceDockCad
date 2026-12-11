@@ -509,8 +509,8 @@ namespace NiceDockCad.Core.Helpers
                 // ★ 单框架滑入：留「一页」旧弹窗用于读取位置快照，新页起滑的同一帧由过渡服务
                 //   立即隐藏它（不再淡出，避免两页错开时露出半透明残影）；其余页立即关闭，
                 //   任何时刻最多只有一页可见。
-                // 页面过渡受「总开关 + 子开关」双重约束：任一关闭都退化为隐藏→显示。
-                bool animate = appConfig.EnableAnimations && appConfig.EnablePageTransition;
+                // 页面过渡为基本效果，恒开（方向翻转 / 跨屏 / 超距由过渡服务内部自动降级为淡入淡出）。
+                bool animate = true;
                 IconPage? transitionOut = null;
                 foreach (var other in IconPageRegistry.Shared.Values)
                 {
