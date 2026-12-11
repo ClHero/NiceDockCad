@@ -145,7 +145,40 @@ namespace NiceDockCad.Core.Services
             Apply();
         }
 
-        private void OnHostSizeChanged(object? sender, SizeChangedEventArgs e) => Apply();
+        // ★ 尺寸变化只跟新裁剪，不重建动画：
+        //   启动阶段 SizeToContent 会连发多次 SizeChanged，若每次 StopAll + 重建，
+        //   背景层会在极短时间内「隐藏→显示」多次，肉眼就是启动时闪一下；
+        //   而且重建会把呼吸/流动复位到起点。除星尘（布点依赖尺寸）外，动画本身与尺寸无关。
+        private double _clipWidth = double.NaN;
+        private double _clipHeight = double.NaN;
+
+        private void OnHostSizeChanged(object? sender, SizeChangedEventArgs e)
+        {
+            if (_host == null) return;
+            UpdateHostClip();
+
+            // 星尘的位置是绝对坐标，尺寸变了必须重新布点，否则会挤在角落。
+            if (_applied && _enabled && _kind == DockAnimationKind.Stardust && AnimationGate.ShouldAnimate)
+            {
+                StopAll();
+                StartStardust(_host.ActualWidth, _host.ActualHeight);
+                SyncClockState();
+            }
+        }
+
+        private void UpdateHostClip()
+        {
+            if (_host == null) return;
+            double w = _host.ActualWidth;
+            double h = _host.ActualHeight;
+            if (_clipWidth.Equals(w) && _clipHeight.Equals(h)) return;
+            _clipWidth = w;
+            _clipHeight = h;
+            // 圆角 Clip：防止背景动画从外壳四角冒出（Border 的 CornerRadius 不裁剪子元素）。
+            _host.Clip = w > 0 && h > 0
+                ? new RectangleGeometry(new Rect(0, 0, w, h), DockMetrics.ShellCornerRadius, DockMetrics.ShellCornerRadius)
+                : null;
+        }
 
         private void Apply()
         {
@@ -154,10 +187,8 @@ namespace NiceDockCad.Core.Services
 
             double w = _host.ActualWidth;
             double h = _host.ActualHeight;
-            // 圆角 Clip：防止背景动画从外壳四角冒出（Border 的 CornerRadius 不裁剪子元素）。
-            _host.Clip = w > 0 && h > 0
-                ? new RectangleGeometry(new Rect(0, 0, w, h), DockMetrics.ShellCornerRadius, DockMetrics.ShellCornerRadius)
-                : null;
+
+            UpdateHostClip();
 
             // 停掉所有旧动画（无论接下来是否启用，都先归位，杜绝叠加）
             StopAll();

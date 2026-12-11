@@ -73,17 +73,35 @@ namespace NiceDockCad.Core.Services
             Apply();
         }
 
-        private void OnHostSizeChanged(object? sender, SizeChangedEventArgs e) => Apply();
+        // ★ 尺寸变化只跟新裁剪，不重建动画：启动阶段 SizeChanged 会连发多次，
+        //   每次重建都会把光条复位到起点，视觉上就是闪一下。
+        private double _clipWidth = double.NaN;
+        private double _clipHeight = double.NaN;
+
+        private void OnHostSizeChanged(object? sender, SizeChangedEventArgs e)
+        {
+            if (_host == null) return;
+            double w = _host.ActualWidth;
+            double h = _host.ActualHeight;
+            if (_clipWidth.Equals(w) && _clipHeight.Equals(h)) return;
+            _clipWidth = w;
+            _clipHeight = h;
+            _host.Clip = w > 0 && h > 0
+                ? new RectangleGeometry(new Rect(0, 0, w, h), DockMetrics.ShellCornerRadius, DockMetrics.ShellCornerRadius)
+                : null;
+        }
 
         private void Apply()
         {
             if (_host == null || _bar == null || _transform == null) return;
             _applied = true;
 
-            // Border 的 CornerRadius 不会裁剪子元素：必须显式给圆角矩形 Clip，
-            // 否则光条会从外壳四角冒出去。
             double w = _host.ActualWidth;
             double h = _host.ActualHeight;
+            _clipWidth = w;
+            _clipHeight = h;
+            // Border 的 CornerRadius 不会裁剪子元素：必须显式给圆角矩形 Clip，
+            // 否则光条会从外壳四角冒出去。
             _host.Clip = w > 0 && h > 0
                 ? new RectangleGeometry(new Rect(0, 0, w, h), DockMetrics.ShellCornerRadius, DockMetrics.ShellCornerRadius)
                 : null;

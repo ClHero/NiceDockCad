@@ -13,8 +13,10 @@ namespace NiceDockCad.Core.Services
     /// </para>
     /// <para>
     /// ★ 多原因模型：暂停是「任一原因成立即暂停，全部解除才恢复」。
-    ///   各调用方只负责自己那一个原因，互不覆盖（例如图标页关闭时鼠标仍不在 dock 上，就不能恢复）。
+    ///   各调用方只负责自己那一个原因，互不覆盖。
     /// </para>
+    /// <para>★ 刻意【不】因为图标页弹窗打开而暂停：弹窗浮在 dock 上方，dock 仍然可见，
+    ///   暂停会让人看到"鼠标一碰就定格"。停帧只由「鼠标真的离开」和「主界面隐藏」触发。</para>
     /// <para>★ 停的是时钟而不是动画：<c>ClockController.Pause/Resume</c> 保留当前进度，
     ///   恢复时从原位置继续，不会跳回起点。</para>
     /// </summary>
@@ -22,9 +24,6 @@ namespace NiceDockCad.Core.Services
     {
         /// <summary>鼠标离开主界面超过宽限期。</summary>
         public const string PointerAway = "pointer-away";
-
-        /// <summary>有图标页弹窗打开（背景已被遮挡，画它没意义）。</summary>
-        public const string PageOpen = "page-open";
 
         /// <summary>主界面处于隐藏状态。</summary>
         public const string Hidden = "hidden";
@@ -46,31 +45,6 @@ namespace NiceDockCad.Core.Services
                                   : _reasons.Remove(reason);
             if (!changed) return;
             Changed?.Invoke();
-        }
-
-        /// <summary>
-        /// 引用计数式登记：图标页可能同时存在两个实例（旧页淡出 + 新页淡入），
-        /// 用计数才不会因为旧页关闭而把新页仍在需要的暂停提前解除。
-        /// </summary>
-        public static void Add(string reason)
-        {
-            _reasons[reason] = _reasons.TryGetValue(reason, out int n) ? n + 1 : 1;
-            if (_reasons[reason] == 1) Changed?.Invoke();
-        }
-
-        /// <summary>引用计数式解除；计数减到 0 才真正解除该原因。</summary>
-        public static void Remove(string reason)
-        {
-            if (!_reasons.TryGetValue(reason, out int n)) return;
-            if (n <= 1)
-            {
-                _reasons.Remove(reason);
-                Changed?.Invoke();
-            }
-            else
-            {
-                _reasons[reason] = n - 1;
-            }
         }
 
         /// <summary>清空所有原因（退出 / 重置用），保证下次启动从"运行"状态开始。</summary>

@@ -321,10 +321,6 @@ namespace NiceDockCad.UI
                 // 4. ★ 句柄此时已就绪，重新应用表面以启用亚克力（构造期只能先上实色底）
                 //    必须放在 SetupFileDropSupport 之后：两者取的是同一个 HwndSource
                 ApplySkinBackground();
-
-                // 5. ★ 弹窗盖住了主界面，主界面的常驻背景动画没有可见意义，停表省 CPU。
-                //    用计数登记：过渡期间新页与旧页可能同时存在，旧页关闭不会误解除。
-                BackgroundAnimationPause.Add(BackgroundAnimationPause.PageOpen);
             };
 
             // Closed事件：清理 Win32 文件拖放注册 + 取消重命名 + 卸载键盘钩子
@@ -333,9 +329,6 @@ namespace NiceDockCad.UI
                 // Popup 的 Closed 可能异步到达；若期间该缓存实例已被重新打开，
                 // 这里绝不能卸掉刚装好的钩子 / 覆盖新页的过渡视觉。
                 if (IsOpen) return;
-
-                // 与 Opened 里的计数登记配对；只有计数归零才恢复主界面背景动画。
-                BackgroundAnimationPause.Remove(BackgroundAnimationPause.PageOpen);
 
                 // ★ 过渡动画的兜底：Popup 被其它路径关掉时不会有 Completed 收尾，
                 //   清残留以免下次复用这个缓存实例时半透明 / 位置停在旧页处。

@@ -306,10 +306,6 @@ namespace NiceDockCad.Core.Helpers
                 ClipToBounds = true
             };
 
-            // ★ 位图缓存：内容层尺寸固定、内容不逐帧变化，悬停缩放 / 入场 / 拖拽时
-            //   直接复用这张位图，省掉每帧的圆角裁剪与图标降采样。
-            NiceDockCad.UI.Helpers.UIRenderHelper.EnableBitmapCache(contentBorder);
-
             var btn = new Button
             {
                 Width = btnSize,
