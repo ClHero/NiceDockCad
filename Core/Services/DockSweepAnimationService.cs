@@ -106,8 +106,9 @@ namespace NiceDockCad.Core.Services
                 ? new RectangleGeometry(new Rect(0, 0, w, h), DockMetrics.ShellCornerRadius, DockMetrics.ShellCornerRadius)
                 : null;
 
-            // 配置关闭，或系统开启「减少动态效果」：停表并移到视野外。
-            if (!_enabled || !AnimationGate.ShouldAnimate)
+            // 配置关闭 / 系统「减少动态效果」/ 空闲停帧：停表并把光条移出视野。
+            // ★ 空闲时不是把时钟 Pause 住，而是彻底移除动画（原因见 DockAmbientAnimationService.SyncClockState）。
+            if (!_enabled || !AnimationGate.ShouldAnimate || BackgroundAnimationPause.IsPaused)
             {
                 ClearClocks();
                 _transform.BeginAnimation(TranslateTransform.XProperty, null);
@@ -136,33 +137,30 @@ namespace NiceDockCad.Core.Services
                         RepeatBehavior = RepeatBehavior.Forever
                     }).CreateClock();
             _brushTransform?.ApplyAnimationClock(TranslateTransform.XProperty, _colorClock);
-
-            // 新建的时钟一定处于运行态，按当前门状态校正一次。
-            SyncClockState();
         }
 
-        /// <summary>按暂停门状态 Pause / Resume 时钟。进度保留，恢复时从原位置继续。</summary>
+        /// <summary>
+        /// 暂停门变化：停帧 = 移除动画并移出视野，恢复 = 重新 Apply。
+        /// <para>★ 保留已 Pause 的动画层会让分层窗口周期性闪一下（实测帧差 37 vs 静止 0），
+        ///   所以这里不用 ClockController.Pause。</para>
+        /// </summary>
         private void SyncClockState()
         {
-            PauseOrResume(_moveClock);
-            PauseOrResume(_colorClock);
-        }
-
-        private static void PauseOrResume(AnimationClock? clock)
-        {
-            if (clock == null) return;
-            try
+            if (BackgroundAnimationPause.IsPaused)
             {
-                var controller = clock.Controller;
-                if (controller == null) return;
-                if (BackgroundAnimationPause.IsPaused)
-                    controller.Pause();
-                else
-                    controller.Resume();
+                if (_transform == null) return;
+                ClearClocks();
+                _transform.BeginAnimation(TranslateTransform.XProperty, null);
+                _transform.X = -DockMetrics.SweepBarWidth;
+                if (_brushTransform != null)
+                {
+                    _brushTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                    _brushTransform.X = 0;
+                }
             }
-            catch (InvalidOperationException)
+            else
             {
-                // 时钟已被替换 / 已结束：忽略即可，下一次 Apply 会重建。
+                Apply();
             }
         }
 

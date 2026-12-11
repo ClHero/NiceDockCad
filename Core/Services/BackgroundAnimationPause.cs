@@ -17,8 +17,11 @@ namespace NiceDockCad.Core.Services
     /// </para>
     /// <para>★ 刻意【不】因为图标页弹窗打开而暂停：弹窗浮在 dock 上方，dock 仍然可见，
     ///   暂停会让人看到"鼠标一碰就定格"。停帧只由「鼠标真的离开」和「主界面隐藏」触发。</para>
-    /// <para>★ 停的是时钟而不是动画：<c>ClockController.Pause/Resume</c> 保留当前进度，
-    ///   恢复时从原位置继续，不会跳回起点。</para>
+    /// <para>★ 停的方式是「彻底撤掉动画并隐藏图层」，不是把时钟 Pause 住：
+    ///   分层窗口（AllowsTransparency）里保留一个已暂停的透明动画层，DWM 会周期性丢帧，
+    ///   实测背景每 ~300ms 闪一下（帧差 37，静止应为 0）。</para>
+    /// <para>★ 判定"鼠标还在不在"必须用光标坐标，不能用 MouseEnter/IsMouseOver：
+    ///   dock 空白区域不可命中，事件根本不会来。</para>
     /// </summary>
     public static class BackgroundAnimationPause
     {

@@ -108,30 +108,41 @@ namespace NiceDockCad.Core.Services
             _clocks.Add(clock);
         }
 
-        /// <summary>按暂停门状态 Pause / Resume 所有时钟；顺带清掉已停止的时钟。</summary>
+        /// <summary>
+        /// 暂停门变化：**停掉整个动画层**，而不是把时钟 Pause 住。
+        /// <para>★ 实测结论（踩过坑）：在 <c>AllowsTransparency=True</c> 的分层窗口里，
+        ///   保留一个已 Pause 的透明动画层，DWM 合成会周期性把这一层"丢一帧"，
+        ///   表现为背景每 ~300ms 闪一下（帧差 37 vs 静止 0）。直接移除动画、隐藏图层就完全没有该现象。</para>
+        /// <para>★ 代价：恢复时动画从起点重来。用户此时才刚把鼠标移回 dock，看不出相位差。</para>
+        /// </summary>
         private void SyncClockState()
         {
-            bool paused = BackgroundAnimationPause.IsPaused;
-            for (int i = _clocks.Count - 1; i >= 0; i--)
+            if (BackgroundAnimationPause.IsPaused)
             {
-                var clock = _clocks[i];
-                try
-                {
-                    var controller = clock.Controller;
-                    if (controller == null)
-                    {
-                        _clocks.RemoveAt(i);
-                        continue;
-                    }
-                    if (paused) controller.Pause();
-                    else controller.Resume();
-                }
-                catch (InvalidOperationException)
-                {
-                    // 时钟已结束或被替换：从跟踪表移除即可。
-                    _clocks.RemoveAt(i);
-                }
+                StopAll();
             }
+            else
+            {
+                Apply();
+                FadeInAfterResume();
+            }
+        }
+
+        /// <summary>
+        /// 恢复时用 180ms 淡入，遮掉"图层从无到有"的那一下突兀变化（实测会有一帧帧差 37 的跳变）。
+        /// </summary>
+        private void FadeInAfterResume()
+        {
+            if (_host == null || !AnimationGate.ShouldAnimate) return;
+
+            // 基值保持 1（动画结束回落到基值），动画本身只是 0 → 1 的一次性过渡。
+            _host.BeginAnimation(UIElement.OpacityProperty, null);
+            _host.Opacity = 1;
+            _host.BeginAnimation(UIElement.OpacityProperty,
+                AnimationFrameRate.Apply(new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.18))
+                {
+                    FillBehavior = FillBehavior.Stop
+                }));
         }
 
         /// <summary>
@@ -196,6 +207,10 @@ namespace NiceDockCad.Core.Services
             if (!_enabled || !AnimationGate.ShouldAnimate)
                 return;
 
+            // ★ 空闲停帧期间不建动画：恢复时 SyncClockState 会再调一次 Apply。
+            if (BackgroundAnimationPause.IsPaused)
+                return;
+
             switch (_kind)
             {
                 case DockAnimationKind.BreathingGlow:
@@ -212,9 +227,6 @@ namespace NiceDockCad.Core.Services
                     break;
                 // Sweep 由 DockSweepAnimationService 负责，这里保持全部隐藏
             }
-
-            // 新时钟默认运行，若此刻处于暂停门内（如设置页打开时切了动画）立即停住。
-            SyncClockState();
         }
 
         #region 呼吸光晕

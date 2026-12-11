@@ -891,5 +891,6 @@ namespace NiceDockCad.Core.Helpers
         public const string CFSTR_SHELLDROPHANDLER = "Shell DropHandler";
 
         #endregion
+
     }
 }

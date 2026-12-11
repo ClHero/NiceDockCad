@@ -46,10 +46,13 @@ namespace NiceDockCad
         private readonly DockVisibilityAnimationService _visibilityService = new();
 
         /// <summary>
-        /// 鼠标离开主界面的宽限计时器：超时后暂停背景动画，把常驻逐帧循环压成 0 帧。
-        /// 只做停表，不改画面，用户看不出跳变；鼠标一回来立即从原相位继续。
+        /// 光标探针：每 400ms 用屏幕坐标判断指针是否还在 dock / 图标页范围内。
+        /// 不用 MouseEnter/MouseLeave —— dock 空白处不可命中，事件不会来。
         /// </summary>
-        private DispatcherTimer? _pointerAwayTimer;
+        private DispatcherTimer? _pointerProbeTimer;
+
+        /// <summary>指针开始"在 dock 之外"的时间；回到范围内即清空。</summary>
+        private DateTime? _pointerOutsideSince;
 
         /// <summary>背景动画开关便捷读取点：仅控制主界面背景动画，其它动画恒开。</summary>
         private bool AnimationsEnabled => _appConfig.EnableAnimations;
@@ -273,47 +276,100 @@ namespace NiceDockCad
         }
 
         /// <summary>
-        /// 把「什么时候该停背景动画」接上：鼠标离开主界面超时、主界面被隐藏。
-        /// <para>★ 图标页打开由 <see cref="UI.IconPage"/> 自己在 Opened / Closed 里设置
-        /// <see cref="BackgroundAnimationPause.PageOpen"/>，因为弹窗生命周期不经过主窗口。</para>
-        /// <para>★ 只在主界面外壳上挂鼠标事件：图标按钮的 MouseEnter 会冒泡到 GlassBorder，
-        /// 因此悬停图标时仍在"鼠标在主界面内"，不会误停。</para>
+        /// 把「什么时候该停背景动画」接上：鼠标离开、主界面被隐藏。
+        /// <para>★ 为什么用光标坐标轮询而不是 MouseEnter/MouseLeave：
+        ///   dock 的空白区域不是可命中元素（外壳背景透明），指针从按钮移到按钮之间的空隙时
+        ///   <c>IsMouseOver</c> 会变 false、事件根本不来——实测把指针放在 dock 空白处 8 秒，
+        ///   一个鼠标事件都没有，于是"离开 5 秒"的计时器永远在跑，动画被误停。</para>
+        /// <para>★ 判定范围取「dock 窗口矩形 ∪ 所有打开的图标页矩形」，用屏幕物理像素比较，
+        ///   与命中测试无关，按钮之间、padding 上、弹窗里都算"还在用"。</para>
         /// </summary>
         private void AttachBackgroundPauseTriggers()
         {
-            GlassBorder.MouseEnter += (_, _) =>
+            _pointerProbeTimer = new DispatcherTimer(DispatcherPriority.Background)
             {
-                _pointerAwayTimer?.Stop();
-                BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, false);
+                Interval = TimeSpan.FromMilliseconds(400)
             };
-            GlassBorder.MouseLeave += (_, _) => StartPointerAwayTimer();
+            _pointerProbeTimer.Tick += (_, _) => ProbePointer();
+            _pointerProbeTimer.Start();
+
             IsVisibleChanged += (_, _) =>
                 BackgroundAnimationPause.Set(BackgroundAnimationPause.Hidden, !IsVisible);
 
-            // ★ 启动时鼠标通常不在 dock 上，不会收到 MouseLeave，必须主动判一次，
-            //   否则背景动画会一直跑（实测就是这么漏掉的）。
-            if (!GlassBorder.IsMouseOver)
+            // 启动时立刻判一次：鼠标通常不在 dock 上，这一判直接把动画停在起点。
+            ProbePointer();
+        }
+
+        /// <summary>每 400ms 判一次指针是否还在 dock / 图标页范围内，按停留时长决定停帧。</summary>
+        private void ProbePointer()
+        {
+            if (!IsVisible)
+            {
+                // 窗口隐藏时由 Hidden 原因停帧，指针原因不参与，避免恢复显示时误停。
+                _pointerOutsideSince = null;
+                BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, false);
+                return;
+            }
+
+            if (IsPointerOverDockOrPage())
+            {
+                _pointerOutsideSince = null;
+                BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, false);
+                return;
+            }
+
+            _pointerOutsideSince ??= DateTime.UtcNow;
+            if ((DateTime.UtcNow - _pointerOutsideSince.Value).TotalSeconds
+                >= DockMetrics.BackgroundPauseDelaySeconds)
                 BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, true);
         }
 
-        /// <summary>鼠标离开后延迟再停，避免"移开一眼又回来"时看到画面定格。</summary>
-        private void StartPointerAwayTimer()
+        /// <summary>指针是否落在主界面或任一打开的图标页里（屏幕物理像素）。</summary>
+        private bool IsPointerOverDockOrPage()
         {
-            _pointerAwayTimer ??= new DispatcherTimer(DispatcherPriority.Background)
+            if (!NativeMethods.GetCursorPos(out var pt))
+                return true;   // 取不到光标位置时按"在里面"处理，绝不误停
+
+            var cursor = new Point(pt.x, pt.y);
+
+            if (TryGetScreenBounds(GlassBorder, out var dockBounds) && dockBounds.Contains(cursor))
+                return true;
+
+            foreach (var page in IconPageRegistry.Shared.Values)
             {
-                Interval = TimeSpan.FromSeconds(DockMetrics.BackgroundPauseDelaySeconds)
-            };
-            _pointerAwayTimer.Stop();
-            _pointerAwayTimer.Tick += OnPointerAwayTimeout;
-            _pointerAwayTimer.Start();
+                if (!page.IsOpen || page.IsDisposed) continue;
+                if (page.Child is FrameworkElement child
+                    && TryGetScreenBounds(child, out var pageBounds)
+                    && pageBounds.Contains(cursor))
+                    return true;
+            }
+
+            return false;
         }
 
-        private void OnPointerAwayTimeout(object? sender, EventArgs e)
+        /// <summary>
+        /// 取元素在屏幕上的物理像素矩形。<c>PointToScreen</c> 返回的就是物理像素，
+        /// 与 <c>GetCursorPos</c> 同一坐标系，跨 DPI / 多屏都不用换算。
+        /// </summary>
+        private static bool TryGetScreenBounds(FrameworkElement element, out Rect bounds)
         {
-            _pointerAwayTimer?.Stop();
-            if (_pointerAwayTimer != null)
-                _pointerAwayTimer.Tick -= OnPointerAwayTimeout;
-            BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, true);
+            bounds = Rect.Empty;
+            if (element == null || !element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+                return false;
+
+            try
+            {
+                var topLeft = element.PointToScreen(new Point(0, 0));
+                var bottomRight = element.PointToScreen(
+                    new Point(element.ActualWidth, element.ActualHeight));
+                bounds = new Rect(topLeft, bottomRight);
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                // 元素尚未接入呈现源（未 Loaded / 已关闭）：当作不在范围内。
+                return false;
+            }
         }
 
         /// <summary>
