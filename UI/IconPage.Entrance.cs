@@ -10,9 +10,10 @@ namespace NiceDockCad.UI
     /// <summary>
     /// IconPage 分部：图标网格的错峰入场（淡入 + 从下方浮入）。
     /// <para>
-    /// ★ 只在【打开弹窗】时播放一次，不在刷新 / 拖拽排序 / 文件夹变更重建时重播 —— 
-    ///   否则用户拖一下图标就满屏重新闪一遍，非常吵。用 <see cref="_entrancePending"/> 做一次性闸门：
-    ///   Opened 时置位，首次渲染完成或缓存秒开时消费并清零。
+    /// ★ 只在【该页面第一次展现】时播放一次，之后再次打开都不播 —— 避免每次进入都满屏闪一遍造成视觉疲劳。
+    ///   两级闸门：<see cref="_entrancePending"/> 管本次打开是否已排队，<see cref="_entrancePlayed"/>
+    ///   管这个页面实例在本次会话里是否已经消费过入场机会（消费后不再置位 pending）。
+    ///   刷新 / 拖拽排序 / 文件夹变更重建同样不会重播。
     /// </para>
     /// <para>
     /// ★ 绝不动按钮自己的 RenderTransform 引用：图标拖拽服务在 Loaded 时会把 RenderTransform
@@ -24,22 +25,34 @@ namespace NiceDockCad.UI
     public partial class IconPage
     {
         private bool _entrancePending;
+        /// <summary>本页面实例在本次会话里是否已经消费过入场机会；消费后不再重播。</summary>
+        private bool _entrancePlayed;
 
-        /// <summary>Opened 时调用：标记本次打开需要播放入场。</summary>
+        /// <summary>
+        /// Opened 时调用：只有该页面从未播放过入场，才标记本次打开需要播放。
+        /// 已经播放过（或已在首次展现时消费过机会）则直接忽略，后续打开不再有动画。
+        /// </summary>
         internal void RequestIconEntrance()
         {
+            if (_entrancePlayed) return;
             _entrancePending = true;
         }
 
         /// <summary>
-        /// 图标就绪后调用：若本次打开尚未播放，则错峰入场并清零闸门。
-        /// 关闭总开关 / 系统「减少动态效果」时直接消费闸门、保持正常显示。
+        /// 图标就绪后调用：若本次打开尚未消费入场机会，则错峰入场并清零闸门。
+        /// 关闭总开关 / 系统「减少动态效果」时同样消费掉机会（不播放但保持正常显示），
+        /// 这样首次展现机会只用一次，之后不会再尝试。
         /// </summary>
         internal void PlayIconEntranceIfNeeded()
         {
             if (!_entrancePending) return;
             _entrancePending = false;
             if (_disposed || !IsOpen) return;
+
+            // ★ 首次真正展现即消费掉入场机会：无论本次是否因开关关闭而跳过动画，
+            //   之后再次打开都不再播放。
+            _entrancePlayed = true;
+
             if (_appConfig == null || !_appConfig.EnableAnimations || !SystemParameters.ClientAreaAnimation)
                 return;
 
