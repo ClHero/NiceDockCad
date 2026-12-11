@@ -200,6 +200,54 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
+        /// 把 System.Drawing.Icon 光栅化为独立的、已冻结的 WPF 位图。
+        /// <para>
+        /// ★ 为什么不用 <c>Imaging.CreateBitmapSourceFromHIcon</c>：它返回的是包装 HICON 句柄的
+        /// InteropBitmap，像素是【延迟读取】的，且可能绑定到创建线程的 Dispatcher。后台 MTA 线程
+        /// （图标预提取）上偶发读不到正确像素 → 缓存住一块全白位图，之后每次显示都是白图标；
+        /// 而刷新走 UI 线程同步提取却正常 —— 这正是「刷新恢复、隐藏再显示又变白」的根因。
+        /// </para>
+        /// <para>
+        /// 改用 <c>Icon.ToBitmap()</c>（纯 GDI+ 光栅化，与 STA/MTA 无关）+ LockBits/Marshal.Copy
+        /// 读像素 + WriteableBitmap，彻底脱离 HICON 句柄与 Dispatcher，后台/UI 两条路径结果一致。
+        /// </para>
+        /// </summary>
+        private static BitmapSource? RasterizeIcon(Icon icon)
+        {
+            try
+            {
+                using var bmp = icon.ToBitmap();
+                var rect = new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height);
+                var data = bmp.LockBits(rect,
+                    System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                    System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                try
+                {
+                    int stride = data.Stride;
+                    var pixels = new byte[stride * bmp.Height];
+                    Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+
+                    var frozen = new WriteableBitmap(
+                        bmp.Width, bmp.Height, 96, 96,
+                        System.Windows.Media.PixelFormats.Bgra32, null);
+                    frozen.WritePixels(
+                        new Int32Rect(0, 0, bmp.Width, bmp.Height), pixels, stride, 0);
+                    frozen.Freeze();
+                    return frozen;
+                }
+                finally
+                {
+                    bmp.UnlockBits(data);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ShellItemService] 图标光栅化失败：{ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
         /// 后台预提取专用：只走线程友好的 SHGetFileInfo，避开需要 STA 单元的接口，
         /// 并把结果冻结，使其能在后台线程创建、UI 线程直接贴现。
         /// <para>供 <c>IconBitmapPrefetchService</c> 在 Task.Run 中并行调用；
@@ -361,15 +409,13 @@ namespace NiceDockCad.Core.Services
 
                 try
                 {
-                    // Icon → BitmapSource。★ 必须在句柄有效时完成像素深拷贝：
-                    // CreateBitmapSourceFromHIcon 只包装 HICON，句柄销毁后缓存复用会变白。
+                    // Icon → 独立冻结位图。★ 必须在句柄有效时光栅化出像素：
+                    // 用 GDI+ ToBitmap 而非 Imaging.CreateBitmapSourceFromHIcon（后者包装 HICON、
+                    // 延迟解码绑 Dispatcher，后台线程会偶发全白并缓存）。句柄在 finally 销毁，
+                    // 像素已拷入 WriteableBitmap，不再依赖原生资源。
                     using (Icon icon = Icon.FromHandle(shfi.hIcon))
                     {
-                        var wrapped = Imaging.CreateBitmapSourceFromHIcon(
-                            icon.Handle,
-                            Int32Rect.Empty,
-                            BitmapSizeOptions.FromEmptyOptions());
-                        return CloneToFrozenBitmap(wrapped);
+                        return RasterizeIcon(icon);
                     }
                 }
                 finally

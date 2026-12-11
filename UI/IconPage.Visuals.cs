@@ -238,6 +238,11 @@ namespace NiceDockCad.UI
             if (imageSource == null && !string.IsNullOrEmpty(icon.FilePath))
             {
                 imageSource = ShellItemService.Instance.GetIcon(icon.FilePath, (int)(DefaultIconSize * _scale));
+                // ★ 双保险：UI 线程把提取到的好位图写回缓存。两条提取路径（GDI+ 光栅化的
+                //   SHGetFileInfo / 已深拷贝的 ImageFactory）返回的都是冻结位图，可安全跨线程复用。
+                //   写回后后续显示直接贴现成位图，不再依赖后台预提取的时机，避免任何竞态窗口。
+                if (imageSource != null && imageSource.IsFrozen)
+                    icon.IconBitmap = imageSource;
             }
 
             // 如果获取失败，使用占位图标
