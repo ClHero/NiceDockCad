@@ -324,7 +324,7 @@ namespace NiceDockCad
                 // 同一时刻只启用用户选中的那一种。必须在 ApplyAppearance 之后：画刷由换肤派生。
                 _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
                 _ambientService.Attach(AmbientHost, GlowRect, AuroraRect, FlowRect,
-                    StardustCanvas, AuroraTransform, FlowTransform);
+                    StardustCanvas, AuroraBrushTransform, FlowBrushTransform);
                 ApplyDockBackgroundAnimation();
 
                 // 显隐滑入滑出 / 启动入场为基本效果，恒开（仍尊重系统「减少动态效果」）。

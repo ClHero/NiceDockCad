@@ -15,10 +15,13 @@ namespace NiceDockCad.Core.Services
     ///   保证任一时刻最多只有一种背景动画在跑（互斥单选）。
     /// </para>
     /// ★ 安全铁律（踩过坑）：
-    ///   1. 只动 <see cref="UIElement.Opacity"/> / <see cref="UIElement.RenderTransform"/>，不碰布局；
-    ///   2. 所有层都在 MainContainer 下方且 IsHitTestVisible=False，绝不参与按钮命中；
-    ///   3. 每个 host 尺寸变化时重设圆角 Clip，动画不从外壳四角冒出；
-    ///   4. 关闭 / 切换时先停表再复位，系统开启「减少动态效果」时全部停表隐藏。
+    ///   1. 只动 <see cref="UIElement.Opacity"/> / <see cref="Brush.RelativeTransform"/>，不碰布局；
+    ///   2. ★ 绝不设置动画矩形的 Width —— 窗口是 SizeToContent，超宽子元素会把窗口撑大，
+    ///      且 ActualWidth 变大 → SizeChanged → 再设更宽的 Width，形成正反馈直到撞到屏幕边界
+    ///      （渐变流动曾因此把面板撑到双屏宽）。所有矩形在 XAML 里一律 Stretch 铺满面板；
+    ///   3. 所有层都在 MainContainer 下方且 IsHitTestVisible=False，绝不参与按钮命中；
+    ///   4. 每个 host 尺寸变化时重设圆角 Clip，动画不从外壳四角冒出；
+    ///   5. 关闭 / 切换时先停表再复位，系统开启「减少动态效果」时全部停表隐藏。
     /// </para>
     /// </summary>
     public sealed class DockAmbientAnimationService : IDisposable
@@ -29,8 +32,10 @@ namespace NiceDockCad.Core.Services
         private UIElement? _aurora;                  // 极光流带
         private UIElement? _flow;                    // 渐变流动
         private Canvas? _stardust;                   // 星尘容器
-        private TranslateTransform? _auroraTransform;
-        private TranslateTransform? _flowTransform;
+        // ★ 动的是画刷的相对平移，不是元素的 RenderTransform：
+        //   平移一个相对单位 = 一个渐变周期，配合 SpreadMethod=Repeat 首尾同色实现无缝循环。
+        private TranslateTransform? _auroraBrushTransform;
+        private TranslateTransform? _flowBrushTransform;
 
         private DockAnimationKind _kind = DockAnimationKind.Sweep;
         private bool _enabled;
@@ -43,16 +48,16 @@ namespace NiceDockCad.Core.Services
             UIElement aurora,
             UIElement flow,
             Canvas stardust,
-            TranslateTransform auroraTransform,
-            TranslateTransform flowTransform)
+            TranslateTransform auroraBrushTransform,
+            TranslateTransform flowBrushTransform)
         {
             _host = host;
             _glow = glow;
             _aurora = aurora;
             _flow = flow;
             _stardust = stardust;
-            _auroraTransform = auroraTransform;
-            _flowTransform = flowTransform;
+            _auroraBrushTransform = auroraBrushTransform;
+            _flowBrushTransform = flowBrushTransform;
             _host.SizeChanged += OnHostSizeChanged;
         }
 
@@ -76,6 +81,7 @@ namespace NiceDockCad.Core.Services
 
             double w = _host.ActualWidth;
             double h = _host.ActualHeight;
+            // 圆角 Clip：防止背景动画从外壳四角冒出（Border 的 CornerRadius 不裁剪子元素）。
             _host.Clip = w > 0 && h > 0
                 ? new RectangleGeometry(new Rect(0, 0, w, h), DockMetrics.ShellCornerRadius, DockMetrics.ShellCornerRadius)
                 : null;
@@ -92,10 +98,10 @@ namespace NiceDockCad.Core.Services
                     StartGlow();
                     break;
                 case DockAnimationKind.Aurora:
-                    StartAurora(w);
+                    StartAurora();
                     break;
                 case DockAnimationKind.FlowingGradient:
-                    StartFlow(w);
+                    StartFlow();
                     break;
                 case DockAnimationKind.Stardust:
                     StartStardust(w, h);
@@ -109,7 +115,9 @@ namespace NiceDockCad.Core.Services
         {
             if (_glow == null) return;
             _glow.Visibility = Visibility.Visible;
-            var anim = new DoubleAnimation(0.10, 0.42, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
+            // Fill 是纯白 + 径向遮罩，透明度直接决定可见强度；
+            // 旧值 0.10~0.42 叠上 Sweep.Brush 的 0x40 太弱，这里抬到 0.28~0.78。
+            var anim = new DoubleAnimation(0.28, 0.78, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
@@ -120,21 +128,20 @@ namespace NiceDockCad.Core.Services
         #endregion
 
         #region 极光流带
-        private void StartAurora(double hostWidth)
+        private void StartAurora()
         {
-            if (_aurora == null || _auroraTransform == null) return;
+            if (_aurora == null || _auroraBrushTransform == null) return;
             _aurora.Visibility = Visibility.Visible;
-            double bandWidth = Math.Max(24, hostWidth * DockMetrics.AuroraBandRatio);
-            if (_aurora is FrameworkElement fe) fe.Width = bandWidth;
 
-            var (from, to) = DockMetrics.AuroraBounds(hostWidth, bandWidth);
-            var move = new DoubleAnimation(from, to, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds))
+            // 平移画刷一个相对周期（X: 0 → -1），Repeat + 首尾同色 → 无缝七彩横流。
+            // 只动画 RelativeTransform，矩形本身 Stretch 不动，绝不撑宽窗口。
+            var move = new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds))
             {
                 RepeatBehavior = RepeatBehavior.Forever
             };
-            _auroraTransform.BeginAnimation(TranslateTransform.XProperty, move);
+            _auroraBrushTransform.BeginAnimation(TranslateTransform.XProperty, move);
 
-            var breathe = new DoubleAnimation(0.18, 0.5, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds / 2))
+            var breathe = new DoubleAnimation(0.42, 0.82, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds / 2))
             {
                 AutoReverse = true,
                 RepeatBehavior = RepeatBehavior.Forever,
@@ -145,19 +152,31 @@ namespace NiceDockCad.Core.Services
         #endregion
 
         #region 渐变流动
-        private void StartFlow(double hostWidth)
+        private void StartFlow()
         {
-            if (_flow == null || _flowTransform == null) return;
+            if (_flow == null || _flowBrushTransform == null) return;
             _flow.Visibility = Visibility.Visible;
-            // 渐变带比面板宽一倍，左右各伸出半屏；平移一个带宽后循环，两端都在裁剪区外无跳变。
-            double bandWidth = Math.Max(48, hostWidth);
-            if (_flow is FrameworkElement fe) fe.Width = bandWidth * 2;
 
-            var move = new DoubleAnimation(-bandWidth, 0, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
+            // 对角平移画刷一个周期（X、Y 同步 0 → -1），Repeat + 首尾同色 → 无缝质感流动。
+            // 旧实现把矩形 Width 设为 hostWidth*2 是撑宽根因，已彻底移除。
+            var moveX = new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
             {
                 RepeatBehavior = RepeatBehavior.Forever
             };
-            _flowTransform.BeginAnimation(TranslateTransform.XProperty, move);
+            _flowBrushTransform.BeginAnimation(TranslateTransform.XProperty, moveX);
+            var moveY = new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
+            {
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            _flowBrushTransform.BeginAnimation(TranslateTransform.YProperty, moveY);
+
+            var breathe = new DoubleAnimation(0.36, 0.64, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
+            {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            _flow.BeginAnimation(UIElement.OpacityProperty, breathe);
         }
         #endregion
 
@@ -171,19 +190,20 @@ namespace NiceDockCad.Core.Services
             for (int i = 0; i < DockMetrics.StardustCount; i++)
             {
                 var (nx, ny) = DockMetrics.StardustPosition(i, DockMetrics.StardustCount);
-                double size = i % 2 == 0 ? 4 : 3;
+                // 旧值 3~4px + 半透明 Sweep.Brush 几乎看不见；加大到 6~9px 并用不透明亮白点。
+                double size = i % 2 == 0 ? 9 : 6;
                 var dot = new Ellipse
                 {
                     Width = size,
                     Height = size,
-                    Fill = Application.Current?.TryFindResource("Sweep.Brush") as Brush ?? Brushes.White,
+                    Fill = Brushes.White,
                     Opacity = 0
                 };
                 Canvas.SetLeft(dot, nx * Math.Max(0, hostWidth - size));
                 Canvas.SetTop(dot, ny * Math.Max(0, hostHeight - size));
                 _stardust.Children.Add(dot);
 
-                var twinkle = new DoubleAnimation(0.12, 0.7,
+                var twinkle = new DoubleAnimation(0.2, 0.85,
                     TimeSpan.FromSeconds(DockMetrics.StardustTwinkleSeconds))
                 {
                     BeginTime = TimeSpan.FromSeconds(DockMetrics.StardustDelay(i)),
@@ -203,15 +223,17 @@ namespace NiceDockCad.Core.Services
             HideAndStop(_aurora);
             HideAndStop(_flow);
 
-            if (_auroraTransform != null)
+            if (_auroraBrushTransform != null)
             {
-                _auroraTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                _auroraTransform.X = -DockMetrics.SweepBarWidth;
+                _auroraBrushTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                _auroraBrushTransform.X = 0;
             }
-            if (_flowTransform != null)
+            if (_flowBrushTransform != null)
             {
-                _flowTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                _flowTransform.X = -DockMetrics.SweepBarWidth;
+                _flowBrushTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                _flowBrushTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                _flowBrushTransform.X = 0;
+                _flowBrushTransform.Y = 0;
             }
             if (_stardust != null)
             {
@@ -238,8 +260,8 @@ namespace NiceDockCad.Core.Services
             _aurora = null;
             _flow = null;
             _stardust = null;
-            _auroraTransform = null;
-            _flowTransform = null;
+            _auroraBrushTransform = null;
+            _flowBrushTransform = null;
         }
     }
 }
