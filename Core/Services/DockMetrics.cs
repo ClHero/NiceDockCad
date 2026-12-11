@@ -84,6 +84,9 @@ namespace NiceDockCad.Core.Services
         /// <summary>扫描光线从左扫到右的时长（秒）。</summary>
         public const double SweepDurationSeconds = 2.6;
 
+        /// <summary>扫描光线自身循环一遍全部颜色的时长（秒）。比前进周期短，才能“边走边变色”。</summary>
+        public const double SweepColorCycleSeconds = 1.8;
+
         /// <summary>
         /// 扫描光线的 X 轴起止点：从容器左外侧开始、到右外侧结束。
         /// 两端都在圆角裁剪区之外，因此 Forever 循环跳回时不可见。
@@ -116,6 +119,12 @@ namespace NiceDockCad.Core.Services
 
         /// <summary>随机布点期望的最小归一化间距（尽力满足，非硬约束）。</summary>
         public const double StardustMinSeparation = 0.13;
+
+        /// <summary>星尘在动画播放期间重新随机布点的间隔（秒）。</summary>
+        public const double StardustMoveIntervalSeconds = 2.6;
+
+        /// <summary>星尘迁移到新位置的浮动时长（秒），必须小于重排间隔以免动画互相打断。</summary>
+        public const double StardustMoveDurationSeconds = 1.6;
 
         /// <summary>极光流带宽度占面板宽度的比例。</summary>
         public const double AuroraBandRatio = 0.6;

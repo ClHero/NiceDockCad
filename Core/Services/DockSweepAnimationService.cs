@@ -7,12 +7,14 @@ using System.Windows.Shapes;
 namespace NiceDockCad.Core.Services
 {
     /// <summary>
-    /// 主界面扫描光线动画服务：用 WPF 原生 <see cref="DoubleAnimation"/> 平移一条非交互高光。
+    /// 主界面扫描光线动画服务：用 WPF 原生 <see cref="DoubleAnimation"/> 平移一条彩色渐变高光。
     /// <para>
     /// ★ 只动 <see cref="TranslateTransform.X"/>，不动 Margin / Width / Background：
     ///   RenderTransform 走 WPF 合成路径，不触发布局，常驻 Dock 上长时间循环也几乎无开销。
     ///   不使用 CompositionTarget.Rendering 逐帧驱动，避免把动画压在 UI 线程上。
     /// </para>
+    /// ★ 彩色来自 <see cref="DockAmbientPalette"/> 的中明度高饱和色：浅色主题下不会被白底吃掉。
+    ///   渐变首尾同色 + 平移画刷一个相对周期 = 光线前进时颜色持续变化且循环无跳变。
     /// ★ 两端都落在裁剪区外（见 <see cref="DockMetrics.SweepBounds"/>），
     ///   Forever 循环跳回时看不到断点。
     /// </summary>
@@ -21,6 +23,7 @@ namespace NiceDockCad.Core.Services
         private Border? _host;
         private Rectangle? _bar;
         private TranslateTransform? _transform;
+        private TranslateTransform? _brushTransform;   // 画刷自身平移：负责“边走边变色”
         private bool _enabled;
         private bool _applied;
 
@@ -31,7 +34,26 @@ namespace NiceDockCad.Core.Services
             _bar = bar;
             _transform = transform;
             _bar.Width = DockMetrics.SweepBarWidth;
+            // XAML 里的 Sweep.Brush 只是布局前兜底；运行时改用调色板生成的彩色渐变。
+            _bar.Fill = CreateRainbowBrush(out _brushTransform);
             _host.SizeChanged += OnHostSizeChanged;
+        }
+
+        /// <summary>首尾同色的循环渐变；平移 RelativeTransform 一个周期即可无缝换色。</summary>
+        private static LinearGradientBrush CreateRainbowBrush(out TranslateTransform brushTransform)
+        {
+            brushTransform = new TranslateTransform(0, 0);
+            var brush = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(1, 0),
+                SpreadMethod = GradientSpreadMethod.Repeat,
+                RelativeTransform = brushTransform
+            };
+            int n = DockAmbientPalette.Colors.Length;
+            for (int i = 0; i <= n; i++)
+                brush.GradientStops.Add(new GradientStop(DockAmbientPalette.At(i), (double)i / n));
+            return brush;
         }
 
         /// <summary>配置变更时调用；值未变则不重启动画，避免设置保存时高光闪一下。</summary>
@@ -62,6 +84,11 @@ namespace NiceDockCad.Core.Services
             {
                 _transform.BeginAnimation(TranslateTransform.XProperty, null);
                 _transform.X = -DockMetrics.SweepBarWidth;
+                if (_brushTransform != null)
+                {
+                    _brushTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                    _brushTransform.X = 0;
+                }
                 return;
             }
 
@@ -71,15 +98,24 @@ namespace NiceDockCad.Core.Services
                 RepeatBehavior = RepeatBehavior.Forever
             };
             _transform.BeginAnimation(TranslateTransform.XProperty, animation);
+
+            // 颜色周期比位移周期短：光线每前进一段就在换色，而不是整条固定颜色平移。
+            _brushTransform?.BeginAnimation(TranslateTransform.XProperty,
+                new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.SweepColorCycleSeconds))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever
+                });
         }
 
         public void Dispose()
         {
             if (_host != null) _host.SizeChanged -= OnHostSizeChanged;
             _transform?.BeginAnimation(TranslateTransform.XProperty, null);
+            _brushTransform?.BeginAnimation(TranslateTransform.XProperty, null);
             _host = null;
             _bar = null;
             _transform = null;
+            _brushTransform = null;
         }
     }
 }

@@ -323,7 +323,7 @@ namespace NiceDockCad
                 // 主界面背景动画（互斥单选）：扫描光线 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘，
                 // 同一时刻只启用用户选中的那一种。必须在 ApplyAppearance 之后：画刷由换肤派生。
                 _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
-                _ambientService.Attach(AmbientHost, GlowRect, AuroraRect, FlowRect,
+                _ambientService.Attach(AmbientHost, GlowRect, GlowBrush, AuroraRect, FlowRect,
                     StardustCanvas, AuroraBrushTransform, FlowBrushTransform);
                 ApplyDockBackgroundAnimation();
 

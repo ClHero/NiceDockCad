@@ -36,7 +36,9 @@
                  ★ Margin=-8 抵消 GlassBorder 的 Padding=8：Grid 内容区只有按钮高度，
                    负边距让光条覆盖整个玻璃面板（含上下 Padding），而非局限在按钮那一行。
                    两者必须同步修改，否则光条高度会退化成按钮高度。
-                 ★ 圆角 Clip 由服务在尺寸变化时设置；XAML 里的 X=-72 只是布局前兜底。 -->
+                 ★ 圆角 Clip 由服务在尺寸变化时设置；XAML 里的 X=-72 只是布局前兜底。
+                 ★ Fill 故意不绑 DynamicResource：彩色渐变由 DockSweepAnimationService 在 Attach 时
+                   从共用调色板生成并赋给 Fill；若这里绑 Sweep.Brush，换肤时会把渐变覆盖回单色。 -->
             <Border x:Name="SweepHost"
                     Margin="-8"
                     HorizontalAlignment="Stretch"
@@ -45,8 +47,8 @@
                 <Rectangle x:Name="SweepBar"
                            HorizontalAlignment="Left"
                            VerticalAlignment="Stretch"
-                           Opacity="0.5"
-                           Fill="{DynamicResource Sweep.Brush}">
+                           Opacity="0.65"
+                           Fill="Transparent">
                     <Rectangle.OpacityMask>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Color="#00000000" Offset="0"/>
@@ -69,10 +71,13 @@
                    配合 SpreadMethod=Repeat + 首尾同色实现无缝循环，比移动超宽矩形更安全也更省。
                  ★ Margin=-8 与 SweepHost 同理，抵消 GlassBorder Padding，铺满整个玻璃面板。 -->
             <Grid x:Name="AmbientHost" Margin="-8" IsHitTestVisible="False">
-                <!-- 呼吸光晕：白色径向柔光（Fill 用纯白、透明度全交给遮罩，避免 Sweep.Brush 的 0x40 太弱） -->
-                <Rectangle x:Name="GlowRect" Fill="White"
+                <!-- 呼吸光晕：彩色径向柔光（Fill 的 Color 由服务每次呼吸切换；透明度交给遮罩塑形） -->
+                <Rectangle x:Name="GlowRect"
                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                            Visibility="Collapsed" Opacity="0">
+                    <Rectangle.Fill>
+                        <SolidColorBrush x:Name="GlowBrush" Color="#FF2E6BE6"/>
+                    </Rectangle.Fill>
                     <Rectangle.OpacityMask>
                         <RadialGradientBrush Center="0.5,0.5" RadiusX="0.55" RadiusY="0.95">
                             <GradientStop Color="#FFFFFFFF" Offset="0"/>
@@ -108,32 +113,34 @@
                         </LinearGradientBrush>
                     </Rectangle.OpacityMask>
                 </Rectangle>
-                <!-- 渐变流动：对角柔和彩斑，画刷沿对角平移，整体质感流动（不再设超宽 Width） -->
+                <!-- 渐变流动：与极光流带区分——色带是【横向条带、纵向上下流动】。
+                     Fill 用垂直渐变 + 只平移 Y；遮罩改横向淡出，避免上下淡出把流动色带吃掉。
+                     首尾同色保证 Repeat 循环无跳变，矩形仍一律 Stretch 不设 Width。 -->
                 <Rectangle x:Name="FlowRect"
                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                            Visibility="Collapsed" Opacity="0">
                     <Rectangle.Fill>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1" SpreadMethod="Repeat">
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1" SpreadMethod="Repeat">
                             <LinearGradientBrush.RelativeTransform>
                                 <TranslateTransform x:Name="FlowBrushTransform" X="0" Y="0"/>
                             </LinearGradientBrush.RelativeTransform>
-                            <!-- 首尾同色暖→冷循环，对角流动 -->
-                            <GradientStop Color="#FFFF8A5C" Offset="0"/>
-                            <GradientStop Color="#FFFF5C9E" Offset="0.25"/>
-                            <GradientStop Color="#FF9E5CFF" Offset="0.5"/>
-                            <GradientStop Color="#FF5CC8FF" Offset="0.75"/>
-                            <GradientStop Color="#FFFF8A5C" Offset="1"/>
+                            <!-- 首尾同色：蓝→紫→玫红→青→蓝 -->
+                            <GradientStop Color="#FF2E6BE6" Offset="0"/>
+                            <GradientStop Color="#FF7A3FE0" Offset="0.25"/>
+                            <GradientStop Color="#FFD6337A" Offset="0.5"/>
+                            <GradientStop Color="#FF0D9E9E" Offset="0.75"/>
+                            <GradientStop Color="#FF2E6BE6" Offset="1"/>
                         </LinearGradientBrush>
                     </Rectangle.Fill>
                     <Rectangle.OpacityMask>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
                             <GradientStop Color="#4C000000" Offset="0"/>
                             <GradientStop Color="#FFFFFFFF" Offset="0.5"/>
                             <GradientStop Color="#4C000000" Offset="1"/>
                         </LinearGradientBrush>
                     </Rectangle.OpacityMask>
                 </Rectangle>
-                <!-- 星尘：光点由服务按面板尺寸动态布置、错峰明灭 -->
+                <!-- 星尘：彩色光点由服务按面板尺寸动态布置、错峰明灭，并在播放期间持续随机换位 -->
                 <Canvas x:Name="StardustCanvas" Visibility="Collapsed"/>
             </Grid>
 
