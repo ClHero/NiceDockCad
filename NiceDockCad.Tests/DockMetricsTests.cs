@@ -246,5 +246,19 @@ namespace NiceDockCad.Tests
             Assert.True(from < 0);
             Assert.True(to > 500);
         }
+
+        [Fact]
+        public void PointerProbeInterval_IsFasterWhilePaused()
+        {
+            int paused = DockMetrics.PointerProbeIntervalMs(true);
+            int active = DockMetrics.PointerProbeIntervalMs(false);
+
+            Assert.Equal(DockMetrics.PointerProbePausedMs, paused);
+            Assert.Equal(DockMetrics.PointerProbeActiveMs, active);
+            Assert.True(paused < active, "停帧时必须用更短的周期，才能快速接上动画");
+            // 停帧周期要明显短于一次"离开满 5 秒"的判定窗口，否则恢复延迟会变成肉眼可见的顿挫。
+            Assert.True(paused <= 150, "停帧周期应 ≤150ms，恢复延迟才不明显");
+            Assert.True(active <= 700, "播放中周期也不应太长，离开后要能及时停帧");
+        }
     }
 }

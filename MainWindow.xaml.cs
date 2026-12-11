@@ -286,9 +286,11 @@ namespace NiceDockCad
         /// </summary>
         private void AttachBackgroundPauseTriggers()
         {
-            _pointerProbeTimer = new DispatcherTimer(DispatcherPriority.Background)
+            // ★ 优先级必须是 Normal：Background 优先级在窗口空闲（没有渲染任务）时会被严重饿死，
+            //   实测设 120ms 却 1.2~3.2 秒才回调一次，鼠标移回来要好几秒才接上动画。
+            _pointerProbeTimer = new DispatcherTimer(DispatcherPriority.Normal)
             {
-                Interval = TimeSpan.FromMilliseconds(400)
+                Interval = TimeSpan.FromMilliseconds(DockMetrics.PointerProbeActiveMs)
             };
             _pointerProbeTimer.Tick += (_, _) => ProbePointer();
             _pointerProbeTimer.Start();
@@ -300,7 +302,7 @@ namespace NiceDockCad
             ProbePointer();
         }
 
-        /// <summary>每 400ms 判一次指针是否还在 dock / 图标页范围内，按停留时长决定停帧。</summary>
+        /// <summary>按探针周期判一次指针是否还在 dock / 图标页范围内，按停留时长决定停帧。</summary>
         private void ProbePointer()
         {
             if (!IsVisible)
@@ -308,6 +310,7 @@ namespace NiceDockCad
                 // 窗口隐藏时由 Hidden 原因停帧，指针原因不参与，避免恢复显示时误停。
                 _pointerOutsideSince = null;
                 BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, false);
+                SyncProbeInterval();
                 return;
             }
 
@@ -315,6 +318,7 @@ namespace NiceDockCad
             {
                 _pointerOutsideSince = null;
                 BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, false);
+                SyncProbeInterval();
                 return;
             }
 
@@ -322,6 +326,24 @@ namespace NiceDockCad
             if ((DateTime.UtcNow - _pointerOutsideSince.Value).TotalSeconds
                 >= DockMetrics.BackgroundPauseDelaySeconds)
                 BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, true);
+
+            SyncProbeInterval();
+        }
+
+        /// <summary>
+        /// 探针周期自适应：停帧时 120ms（鼠标一移进来就接上动画），其余时候 600ms
+        /// （只需判断"离开满 5 秒"，慢一点不影响判定，还少一半唤醒）。
+        /// <para>不动命中测试、不铺不透明填充，空白区点击穿透到桌面的行为保持不变。</para>
+        /// </summary>
+        private void SyncProbeInterval()
+        {
+            if (_pointerProbeTimer == null) return;
+
+            // 窗口隐藏时不需要快速恢复，按播放中的慢周期走，避免后台空转。
+            int target = DockMetrics.PointerProbeIntervalMs(IsVisible && BackgroundAnimationPause.IsPaused);
+            var interval = TimeSpan.FromMilliseconds(target);
+            if (_pointerProbeTimer.Interval != interval)
+                _pointerProbeTimer.Interval = interval;
         }
 
         /// <summary>指针是否落在主界面或任一打开的图标页里（屏幕物理像素）。</summary>

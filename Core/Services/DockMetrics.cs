@@ -108,6 +108,19 @@ namespace NiceDockCad.Core.Services
         /// </summary>
         public const double BackgroundPauseDelaySeconds = 5.0;
 
+        /// <summary>
+        /// 指针探针的轮询周期（毫秒）。暂停中要快，才能做到"鼠标一移进来动画就接上"；
+        /// 播放中只需判断何时离开（阈值 5 秒），慢一点完全不影响判定，反而少唤醒几次。
+        /// </summary>
+        public const int PointerProbePausedMs = 120;
+
+        /// <summary>播放中（或窗口隐藏）的探针周期，见 <see cref="PointerProbePausedMs"/>。</summary>
+        public const int PointerProbeActiveMs = 600;
+
+        /// <summary>按当前是否停帧选探针周期。</summary>
+        public static int PointerProbeIntervalMs(bool paused)
+            => paused ? PointerProbePausedMs : PointerProbeActiveMs;
+
         /// <summary>极光流带横移一个身位的时长（秒）。</summary>
         public const double AmbientAuroraSeconds = 5.0;
 
