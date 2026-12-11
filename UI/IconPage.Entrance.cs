@@ -82,10 +82,24 @@ namespace NiceDockCad.UI
             var duration = TimeSpan.FromSeconds(IconPageMetrics.EntranceItemSeconds);
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-            var fade = new DoubleAnimation(0, 1, duration)
+            // ★ 关键：把「起始态」写成本地值。带 BeginTime 的动画在 delay 到达之前并不激活，
+            //   若只靠动画的 From=0，等待期显示的是基值（Opacity=1，完全可见），
+            //   于是错峰等待的图标都是可见的，主观看上去只有位移、没有从无到有的渐显。
+            //   先记下当前目标透明度（正常=1，剪切态=0.4，由 ApplyCutVisual 预设），
+            //   再把本地值压到 0（不可见）作为起点，等待期保持隐藏，轮到自己时真正 0→目标 淡入。
+            double targetOpacity = btn.Opacity;
+            btn.Opacity = 0;
+            var fade = new DoubleAnimation(0, targetOpacity, duration)
             {
                 BeginTime = TimeSpan.FromSeconds(delay),
                 EasingFunction = ease
+            };
+            // 动画结束必须清掉动画并写回最终本地值：
+            // 否则 HoldEnd 只保持动画输出、本地值仍是 0，后续拖拽读取 btn.Opacity 会拿到 0 导致按钮消失。
+            fade.Completed += (_, _) =>
+            {
+                btn.BeginAnimation(UIElement.OpacityProperty, null);
+                btn.Opacity = targetOpacity;
             };
             btn.BeginAnimation(UIElement.OpacityProperty, fade);
 
@@ -93,7 +107,9 @@ namespace NiceDockCad.UI
             TranslateTransform? translate = FindDragTranslate(btn);
             if (translate == null) return;
 
+            // 位移同样写起始本地值：等待期就停在下方，避免「先到位→跳下→上浮」的闪烁。
             double from = IconPageMetrics.EntranceRiseDip;
+            translate.Y = from;
             var rise = new DoubleAnimation(from, 0, duration)
             {
                 BeginTime = TimeSpan.FromSeconds(delay),
