@@ -38,7 +38,7 @@ namespace NiceDockCad.UI
 
         /// <summary>本次渲染是否要为入场动画预置隐藏起点。纯判定，供 RenderIcons 逐项调用。</summary>
         internal bool ShouldPrepareHiddenForEntrance()
-            => _entrancePending && SystemParameters.ClientAreaAnimation && !_disposed && IsOpen;
+            => _entrancePending && AnimationGate.ShouldAnimate && !_disposed && IsOpen;
 
         /// <summary>
         /// 缓存命中路径（网格不重建）：在 Popup 首次渲染前把已有按钮压到隐藏起点。
@@ -87,7 +87,7 @@ namespace NiceDockCad.UI
             _entrancePreparedHidden = false;
             if (_disposed || !IsOpen) return;
 
-            if (!SystemParameters.ClientAreaAnimation)
+            if (!AnimationGate.ShouldAnimate)
             {
                 RestoreIconsVisible();
                 return;

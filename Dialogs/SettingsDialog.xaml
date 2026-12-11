@@ -170,6 +170,31 @@
                                Foreground="{DynamicResource Text.Tertiary}"
                                Margin="0,0,0,14"/>
 
+                    <!-- 卡 0：运行模式（一键预设：成套改写动画 / 帧率 / 亚克力） -->
+                    <Border Style="{StaticResource ND.SettingCard}">
+                        <StackPanel>
+                            <ContentControl Style="{StaticResource ND.SettingRow}"
+                                            nd:SettingRow.Icon="&#xE7F4;"
+                                            nd:SettingRow.Title="运行模式"
+                                            nd:SettingRow.Description="一键预设。手动改动动画 / 帧率 / 亚克力任一开关后，会自动记为「自定义」。">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="ModeLite" Content="精简" GroupName="RunMode"
+                                                 ToolTip="停用全部动画（背景光效 + 入场 / 切换 / 悬停）并关闭亚克力，帧率上限 30。"/>
+                                    <RadioButton x:Name="ModeFull" Content="全开" GroupName="RunMode" Margin="18,0,0,0"
+                                                 ToolTip="背景光效 + 全部动画 + 亚克力（系统支持时）+ 帧率 144，效果拉满。"/>
+                                    <RadioButton x:Name="ModeCustom" Content="自定义" GroupName="RunMode" Margin="18,0,0,0"
+                                                 ToolTip="逐项使用你自己的开关，不套用任何预设。"/>
+                                </StackPanel>
+                            </ContentControl>
+                            <!-- 软件渲染提示：Tier 0 时显示，模式选项仍可用（允许人工覆盖） -->
+                            <TextBlock x:Name="RunModeHint" Visibility="Collapsed" Margin="44,0,16,14"
+                                       FontFamily="{StaticResource Font.Base}"
+                                       FontSize="{StaticResource FontSize.Body}"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Border>
+
                     <!-- 卡 1：缩放与屏幕 -->
                     <Border Style="{StaticResource ND.SettingCard}">
                         <StackPanel>
@@ -322,9 +347,20 @@
                             <ContentControl Style="{StaticResource ND.SettingRow}"
                                             nd:SettingRow.Icon="&#xE9D7;"
                                             nd:SettingRow.Title="启用主界面背景动画"
-                                            nd:SettingRow.Description="只控制背景光效；启动入场、图标入场等基本效果恒开。">
+                                            nd:SettingRow.Description="只控制背景光效；入场、切换、悬停等由下方「基本动画」单独控制。">
                                 <CheckBox x:Name="AnimationsCheck" Content="启用" IsChecked="True"
-                                          ToolTip="只控制主界面背景光效；其余动画（启动入场、显隐滑动、图标入场、页面切换、悬停缩放）为基本效果恒开。系统开启「减少动态效果」时自动停用。"/>
+                                          ToolTip="只控制主界面背景光效（扫描光线 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘）。入场、切换、悬停等由「基本动画」开关控制，两者互不影响。系统开启「减少动态效果」时自动停用。"/>
+                            </ContentControl>
+
+                            <Border Style="{StaticResource ND.SettingDivider}"/>
+
+                            <!-- 基本动画：与上面「背景动画」分开，覆盖入场 / 切换 / 悬停 / 拖拽 -->
+                            <ContentControl Style="{StaticResource ND.SettingRow}"
+                                            nd:SettingRow.Icon="&#xE768;"
+                                            nd:SettingRow.Title="启用基本动画"
+                                            nd:SettingRow.Description="启动与图标入场、页面滑入、显示隐藏滑动、悬停缩放、拖拽补位。"
+                                            ToolTip="关闭后这些动画立即停用，界面直接跳到最终状态（不会卡在中间态）。">
+                                <CheckBox x:Name="BasicAnimationsCheck" Content="启用" IsChecked="True"/>
                             </ContentControl>
 
                             <Border Style="{StaticResource ND.SettingDivider}"/>

@@ -692,6 +692,19 @@ namespace NiceDockCad.Core.Services
             double neededX = targetCanvasX - state.OriginalCanvasPos.X;
             double neededY = targetCanvasY - state.OriginalCanvasPos.Y;
 
+            // 精简模式 / 系统减少动态效果：直接落到终点，不建 timeline
+            if (!AnimationGate.ShouldAnimate)
+            {
+                state.Translate.BeginAnimation(TranslateTransform.XProperty, null);
+                state.Translate.BeginAnimation(TranslateTransform.YProperty, null);
+                state.Translate.X = 0;
+                state.Translate.Y = 0;
+                Canvas.SetLeft(btn, targetCanvasX);
+                Canvas.SetTop(btn, targetCanvasY);
+                state.OriginalCanvasPos = new Point(targetCanvasX, targetCanvasY);
+                return;
+            }
+
             var animX = AnimationFrameRate.Apply(new DoubleAnimation(neededX, TimeSpan.FromMilliseconds(durationMs))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
@@ -734,6 +747,16 @@ namespace NiceDockCad.Core.Services
             if (double.IsNaN(currentX)) currentX = 0;
             if (double.IsNaN(currentY)) currentY = 0;
 
+            // 精简模式 / 系统减少动态效果：直接落位
+            if (!AnimationGate.ShouldAnimate)
+            {
+                btn.BeginAnimation(Canvas.LeftProperty, null);
+                btn.BeginAnimation(Canvas.TopProperty, null);
+                Canvas.SetLeft(btn, targetX);
+                Canvas.SetTop(btn, targetY);
+                return;
+            }
+
             var animX = AnimationFrameRate.Apply(new DoubleAnimation(currentX, targetX, TimeSpan.FromMilliseconds(durationMs))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
@@ -775,18 +798,29 @@ namespace NiceDockCad.Core.Services
         /// </summary>
         private static void ResetDragVisuals(Button btn, DragState state, bool animateOpacity = false)
         {
-            if (animateOpacity)
+            bool animate = animateOpacity && AnimationGate.ShouldAnimate;
+            if (animate)
             {
                 var opacityAnim = AnimationFrameRate.Apply(new DoubleAnimation(state.OldOpacity, TimeSpan.FromMilliseconds(150)));
                 btn.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
             }
             else
             {
+                btn.BeginAnimation(UIElement.OpacityProperty, null);
                 btn.Opacity = state.OldOpacity;
             }
 
             if (state.Scale != null)
             {
+                if (!AnimationGate.ShouldAnimate)
+                {
+                    // 精简模式：缩放直接归位，不留动画
+                    state.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+                    state.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                    state.Scale.ScaleX = state.Scale.ScaleY = 1.0;
+                    return;
+                }
+
                 var scaleXAnim = AnimationFrameRate.Apply(new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }

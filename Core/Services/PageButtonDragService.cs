@@ -554,6 +554,22 @@ namespace NiceDockCad.Core.Services
             if (Math.Abs(item.CurrentShift - targetShift) < 0.01) return;
             item.CurrentShift = targetShift;
 
+            // 精简模式 / 系统减少动态效果：邻居直接补位，不建 timeline
+            if (!AnimationGate.ShouldAnimate)
+            {
+                if (state.PanelOrientation == WpfOrientation.Horizontal)
+                {
+                    item.Translate.BeginAnimation(TranslateTransform.XProperty, null);
+                    item.Translate.X = targetShift;
+                }
+                else
+                {
+                    item.Translate.BeginAnimation(TranslateTransform.YProperty, null);
+                    item.Translate.Y = targetShift;
+                }
+                return;
+            }
+
             var anim = AnimationFrameRate.Apply(new DoubleAnimation(targetShift, TimeSpan.FromMilliseconds(ReflowAnimMs))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }

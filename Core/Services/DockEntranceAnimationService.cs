@@ -40,7 +40,7 @@ namespace NiceDockCad.Core.Services
         {
             if (_played || _shell == null || _container == null) return;
             _played = true;
-            if (!_enabled || !SystemParameters.ClientAreaAnimation) return;
+            if (!_enabled || !AnimationGate.ShouldAnimate) return;
 
             var buttons = CollectButtons(_container);
             if (buttons.Count == 0) return;

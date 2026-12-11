@@ -267,7 +267,38 @@ namespace NiceDockCad
         }
 
         /// <summary>
-        /// 把「动画帧率上限」同步到全局。★ 必须在启动时（Attach 之前）和每次设置变更时各调一次：
+        /// 把「运行模式」展开成具体字段，并把两个全局闸门同步到位。
+        /// <para>★ 只处理"明确选了精简 / 全开"的情况；自定义模式不动任何字段，
+        /// 保证用户逐项调过的值不会被悄悄改写。</para>
+        /// <para>★ 全开模式里的亚克力取 <see cref="AcrylicService.IsSupported"/>：
+        /// 系统版本不够或当前是软件渲染时就不开，避免"选了全开却没效果"的错觉。</para>
+        /// </summary>
+        private void ApplyRunMode()
+        {
+            RunModePreset.Apply(_appConfig, _appConfig.RunMode, AcrylicService.IsSupported);
+            AnimationFrameRate.Set(_appConfig.AnimationFrameRate);
+            AnimationGate.Set(_appConfig.EnableBasicAnimations);
+        }
+
+        /// <summary>
+        /// 软件渲染（Tier 0）首次检测：自动落到精简模式并写一次性标记。
+        /// <para>★ 只处理一次：用户之后手动改回全开 / 自定义不会被每次启动反复覆盖，
+        /// 这既是"检测到就精简"，也给了误判时的人工出口。</para>
+        /// </summary>
+        private void ApplySoftwareRenderingFallback()
+        {
+            if (!RunModePreset.ShouldAutoLite(AcrylicService.IsHardwareRendering,
+                    _appConfig.SoftwareRenderingHandled))
+                return;
+
+            _appConfig.SoftwareRenderingHandled = true;
+            _appConfig.RunMode = UiRunMode.Lite;
+            _loggerService.Action(LogCategory.System,
+                $"检测到软件渲染（Tier {AcrylicService.RenderTier}），已自动切换到精简模式：停用动画、关闭亚克力");
+            _ = _configService.SaveAppConfigAsync(_appConfig);
+        }
+
+        /// <summary>把「动画帧率上限」同步到全局。★ 必须在启动时（Attach 之前）和每次设置变更时各调一次：
         /// 新建的 timeline 在创建时读当前值；正在循环的背景 / 扫描光线靠
         /// <see cref="AnimationFrameRate.Changed"/> 自己重启，因此改完即刻生效、无需重启程序。
         /// </summary>
@@ -312,6 +343,10 @@ namespace NiceDockCad
                 _appConfig = await _configService.LoadAppConfigAsync();
                 await _layoutCache.LoadAsync();
                 EnsureConfigDefaults();
+                // 运行模式：软件渲染首次检测 → 精简；再把预设展开成具体字段。
+                // 必须在 ApplyAppearance 之前（亚克力开关由这里的 AcrylicEnabled 决定）。
+                ApplySoftwareRenderingFallback();
+                ApplyRunMode();
 
                 // 悬停缩放为基本效果，恒开（只尊重系统「减少动态效果」）
 
@@ -338,10 +373,11 @@ namespace NiceDockCad
                     StardustCanvas, AuroraBrushTransform, FlowBrushTransform);
                 ApplyDockBackgroundAnimation();
 
-                // 显隐滑入滑出 / 启动入场为基本效果，恒开（仍尊重系统「减少动态效果」）。
+                // 显隐滑入滑出 / 启动入场受「基本动画」开关控制（仍尊重系统「减少动态效果」）。
                 _visibilityService.Attach(this, GlassBorder);
-                _visibilityService.SetEnabled(true);
+                _visibilityService.SetEnabled(_appConfig.EnableBasicAnimations);
 
+                _entranceService.SetEnabled(_appConfig.EnableBasicAnimations);
                 _entranceService.Attach(GlassBorder, MainContainer);
                 _entranceService.PlayIfNeeded();
 
@@ -1040,8 +1076,11 @@ namespace NiceDockCad
                         // ★ 外观三件套统一入口：主界面表面（含亚克力开关实时生效）
                         //   + 全局对话框/菜单画刷 + 停靠栏右键菜单重建
                         ApplyAppearance();
-                        // 动画帧率上限：连续循环的动画会自行重启，一次性动画下次播放即生效
+                        // 动画帧率上限 + 基本动画总闸：连续循环的动画会自行重启，一次性动画下次播放即生效
                         ApplyAnimationFrameRate();
+                        AnimationGate.Set(_appConfig.EnableBasicAnimations);
+                        _visibilityService.SetEnabled(_appConfig.EnableBasicAnimations);
+                        _entranceService.SetEnabled(_appConfig.EnableBasicAnimations);
                         // 背景动画互斥切换：按总开关 + 当前选择，只启用一种。
                         ApplyDockBackgroundAnimation();
                         // ★ 全局热键组合若被修改，立即重新注册使之生效

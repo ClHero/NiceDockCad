@@ -254,7 +254,7 @@ namespace NiceDockCad.Core.Services
             if (!ReferenceEquals(entry.Button.RenderTransform, entry.HoverScale)) return;
             var scale = entry.HoverScale;
 
-            if (!SystemParameters.ClientAreaAnimation)
+            if (!AnimationGate.ShouldAnimate)
             {
                 scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                 scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);

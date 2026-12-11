@@ -571,7 +571,7 @@ namespace NiceDockCad.Core.Helpers
                 {
                     if (transitionOut == null) return;
                     if (animate && currentIconPage != null && currentIconPage != transitionOut)
-                        IconPageTransitionService.BeginSwitch(transitionOut, currentIconPage, true);
+                        IconPageTransitionService.BeginSwitch(transitionOut, currentIconPage, AnimationGate.ShouldAnimate);
                     else
                         transitionOut.AbortTransition(true);
                 }

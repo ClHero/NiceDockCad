@@ -198,6 +198,27 @@ namespace NiceDockCad.Config
         /// </summary>
         public int AnimationFrameRate { get; set; } = Core.Services.AnimationFrameRate.Default;
 
+        /// <summary>
+        /// 基本动画总开关（默认开）：启动入场、图标错峰入场、页面滑入 / 淡入、显示隐藏滑动、
+        /// 悬停缩放、拖拽补位回弹。见 <see cref="Core.Services.AnimationGate"/>。
+        /// <para>与 <see cref="EnableAnimations"/>（只管背景光效）是两个独立维度：
+        /// 精简模式两者都关，自定义模式下可只关其中一个。</para>
+        /// </summary>
+        public bool EnableBasicAnimations { get; set; } = true;
+
+        /// <summary>
+        /// 运行模式（精简 / 全开 / 自定义）。作为"一键预设"使用：
+        /// 切换模式会成套改写动画、帧率、亚克力等字段；用户手动改任何一项即自动落到
+        /// <see cref="UiRunMode.Custom"/>，以便下次打开设置能如实显示"自定义"。
+        /// </summary>
+        public UiRunMode RunMode { get; set; } = UiRunMode.Full;
+
+        /// <summary>
+        /// 是否已经处理过「软件渲染自动精简」（Tier 0）。只处理一次：
+        /// 首次检测到就切精简并写标记，之后用户手动改回全开/自定义不会被反复覆盖。
+        /// </summary>
+        public bool SoftwareRenderingHandled { get; set; }
+
         #region 设置草稿（#18：设置对话框不再直接持有主窗口的配置实例）
 
         /// <summary>
@@ -245,6 +266,9 @@ namespace NiceDockCad.Config
             EnableAnimations = source.EnableAnimations;
             ActiveDockAnimation = source.ActiveDockAnimation;
             AnimationFrameRate = source.AnimationFrameRate;
+            EnableBasicAnimations = source.EnableBasicAnimations;
+            RunMode = source.RunMode;
+            SoftwareRenderingHandled = source.SoftwareRenderingHandled;
         }
 
         /// <summary>
@@ -290,5 +314,20 @@ namespace NiceDockCad.Config
         Small,   // 小：48px
         Medium,  // 中：60px（默认）
         Large    // 大：72px
+    }
+
+    /// <summary>
+    /// 运行模式（一键预设）。★ 以数字持久化，只能在末尾追加，禁止重排。
+    /// <list type="bullet">
+    /// <item><b>Lite 精简</b>：停用全部动画（背景光效 + 基本动画）、关闭亚克力、帧率降到 30。</item>
+    /// <item><b>Full 全开</b>：效果拉满（背景光效 + 全部动画 + 亚克力可用的前提下 + 帧率 144）。</item>
+    /// <item><b>Custom 自定义</b>：不套预设，逐项按用户自己的开关来。</item>
+    /// </list>
+    /// </summary>
+    public enum UiRunMode
+    {
+        Lite = 0,
+        Full = 1,
+        Custom = 2
     }
 }

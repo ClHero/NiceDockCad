@@ -72,11 +72,32 @@ namespace NiceDockCad.Core.Services
         #endregion
 
         #region 图标错峰入场动画
-        /// <summary>图标入场：单个图标淡入+上浮时长（秒）。</summary>
-        public const double EntranceItemSeconds = 0.26;
+        /// <summary>
+        /// 图标入场：单个图标淡入+上浮时长（秒）。
+        /// <para>★ 2026-12 削峰：原 0.26 s 时，18 ms 错峰意味着任一时刻有 14~15 个图标同时变，
+        /// 每帧几乎整页重绘，打开页面出现 1~2 秒的 CPU 尖峰。缩到 0.13 s 后并发峰值降到 6，
+        /// 而"错峰总量"（最后一项的结束时间）仍是 0.77 s 左右，观感节奏不变。</para>
+        /// </summary>
+        public const double EntranceItemSeconds = 0.13;
 
-        /// <summary>图标入场：相邻网格序号之间的错峰间隔（秒）。</summary>
-        public const double EntranceStaggerSeconds = 0.018;
+        /// <summary>
+        /// 图标入场：相邻网格序号之间的错峰间隔（秒）。
+        /// <para>与 <see cref="EntranceItemSeconds"/> 的比值决定了并发峰值，见 <see cref="EntranceConcurrentPeak"/>。</para>
+        /// </summary>
+        public const double EntranceStaggerSeconds = 0.022;
+
+        /// <summary>
+        /// 允许同时在跑的入场动画数量上限。改上面两个常量时必须重新核对
+        /// <see cref="EntranceConcurrentPeak"/>（单测会锁定）。
+        /// </summary>
+        public const int EntranceMaxConcurrent = 6;
+
+        /// <summary>
+        /// 任一时刻同时在跑的入场动画数量（峰值）= ⌊时长 / 错峰⌋ + 1。
+        /// 纯派生值，供单测守住"打开页面不要全页同时重绘"这条性能红线。
+        /// </summary>
+        public static int EntranceConcurrentPeak
+            => (int)Math.Floor(EntranceItemSeconds / EntranceStaggerSeconds) + 1;
 
         /// <summary>图标入场：上浮起点相对最终位置的偏移（DIP，从下方浮入）。</summary>
         public const double EntranceRiseDip = 10;

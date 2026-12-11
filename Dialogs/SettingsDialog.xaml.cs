@@ -33,6 +33,12 @@ namespace NiceDockCad.Dialogs
         private bool _suppressEvents;
 
         /// <summary>
+        /// 正在应用「运行模式」预设：期间成套改写动画 / 帧率 / 亚克力字段与控件，
+        /// 必须抑制"手动改动即转自定义"的判定，否则刚选中「精简」就会立刻变成「自定义」。
+        /// </summary>
+        private bool _applyingMode;
+
+        /// <summary>
         /// 本次打开设置以来用户是否真的改过东西（任何 SaveAndNotify / NotifyLive 都会置位）。
         /// <para>★ 供「取消」判断是否需要回滚 + 广播 SettingsChanged：什么都没改时广播会让主窗口
         ///   走一遍全量重建（DisposeAllIconPages + 重建页面按钮），纯属无谓开销。</para>
@@ -316,9 +322,12 @@ namespace NiceDockCad.Dialogs
                 AlwaysOnTopCheck.IsChecked = _config.AlwaysOnTop;
                 UseNativeMenuCheck.IsChecked = _config.UseNativeContextMenu;
                 AnimationsCheck.IsChecked = _config.EnableAnimations;
+                BasicAnimationsCheck.IsChecked = _config.EnableBasicAnimations;
                 SetAnimationKindRadio(_config.ActiveDockAnimation);
                 SetFrameRateRadio(_config.AnimationFrameRate);
+                SetRunModeRadio(_config.RunMode);
                 UpdateAnimationSubControls();
+                UpdateRunModeHint();
 
                 // 全局热键：按钮初始显示当前组合
                 HotkeyRebindBtn.Content = HotkeyHelper.ToDisplayString(_config.HotkeyMainToggle);
@@ -414,6 +423,11 @@ namespace NiceDockCad.Dialogs
             UseNativeMenuCheck.Unchecked += (_, _) => SetUseNativeMenu(false);
             AnimationsCheck.Checked += (_, _) => SetAnimations(true);
             AnimationsCheck.Unchecked += (_, _) => SetAnimations(false);
+            BasicAnimationsCheck.Checked += (_, _) => SetBasicAnimations(true);
+            BasicAnimationsCheck.Unchecked += (_, _) => SetBasicAnimations(false);
+            ModeLite.Checked += (_, _) => SetRunMode(UiRunMode.Lite);
+            ModeFull.Checked += (_, _) => SetRunMode(UiRunMode.Full);
+            ModeCustom.Checked += (_, _) => SetRunMode(UiRunMode.Custom);
             AnimSweep.Checked += (_, _) => SetAnimationKind(DockAnimationKind.Sweep);
             AnimBreathingGlow.Checked += (_, _) => SetAnimationKind(DockAnimationKind.BreathingGlow);
             AnimAurora.Checked += (_, _) => SetAnimationKind(DockAnimationKind.Aurora);
@@ -470,9 +484,97 @@ namespace NiceDockCad.Dialogs
         {
             if (_suppressEvents) return;
             _config.EnableAnimations = value;
+            MarkCustomMode();
             UpdateAnimationSubControls();
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"主界面背景动画：{(value ? "开" : "关")}");
+        }
+
+        /// <summary>基本动画总开关：入场 / 页面滑入 / 显隐滑动 / 悬停 / 拖拽补位。</summary>
+        private void SetBasicAnimations(bool value)
+        {
+            if (_suppressEvents) return;
+            _config.EnableBasicAnimations = value;
+            MarkCustomMode();
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"基本动画：{(value ? "开" : "关")}");
+        }
+
+        /// <summary>
+        /// 运行模式：一键预设，成套改写动画 / 帧率 / 亚克力。
+        /// <para>★ 自定义模式只改标记、不动任何字段 —— 用户此前的逐项选择必须原样保留。</para>
+        /// </summary>
+        private void SetRunMode(UiRunMode mode)
+        {
+            if (_suppressEvents) return;
+
+            _applyingMode = true;
+            try
+            {
+                RunModePreset.Apply(_config, mode, AcrylicService.IsSupported);
+
+                if (mode != UiRunMode.Custom)
+                {
+                    AnimationsCheck.IsChecked = _config.EnableAnimations;
+                    BasicAnimationsCheck.IsChecked = _config.EnableBasicAnimations;
+                    AcrylicCheck.IsChecked = _config.AcrylicEnabled;
+                    SetAnimationKindRadio(_config.ActiveDockAnimation);
+                    SetFrameRateRadio(_config.AnimationFrameRate);
+                }
+            }
+            finally
+            {
+                _applyingMode = false;
+            }
+
+            UpdateAnimationSubControls();
+            UpdateRunModeHint();
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"运行模式：{RunModeText(mode)}");
+        }
+
+        /// <summary>
+        /// 任何动画 / 帧率 / 亚克力相关的单项改动都会落到「自定义」，
+        /// 这样模式标签永远与实际配置一致。应用预设期间不触发。
+        /// </summary>
+        private void MarkCustomMode()
+        {
+            if (_applyingMode || _suppressEvents) return;
+            if (_config.RunMode == UiRunMode.Custom) return;
+
+            _config.RunMode = UiRunMode.Custom;
+            SetRunModeRadio(UiRunMode.Custom);
+            UpdateRunModeHint();
+        }
+
+        private static string RunModeText(UiRunMode mode) => mode switch
+        {
+            UiRunMode.Lite => "精简",
+            UiRunMode.Full => "全开",
+            _ => "自定义"
+        };
+
+        private void SetRunModeRadio(UiRunMode mode)
+        {
+            ModeLite.IsChecked = mode == UiRunMode.Lite;
+            ModeFull.IsChecked = mode == UiRunMode.Full;
+            ModeCustom.IsChecked = mode == UiRunMode.Custom;
+        }
+
+        /// <summary>软件渲染提示：只在 Tier 0 时出现，说明自动精简的原因与当前选择。</summary>
+        private void UpdateRunModeHint()
+        {
+            if (AcrylicService.IsHardwareRendering)
+            {
+                RunModeHint.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            RunModeHint.Visibility = Visibility.Visible;
+            RunModeHint.Text = _config.RunMode == UiRunMode.Lite
+                ? $"当前为软件渲染（Tier {AcrylicService.RenderTier}），已自动精简：动画全部停用、亚克力关闭。"
+                : $"当前为软件渲染（Tier {AcrylicService.RenderTier}），建议使用「精简」；" +
+                  "你选择的模式会照常生效，但动画与毛玻璃可能明显卡顿。";
         }
 
         /// <summary>互斥选择主界面背景动画，选择即时持久化并通知主界面切换。</summary>
@@ -480,6 +582,7 @@ namespace NiceDockCad.Dialogs
         {
             if (_suppressEvents) return;
             _config.ActiveDockAnimation = kind;
+            MarkCustomMode();
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"主界面背景动画切换：{kind}");
         }
@@ -500,6 +603,7 @@ namespace NiceDockCad.Dialogs
             if (_suppressEvents) return;
             fps = AnimationFrameRate.Normalize(fps);
             _config.AnimationFrameRate = fps;
+            MarkCustomMode();
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"动画帧率上限：{(fps >= AnimationFrameRate.Default ? "不设限（跟随屏幕）" : fps + " fps")}");
         }
@@ -898,6 +1002,7 @@ namespace NiceDockCad.Dialogs
             if (_config.AcrylicEnabled == enabled) return;
 
             _config.AcrylicEnabled = enabled;
+            MarkCustomMode();
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"亚克力毛玻璃：{(enabled ? "开" : "关")}");
         }

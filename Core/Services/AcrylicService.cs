@@ -54,13 +54,38 @@ namespace NiceDockCad.Core.Services
         /// </summary>
         public static int DetectedBuild { get; } = DetectBuild();
 
-        /// <summary>当前系统是否支持亚克力实时模糊。</summary>
-        public static bool IsSupported { get; } = DetectedBuild >= MinSupportedBuild;
+        /// <summary>
+        /// 当前 WPF 渲染层级：0 = 软件渲染，1 = 部分硬件，2 = 全硬件。
+        /// <para>★ 读的是 WPF 启动时就算好并缓存的静态值，没有额外探测、没有轮询、每帧零开销。
+        /// 0 的典型来源：没有可用显卡、驱动被拉黑、注册表里关了硬件加速、虚拟机 / 远程桌面无 3D 加速。</para>
+        /// </summary>
+        public static int RenderTier { get; } = ReadRenderTier();
+
+        private static int ReadRenderTier()
+        {
+            try
+            {
+                // Tier 的高 16 位是主版本（0/1/2），低 16 位是子分数。
+                return System.Windows.Media.RenderCapability.Tier >> 16;
+            }
+            catch
+            {
+                return 0;   // 取不到就按软件渲染对待，宁可少开效果
+            }
+        }
+
+        /// <summary>当前是否走硬件渲染（Tier ≥ 1）。软件渲染下亚克力只会拖慢整机。</summary>
+        public static bool IsHardwareRendering => RenderTier > 0;
+
+        /// <summary>当前系统是否支持亚克力实时模糊（系统版本 + 硬件渲染能力双重判断）。</summary>
+        public static bool IsSupported { get; } = DetectedBuild >= MinSupportedBuild && IsHardwareRendering;
 
         /// <summary>人类可读的支持情况（用于设置界面的提示文案）。</summary>
-        public static string SupportSummary => IsSupported
-            ? $"当前系统支持（Windows build {DetectedBuild}）"
-            : $"当前系统不支持（需要 Windows 10 1803 / build {MinSupportedBuild} 及以上，当前为 {DetectedBuild}）";
+        public static string SupportSummary => !IsHardwareRendering
+            ? "当前为软件渲染（未启用显卡加速），已自动关闭亚克力"
+            : IsSupported
+                ? $"当前系统支持（Windows build {DetectedBuild}）"
+                : $"当前系统不支持（需要 Windows 10 1803 / build {MinSupportedBuild} 及以上，当前为 {DetectedBuild}）";
 
         private static int DetectBuild()
         {

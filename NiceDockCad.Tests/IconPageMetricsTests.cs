@@ -198,6 +198,16 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
+        public void EntranceConcurrency_StaysAtOrBelowBudget()
+        {
+            // ★ 性能红线：任一时刻最多 6 个图标在变，否则每帧近似整页重绘，
+            //   打开页面会顶出 1~2 秒的 CPU 尖峰（2026-12 实测 14~15 个并发时峰值 7%~14%）。
+            Assert.True(IconPageMetrics.EntranceConcurrentPeak <= IconPageMetrics.EntranceMaxConcurrent,
+                $"并发峰值 {IconPageMetrics.EntranceConcurrentPeak} 超过上限 {IconPageMetrics.EntranceMaxConcurrent}；" +
+                "请缩短 EntranceItemSeconds 或加大 EntranceStaggerSeconds。");
+        }
+
+        [Fact]
         public void EntranceTargetOpacity_IsIndependentOfCurrentOpacity()
         {
             // 入场前按钮本地值会被压到 0；目标透明度必须只由“是否剪切”决定，

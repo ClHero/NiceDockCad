@@ -53,7 +53,7 @@ namespace NiceDockCad.Core.Services
             _hideToken++;
             _hideAnimating = false;
 
-            if (!_enabled || !SystemParameters.ClientAreaAnimation)
+            if (!_enabled || !AnimationGate.ShouldAnimate)
             {
                 Reset();
                 window.Show();
@@ -91,7 +91,7 @@ namespace NiceDockCad.Core.Services
             if (window == null || shell == null) { window?.Hide(); return; }
 
             int token = ++_hideToken;
-            if (!_enabled || !SystemParameters.ClientAreaAnimation)
+            if (!_enabled || !AnimationGate.ShouldAnimate)
             {
                 Reset();
                 window.Hide();
