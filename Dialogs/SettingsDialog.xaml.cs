@@ -33,6 +33,13 @@ namespace NiceDockCad.Dialogs
         private bool _suppressEvents;
 
         /// <summary>
+        /// 本次打开设置以来用户是否真的改过东西（任何 SaveAndNotify / NotifyLive 都会置位）。
+        /// <para>★ 供「取消」判断是否需要回滚 + 广播 SettingsChanged：什么都没改时广播会让主窗口
+        ///   走一遍全量重建（DisposeAllIconPages + 重建页面按钮），纯属无谓开销。</para>
+        /// </summary>
+        private bool _settingsDirty;
+
+        /// <summary>
         /// 由主窗口注入：读取最近一次全局热键注册结果（null=成功）。
         /// 用委托而非强引用 MainWindow，保持对话框可独立构造。
         /// </summary>
@@ -918,6 +925,8 @@ namespace NiceDockCad.Dialogs
         /// </summary>
         private void NotifyLive()
         {
+            // 只有真正走「用户改动」这条链路才会到这里（调用方均已过 _suppressEvents 守卫）
+            _settingsDirty = true;
             _live.ApplySettingsFrom(_config);
             SettingsChanged?.Invoke();
             // 热键注册在 SettingsChanged 处理器里同步执行，故此时读到的已是最新结果
@@ -1166,6 +1175,17 @@ namespace NiceDockCad.Dialogs
         /// </summary>
         private async void CancelBtn_Click(object sender, RoutedEventArgs e)
         {
+            // ★ 什么都没改就直接关：无需回滚、无需写盘，更不能广播 SettingsChanged ——
+            //   广播会让主窗口全量重建（销毁全部 IconPage 实例 + 重建页面按钮），
+            //   既是无谓开销，也会让图标页丢掉已加载状态。
+            if (!_settingsDirty)
+            {
+                _saveDebounceTimer.Stop();
+                _logger.Action(LogCategory.Settings, "取消设置：本次未做任何改动");
+                Close();
+                return;
+            }
+
             try
             {
                 _saveDebounceTimer.Stop();

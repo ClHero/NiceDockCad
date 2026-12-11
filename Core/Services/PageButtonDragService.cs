@@ -146,7 +146,14 @@ namespace NiceDockCad.Core.Services
             btn.PreviewMouseMove += OnMouseMove;
             btn.PreviewMouseLeftButtonUp += OnMouseUp;
             btn.PreviewKeyDown += OnKeyDown;
-            btn.Loaded += (s, e) => SetupRenderTransform(btn, state);
+            btn.Loaded += (s, e) =>
+            {
+                // ★ 重新登记：按钮被「从面板移除再插回」（页面按钮差分刷新里的顺序对齐）后
+                //   Unloaded 已把状态摘掉，若这里不补登记，这枚按钮的长按拖拽排序就永久失效。
+                //   首次 Loaded 时这行是无害的重复赋值。
+                _states[btn] = state;
+                SetupRenderTransform(btn, state);
+            };
             btn.Unloaded += (s, e) =>
             {
                 StopArmingAnimation(state);

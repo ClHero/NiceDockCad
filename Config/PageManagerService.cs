@@ -350,7 +350,21 @@ namespace NiceDockCad.Config
                 }
 
                 // 3. 清理内存缓存（页面实例 / 图标数据 / 布局条目）
-                IconPageRegistry.Shared.TryRemove(pageId, out _);
+                // ★ 先 Dispose 再摘除：旧实现只 TryRemove，被删页面的弹窗实例没有任何人释放
+                //   （主窗口的全量刷新只遍历注册表里的残留项），弹窗会留在屏幕上靠关闭倒计时收尾。
+                if (IconPageRegistry.Shared.TryRemove(pageId, out var removedPage))
+                {
+                    try
+                    {
+                        removedPage.CancelCloseDelay();
+                        removedPage.IsOpen = false;
+                        removedPage.Dispose();
+                    }
+                    catch (Exception ex)
+                    {
+                        Debug.WriteLine($"[PageManager] 释放被删页面实例失败：{pageId}｜{ex.Message}");
+                    }
+                }
                 IconDataStore.Shared.TryRemove(pageId, out _);
                 IconCacheManager.IconData.TryRemove(pageId, out _);
                 Debug.WriteLine($"[PageManager] 清理内存缓存：{pageId}");

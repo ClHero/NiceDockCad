@@ -50,6 +50,37 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
+        /// 主界面子元素间距（横排时右侧留白、竖排时下方留白）。差分刷新与整体构建必须用同一套取值。
+        /// </summary>
+        public static Thickness GetItemMargin(AppConfig appConfig)
+            => appConfig.IconOrientation == ConfigOrientation.Vertical
+                ? new Thickness(0, 0, 0, 10)
+                : new Thickness(0, 0, 20, 0);
+
+        /// <summary>
+        /// 只构建<b>一个</b>页面按钮（差分刷新用）。
+        /// <para>页面新增 / 删除 / 改属性时只需替换变化的那几个按钮，
+        /// 其余按钮保持原实例 —— 它们挂着的 IconPage 因此不会被销毁、不会重载图标。</para>
+        /// </summary>
+        public Task<Button?> BuildPageButtonAsync(PageMeta meta, AppConfig appConfig)
+        {
+            var btn = ButtonBuilder.CreatePageButton(
+                meta,
+                _configService,
+                appConfig,
+                appConfig.PageButtonSize,
+                _layoutCache,
+                OnPageEdited!,
+                OnPageDeleted!,
+                OnPageReordered);
+
+            if (btn != null)
+                btn.Margin = GetItemMargin(appConfig);
+
+            return Task.FromResult(btn);
+        }
+
+        /// <summary>
         /// 构建主界面的StackPanel容器，包含Logo、页面按钮、添加按钮
         /// </summary>
         /// <param name="appConfig">应用配置</param>
@@ -111,9 +142,7 @@ namespace NiceDockCad.Core.Services
                 Orientation = ConvertToWpfOrientation(appConfig.IconOrientation)
             };
 
-            var itemMargin = appConfig.IconOrientation == ConfigOrientation.Vertical
-                ? new Thickness(0, 0, 0, 10)
-                : new Thickness(0, 0, 20, 0);
+            var itemMargin = GetItemMargin(appConfig);
 
             foreach (var child in children)
             {

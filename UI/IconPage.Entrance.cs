@@ -11,10 +11,13 @@ namespace NiceDockCad.UI
     /// <summary>
     /// IconPage 分部：图标网格的错峰入场（淡入 + 从下方浮入）。
     /// <para>
-    /// ★ 只在【该页面第一次展现】时播放一次，之后再次打开都不播 —— 避免每次进入都满屏闪一遍造成视觉疲劳。
-    ///   两级闸门：<see cref="_entrancePending"/> 管本次打开是否已排队，<see cref="_entrancePlayed"/>
-    ///   管这个页面实例在本次会话里是否已经消费过入场机会（消费后不再置位 pending）。
-    ///   刷新 / 拖拽排序 / 文件夹变更重建同样不会重播。
+    /// ★ 语义：【每个页面，本次启动第一次展现时播一次】。之后再次打开、切换页面、
+    ///   刷新整理，以及增删页面 / 改设置引发的全量重建，都不再重播。
+    ///   记录在 <see cref="IconEntranceGate.Process"/> 里，与实例生死无关。
+    /// </para>
+    /// <para>
+    /// ★ 消费时机在「打开」而不是「动画播完」：重建会销毁实例，
+    ///   凡是以"播放成功"为记账条件，重建过程一打断就漏记 → 页面重播（2026-12 实测）。
     /// </para>
     /// <para>
     /// ★ 绝不动按钮自己的 RenderTransform 引用：图标拖拽服务在 Loaded 时会把 RenderTransform
@@ -26,8 +29,6 @@ namespace NiceDockCad.UI
     public partial class IconPage
     {
         private bool _entrancePending;
-        /// <summary>本页面实例在本次会话里是否已经消费过入场机会；消费后不再重播。</summary>
-        private bool _entrancePlayed;
 
         /// <summary>
         /// ★ 本次加载/打开是否已经把图标预置为隐藏起点（Opacity=0）。
@@ -57,19 +58,26 @@ namespace NiceDockCad.UI
                 btn.Tag is CachedIcon icon && ReferenceEquals(icon, _cutIcon));
 
         /// <summary>
-        /// Opened 时调用：只有该页面从未播放过入场，才标记本次打开需要播放。
-        /// 已经播放过（或已在首次展现时消费过机会）则直接忽略，后续打开不再有动画。
+        /// Opened 时调用：为<b>这一页</b>抢占"本次启动的首次展现机会"。
+        ///
+        /// <para>★ 消费点必须在这里（打开瞬间），不能推迟到动画真正播出去的时候：
+        /// 增删页面 / 改设置会触发 <c>DisposeAllIconPages</c> 全量重建，
+        /// 若某一页在图标就绪前就被重建或关闭，等到 Play 里再记标记就永远记不上 ——
+        /// 这正是"没动过的页面又渐显一遍"的成因。现在打开即记账，实例怎么重建都不影响。</para>
+        ///
+        /// <para>抢占失败 = 这一页本次启动已经展现过 → 连隐藏起点都不要预置，
+        /// 图标直接正常显示。</para>
         /// </summary>
         internal void RequestIconEntrance()
         {
-            if (_entrancePlayed) return;
+            if (!IconEntranceGate.Process.TryConsume(_pageMeta.Id)) return;
             _entrancePending = true;
         }
 
         /// <summary>
-        /// 图标就绪后调用：若本次打开尚未消费入场机会，则错峰入场并清零闸门。
-        /// 关闭总开关 / 系统「减少动态效果」时同样消费掉机会（不播放但保持正常显示），
-        /// 这样首次展现机会只用一次，之后不会再尝试。
+        /// 图标就绪后调用：本页本次启动已抢到机会，则错峰入场。
+        /// 机会在 <see cref="RequestIconEntrance"/> 就已消费，这里不再重复记账；
+        /// 系统「减少动态效果」开着时直接恢复正常显示（机会同样不退回）。
         /// </summary>
         internal void PlayIconEntranceIfNeeded()
         {
@@ -79,12 +87,11 @@ namespace NiceDockCad.UI
             _entrancePreparedHidden = false;
             if (_disposed || !IsOpen) return;
 
-            // ★ 首次真正展现即消费掉入场机会：无论本次是否因系统设置而跳过动画，
-            //   之后再次打开都不再播放。图标入场为基本效果恒开，只尊重系统「减少动态效果」。
-            _entrancePlayed = true;
-
             if (!SystemParameters.ClientAreaAnimation)
+            {
+                RestoreIconsVisible();
                 return;
+            }
 
             var buttons = CollectIconButtons();
             if (buttons.Count == 0) return;
@@ -96,6 +103,17 @@ namespace NiceDockCad.UI
                 for (int i = 0; i < buttons.Count; i++)
                     AnimateIcon(buttons[i], i);
             }), DispatcherPriority.Loaded);
+        }
+
+        /// <summary>
+        /// 放弃播放时把图标恢复成"正常显示"。
+        /// ★ 必须做：冷加载路径在 RenderIcons 里把每个按钮预置成了 Opacity=0
+        ///   （见 <see cref="ShouldPrepareHiddenForEntrance"/>），一旦不播动画就会整页空白。
+        /// </summary>
+        private void RestoreIconsVisible()
+        {
+            foreach (UIElement child in IconContainer.Children)
+                if (child is Button btn) btn.Opacity = EntranceTargetOpacity(btn);
         }
 
         private System.Collections.Generic.List<Button> CollectIconButtons()

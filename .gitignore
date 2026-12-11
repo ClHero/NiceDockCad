@@ -32,3 +32,6 @@ publish_*/
 
 *.md
 !readme.md
+
+# 本地修改记录（只留在工作区，不进版本库）
+newCread.md

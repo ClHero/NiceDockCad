@@ -581,7 +581,7 @@ namespace NiceDockCad.UI
 
             RestoreScrollOffset(savedOffset);
 
-            // ★ 图标错峰入场只在此处（本次打开的首次网格渲染）消费一次；
+            // ★ 入场机会在 Opened 时（RequestIconEntrance）就已按页面抢定，这里只负责"播"；
             //   后续刷新 / 拖拽排序重建不会重播，避免每次操作都满屏闪动。
             PlayIconEntranceIfNeeded();
             return true;

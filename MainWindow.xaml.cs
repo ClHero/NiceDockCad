@@ -155,8 +155,10 @@ namespace NiceDockCad
                 },
                 OnAddPageClicked = async () =>
                 {
-                    _appConfig = await _configService.LoadAppConfigAsync();
-                    await RefreshMainContainerSeamlessAsync();
+                    // ★ 页面结构变化走差分刷新：只插新增页面的按钮，
+                    //   其它页面的按钮与 IconPage 实例原样保留（不会被连带重载图标）。
+                    await SyncPagesOrderFromDiskAsync();
+                    await RefreshPageStructureAsync();
                     ErrorPresenter.ShowIfHasErrors();
                 }
             };
@@ -885,7 +887,8 @@ namespace NiceDockCad
         /// </summary>
         private async Task OnPageEdited(PageMeta updatedMeta)
         {
-            await RefreshMainContainerSeamlessAsync();
+            // 差分刷新自己会比对元数据，只重建被编辑的这一页按钮
+            await RefreshPageStructureAsync();
             ErrorPresenter.ShowIfHasErrors();
         }
 
@@ -894,8 +897,8 @@ namespace NiceDockCad
         /// </summary>
         private async Task OnPageDeleted()
         {
-            _appConfig = await _configService.LoadAppConfigAsync();
-            await RefreshMainContainerSeamlessAsync();
+            await SyncPagesOrderFromDiskAsync();
+            await RefreshPageStructureAsync();
             ErrorPresenter.ShowIfHasErrors();
         }
         #endregion
@@ -954,8 +957,9 @@ namespace NiceDockCad
                 var dialog = new AddPageDialog { Owner = this };
                 if (dialog.ShowDialog() == true && dialog.IsConfirmed)
                 {
-                    _appConfig = await _configService.LoadAppConfigAsync();
-                    await RefreshMainContainerSeamlessAsync();
+                    // 差分刷新：只追加新页面按钮，其它页面不重建、不重载图标
+                    await SyncPagesOrderFromDiskAsync();
+                    await RefreshPageStructureAsync();
                     // 页面标题/路径等明细由 PageManagerService.CreatePageAsync 记录，这里补充结果状态
                     _loggerService.Info(LogCategory.Page, $"新增页面流程完成｜当前页面数={_appConfig.PagesOrder.Count}");
                 }
@@ -978,10 +982,12 @@ namespace NiceDockCad
                 {
                     try
                     {
-                        _iconCacheService.ClearAllCache();
+                        // ★ 页面增删 / 改属性 / 排序：一律走差分刷新。
+                        //   旧实现在这里 ClearAllCache() + 全量重建：既清空了所有页面的图标缓存
+                        //   （其它页面因此被迫重新扫描文件夹、重新提取 Shell 图标），
+                        //   又销毁了所有 IconPage 实例。现在只动变化的那一页。
                         await _layoutCache.InvalidateAllSizesAsync();
-                        IconCacheManager.CleanupUnusedPages(_appConfig.PagesOrder);
-                        await RefreshMainContainerSeamlessAsync();
+                        await RefreshPageStructureAsync();
                         _ = UpdateButtonOffsetsFromUIAsync();
                         ErrorPresenter.ShowIfHasErrors();
                     }

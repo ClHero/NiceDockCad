@@ -211,7 +211,9 @@ namespace NiceDockCad.Dialogs
 
                 // 同步内存中的 AppConfig（与 MainWindow 共享同一对象引用，无需重新从文件加载）
                 _appConfig.PagesOrder.Remove(id);
-                _iconCache.ClearAllCache();
+                // ★ 这里不再 ClearAllCache()：删除页面时 PageManagerService.DeletePageAsync 已按页清理
+                //   该页的磁盘缓存 / 内存图标数据。整库清空会让「没动的页面」也被迫重新扫描、重新提取图标，
+                //   表现为“删一个页面，别的页面全在重载图标”。
                 await LoadPagesAsync();
                 PagesChanged?.Invoke();
             }

@@ -1,4 +1,5 @@
 using NiceDockCad.Config;
+using NiceDockCad.Core.Helpers;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -107,6 +108,23 @@ namespace NiceDockCad.Core.Services
         /// </remarks>
         private static void ApplyShellPalette(Color skin)
         {
+            foreach (var (key, color) in ComputeShellPalette(skin, AccentColor()))
+                SetBrush(key, color);
+        }
+
+        /// <summary>
+        /// 外壳配色的<b>纯计算</b>版本：输入皮肤底色与强调色，输出「令牌键 → 颜色」。
+        /// 拆出来是为了可测试 —— 调色板一旦写错（深浅主题 × 皮肤 × 自定义色 的组合很多），
+        /// 只能靠单测穷举，不能靠人肉点界面。
+        ///
+        /// <para>★ 2026-12 修复：旧实现漏了 <c>Surface.Selected</c> 与 <c>Accent.Subtle</c>，
+        /// 于是深色皮肤 + 浅色主题时，导航选中项拿到浅色主题的近白填充、
+        /// 文字却是按深色皮肤派生出的近白 —— 白底白字，文字直接消失。
+        /// 现在所有"会被文字压住"的填充都在这里派生，并且统一过
+        /// <see cref="ContrastHelper"/> 做撞色反色。</para>
+        /// </summary>
+        public static IReadOnlyDictionary<string, Color> ComputeShellPalette(Color skin, Color accent)
+        {
             // 外壳底色：明显保留皮肤色相（浅色皮肤直接用，深色皮肤适度提亮）
             Color surface = ShellSurfaceFrom(skin);
             // 主文字：按底色亮度自动取深或浅，保证对比度
@@ -114,24 +132,35 @@ namespace NiceDockCad.Core.Services
             // 亮/暗模式判定：文字是深色 → 亮底；文字是浅色 → 暗底
             bool lightSurface = Luminance(text) < 0.5;
 
+            var map = new Dictionary<string, Color>(StringComparer.Ordinal);
+
             // ---- 表面层次 ----
             // 浮层朝"更亮"方向，凹陷朝"更暗"方向 —— 两种模式下层次关系一致
-            SetBrush("Surface.Dialog", surface);
-            SetBrush("Surface.Base", surface);
-            // 亮底→朝白微提亮做出浮起感；暗底→朝文字色（浅色）方向混合，
-            // 旧实现三元两支都写 Colors.White，暗色皮肤下的 Raised 层实际没有实现。
-            SetBrush("Surface.Raised", Mix(surface, lightSurface ? Colors.White : text, 0.05));
-            SetBrush("Surface.Sunken", Mix(surface, Colors.Black, lightSurface ? 0.04 : 0.12));
-            SetBrush("Surface.Disabled", Mix(surface, Colors.Black, lightSurface ? 0.06 : 0.16));
+            Color raised = Mix(surface, lightSurface ? Colors.White : text, 0.05);
+            map["Surface.Dialog"] = surface;
+            map["Surface.Base"] = surface;
+            map["Surface.Raised"] = raised;
+            map["Surface.Sunken"] = Mix(surface, Colors.Black, lightSurface ? 0.04 : 0.12);
+            map["Surface.Disabled"] = Mix(surface, Colors.Black, lightSurface ? 0.06 : 0.16);
+
+            // 选中底：强调色轻染，但只在底色同侧微调明度。
+            // 不能直接用主题里的值（浅色主题是近白）—— 那一支只在浅色外壳上成立。
+            // 系数 0.16 是上下夹出来的：低于 0.12 近白底上看不出选中态；
+            // 高于 0.20 会把中间灰皮肤(#808080)的选中面推到"近黑近白都读不清"的死区。
+            Color selected = Mix(surface, accent, 0.16);
+            map["Surface.Selected"] = selected;
 
             // ---- 文字层级 ----
-            // 由主文字向底色按比例回退，得到次级 / 三级 / 禁用（越低越弱，但仍可辨）
-            SetBrush("Text.Primary", text);
-            SetBrush("Text.Secondary", Mix(surface, text, 0.80));
+            // ★ 反色守卫：主文字必须同时压得住「卡片底 / 浮层 / 选中底」三种面。
+            //   只要有一个面跌破 4.5:1 就整体反色（近黑 ↔ 近白），不再逐支微调。
+            text = ContrastHelper.PickTextForBackgrounds(new[] { surface, raised, selected }, text);
+
+            map["Text.Primary"] = text;
+            map["Text.Secondary"] = Mix(surface, text, 0.80);
             // 三级文字（Caption 等辅助信息）：0.68 是实测下限 —— 再低在浅色皮肤上会跌破 4.5:1
-            SetBrush("Text.Tertiary", Mix(surface, text, 0.68));
-            SetBrush("Text.Disabled", Mix(surface, text, 0.40));
-            SetBrush("Text.Inverse", surface);
+            map["Text.Tertiary"] = Mix(surface, text, 0.68);
+            map["Text.Disabled"] = Mix(surface, text, 0.40);
+            map["Text.Inverse"] = surface;
 
             // ---- 描边 ----
             // 朝文字色方向混合 → 底色越深描边越亮，底色越浅描边越深，恒可辨。
@@ -139,41 +168,51 @@ namespace NiceDockCad.Core.Services
             //   Subtle 0.16 ≈ 1.4:1（柔和分隔，用于列表项之间）
             //   Default 0.30 ≈ 1.9:1（常规边框，兼顾美观与可辨）
             //   Strong  0.55 ≈ 3.4:1（满足 WCAG 1.4.11 对 UI 组件边界的 3:1 要求，用于输入框/焦点态）
-            SetBrush("Border.Subtle", Mix(surface, text, 0.16));
-            SetBrush("Border.Default", Mix(surface, text, 0.30));
-            SetBrush("Border.Strong", Mix(surface, text, 0.55));
-            SetBrush("Border.Disabled", Mix(surface, text, 0.18));
+            map["Border.Subtle"] = Mix(surface, text, 0.16);
+            map["Border.Default"] = Mix(surface, text, 0.30);
+            map["Border.Strong"] = Mix(surface, text, 0.55);
+            map["Border.Disabled"] = Mix(surface, text, 0.18);
 
             // ---- 悬停 / 按下叠加态 ----
             // 保持半透明（要叠加在按钮等已有底色之上），取文字色的低透明度版本：
             // 亮底 → 深色半透明叠加（变暗）；暗底 → 浅色半透明叠加（变亮）。
-            SetBrush("Surface.Hover", Color.FromArgb(0x14, text.R, text.G, text.B));
-            SetBrush("Surface.Pressed", Color.FromArgb(0x22, text.R, text.G, text.B));
+            map["Surface.Hover"] = Color.FromArgb(0x14, text.R, text.G, text.B);
+            map["Surface.Pressed"] = Color.FromArgb(0x22, text.R, text.G, text.B);
+
+            // ---- 强调弱底色（Accent.Subtle）----
+            // 用途：下拉框选中项底、按钮悬停底、滑块拇指悬停填充。
+            // ★ 同样不能沿用主题值：浅色主题是 Accent.50（近白），在深色皮肤上会白得刺眼，
+            //   且它上面的 Accent.Text 是按浅色主题挑的深蓝，一旦底色不变、文字变浅就撞色。
+            Color accentSubtle = Mix(surface, accent, lightSurface ? 0.12 : 0.24);
+            Color accentSubtleHover = Mix(surface, accent, lightSurface ? 0.20 : 0.34);
+            map["Accent.Subtle"] = accentSubtle;
+            map["Accent.SubtleHover"] = accentSubtleHover;
+            // 压在上面的强调文字（下拉框选中项）：优先保留强调色，读不清就反色
+            map["Accent.Text"] = ContrastHelper.PickTextForBackgrounds(new[] { accentSubtle }, accent);
 
             // Sweep.Brush 保留为换肤派生键以兼容旧主题资源；扫描光线运行时改用
             // DockAmbientPalette 生成的彩色渐变（见 DockSweepAnimationService.Attach），
             // 这里只是 XAML 布局前的兜底色，不再决定动画最终颜色。
-            SetBrush("Sweep.Brush", Color.FromArgb(0x40, text.R, text.G, text.B));
+            map["Sweep.Brush"] = Color.FromArgb(0x40, text.R, text.G, text.B);
 
             // 图标瓦片底板（IconPage L2）：同样取文字色的低透明度版本，
             // 亮底变暗 / 暗底变亮，恒与当前皮肤形成对比；半透明保证选中高亮可见。
-            SetBrush("Icon.Tile.Background", Color.FromArgb(0x12, text.R, text.G, text.B));
-            SetBrush("Icon.Tile.Border", Color.FromArgb(0x2E, text.R, text.G, text.B));
+            map["Icon.Tile.Background"] = Color.FromArgb(0x12, text.R, text.G, text.B);
+            map["Icon.Tile.Border"] = Color.FromArgb(0x2E, text.R, text.G, text.B);
 
             // ---- 玻璃层交互态（dock 栏 / IconPage / 「+」按钮）----
             // 这些表面直接压在壁纸上，必须是半透明叠加层；用强调色的不同 alpha 表达
             // 悬停 / 选中 / 选中+悬停 / 选中边框四级，取代原先散落在代码里的硬编码 #0078D7。
-            // 强调色刻意不随皮肤变（见本类说明），但随浅深主题取 600 / 400 级，这里读的是
-            // ThemeManager 刚应用完的 Accent.Default，故深色下自动变亮。
-            Color accent = AccentColor();
-            SetBrush("Glass.Hover", Color.FromArgb(0x30, accent.R, accent.G, accent.B));
-            SetBrush("Glass.Selected", Color.FromArgb(0x30, accent.R, accent.G, accent.B));
-            SetBrush("Glass.SelectedHover", Color.FromArgb(0x45, accent.R, accent.G, accent.B));
-            SetBrush("Glass.SelectedBorder", Color.FromArgb(0x99, accent.R, accent.G, accent.B));
+            map["Glass.Hover"] = Color.FromArgb(0x30, accent.R, accent.G, accent.B);
+            map["Glass.Selected"] = Color.FromArgb(0x30, accent.R, accent.G, accent.B);
+            map["Glass.SelectedHover"] = Color.FromArgb(0x45, accent.R, accent.G, accent.B);
+            map["Glass.SelectedBorder"] = Color.FromArgb(0x99, accent.R, accent.G, accent.B);
 
             // 提示文字底板：与外壳同色系、高不透明。用户把「弹出页面不透明度」拉到 0 时，
             // 弹窗会整块透明，此时加载中/空状态提示仍需要一块底才能读清（见 #17）。
-            SetBrush("Tip.Backplate", Color.FromArgb(0xB0, surface.R, surface.G, surface.B));
+            map["Tip.Backplate"] = Color.FromArgb(0xB0, surface.R, surface.G, surface.B);
+
+            return map;
         }
 
         /// <summary>

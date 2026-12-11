@@ -12,10 +12,15 @@ namespace NiceDockCad.Core.Services
     /// 让 UI 渲染阶段直接贴现成的位图，不再逐个同步调 SHGetFileInfo 占满消息泵。
     /// <para>并发受限（Shell 图标 API 内部有系统缓存，过度并行反而争用），
     /// 且全程尊重取消令牌——弹窗关闭 / 页面切换后可立即中止，不做无用功。</para>
+    /// <para>★ 并发单元必须是 STA，不能用线程池的 MTA 线程：
+    ///   .url（Internet 快捷方式，Steam / Epic 生成的游戏捷径就是这种）的图标由 Shell 的
+    ///   URL 图标处理程序解析其 IconFile，该处理程序只在 STA 单元正常解析；在 MTA 线程上会
+    ///   退化为「通用网页快捷方式」的空白白页图标，且被当作成功结果缓存进 IconBitmap——
+    ///   表现为图标页首次打开时这些图标变白，点一次刷新（走 STA 的 UI 线程）又恢复正常。</para>
     /// </summary>
     public static class IconBitmapPrefetchService
     {
-        /// <summary>并行上限：Shell 图标调用偏 IO / 系统缓存，适度并发即可。</summary>
+        /// <summary>并行上限：Shell 图标调用偏 IO / 系统缓存，适度并发即可。同时也是 STA 工作线程数。</summary>
         public const int MaxConcurrency = 4;
 
         /// <summary>
@@ -48,17 +53,22 @@ namespace NiceDockCad.Core.Services
             int done = 0;
             try
             {
+                // ★ 用专用 STA 线程池替代 Parallel.ForEach / 线程池线程：
+                //   .url 图标的解析依赖 STA 单元（详见类注释），线程池线程是 MTA，
+                //   会把 Steam / Epic 的 .url 游戏捷径全部取成空白白页图标。
                 await Task.Run(() =>
                 {
-                    Parallel.ForEach(pending,
-                        new ParallelOptions
+                    int next = -1;
+
+                    // 各工作线程共用一个游标，谁空谁取下一个，天然负载均衡
+                    void Worker()
+                    {
+                        while (!cancellationToken.IsCancellationRequested)
                         {
-                            MaxDegreeOfParallelism = MaxConcurrency,
-                            CancellationToken = cancellationToken
-                        },
-                        icon =>
-                        {
-                            if (cancellationToken.IsCancellationRequested) return;
+                            int index = Interlocked.Increment(ref next);
+                            if (index >= pending.Count) return;
+
+                            var icon = pending[index];
                             try
                             {
                                 var bitmap = extract(icon.FilePath!, iconSize);
@@ -70,7 +80,23 @@ namespace NiceDockCad.Core.Services
                             {
                                 Debug.WriteLine($"[IconBitmapPrefetch] 提取失败：{icon.FilePath}，{ex.Message}");
                             }
-                        });
+                        }
+                    }
+
+                    int workerCount = Math.Min(MaxConcurrency, pending.Count);
+                    var threads = new Thread[workerCount];
+                    for (int i = 0; i < workerCount; i++)
+                    {
+                        var thread = new Thread(Worker)
+                        {
+                            IsBackground = true,
+                            Name = $"IconPrefetchSTA{i}"
+                        };
+                        thread.SetApartmentState(ApartmentState.STA);
+                        threads[i] = thread;
+                        thread.Start();
+                    }
+                    foreach (var thread in threads) thread.Join();
                 }, cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)

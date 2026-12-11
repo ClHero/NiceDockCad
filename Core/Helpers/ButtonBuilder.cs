@@ -25,6 +25,26 @@ namespace NiceDockCad.Core.Helpers
         /// <summary>默认页按钮图标路径（灰色，来自内置图标目录，避免硬编码）</summary>
         public static string DefaultIconPath => BuiltInIconCatalog.Default.ImagePath;
 
+        #region 页面元数据附加属性（供主界面差分刷新判断"这一页到底变没变"）
+        /// <summary>
+        /// 页面按钮上挂的 <see cref="PageMeta"/> 快照。
+        /// <para>按钮的 <c>Tag</c> 里只有 pageId（拖拽服务按字符串读），
+        /// 不足以判断"标题/图标/文件夹是否被改过"。差分刷新需要拿旧元数据与新元数据比对，
+        /// 因此在创建按钮时把当时的元数据挂在附加属性上。</para>
+        /// </summary>
+        public static readonly DependencyProperty PageMetaProperty =
+            DependencyProperty.RegisterAttached(
+                "PageMeta", typeof(PageMeta), typeof(ButtonBuilder), new PropertyMetadata(null));
+
+        /// <summary>写入页面按钮的元数据快照。</summary>
+        public static void SetPageMeta(DependencyObject element, PageMeta? value)
+            => element.SetValue(PageMetaProperty, value);
+
+        /// <summary>读取页面按钮的元数据快照；非页面按钮（Logo /「+」按钮）返回 null。</summary>
+        public static PageMeta? GetPageMeta(DependencyObject element)
+            => (PageMeta?)element.GetValue(PageMetaProperty);
+        #endregion
+
         // 毛玻璃按钮画刷
         // ★ 刻意【不】改用 Surface.Base 等不透明语义令牌：dock 栏是半透明玻璃质感，直接压在
         //   用户壁纸上，换成不透明底色就会变成一排实心方块，玻璃感全失；且壁纸颜色不可控，
@@ -184,6 +204,10 @@ namespace NiceDockCad.Core.Helpers
             {
                 var icon = LoadButtonIcon(pageMeta.ButtonIconPath);
                 var btn = CreateBaseButton(pageMeta, icon, buttonSize);
+
+                // ★ 挂上元数据快照：主界面差分刷新靠它判断"这一页变没变"，
+                //   只有变了的按钮才重建，没变的按钮（及其已加载的 IconPage）原样保留。
+                SetPageMeta(btn, pageMeta);
 
                 // 预创建右键菜单（无延迟，消除卡顿）
                 btn.ContextMenu = CreateContextMenu(pageMeta, configService, onEdited, onDeleted);

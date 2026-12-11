@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Imaging;
@@ -250,16 +251,57 @@ namespace NiceDockCad.Core.Services
         /// <summary>
         /// 后台预提取专用：只走线程友好的 SHGetFileInfo，避开需要 STA 单元的接口，
         /// 并把结果冻结，使其能在后台线程创建、UI 线程直接贴现。
-        /// <para>供 <c>IconBitmapPrefetchService</c> 在 Task.Run 中并行调用；
+        /// <para>供 <c>IconBitmapPrefetchService</c> 调用（该服务已改用 STA 工作线程）。
         /// UI 渲染遇到 null 时会退回到常规 GetIcon / 占位图，不影响正确性。</para>
+        /// <para>★ .url 例外：Internet 快捷方式的图标由 Shell 的 URL 图标处理程序按
+        ///   IconFile 解析，该处理程序只在 STA 单元工作。若本方法被 MTA 线程调用，
+        ///   .url 会静默退化成「通用网页快捷方式」空白图标并被缓存 → 图标页首次显示全白、
+        ///   刷新才恢复。因此这里对 .url 做一次 STA 兜底，调用方即使在线程池线程也安全。</para>
         /// </summary>
         public BitmapSource? GetIconForBackground(string filePath, int size)
         {
             if (string.IsNullOrEmpty(filePath)) return null;
+
+            if (IsInternetShortcut(filePath) && Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+                return ExtractOnStaThread(filePath, size);
+
             var bitmap = GetIconFromSHGetFileInfo(filePath, size);
             if (bitmap != null && bitmap.CanFreeze && !bitmap.IsFrozen)
                 bitmap.Freeze();
             return bitmap;
+        }
+
+        /// <summary>是否为 .url（Internet 快捷方式）文件。</summary>
+        private static bool IsInternetShortcut(string path)
+            => path.EndsWith(".url", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// 在临时 STA 线程上提取一次图标（.url 专用兜底）。
+        /// 提取结果已是冻结位图，可安全带回调用线程。
+        /// </summary>
+        private BitmapSource? ExtractOnStaThread(string filePath, int size)
+        {
+            BitmapSource? result = null;
+            try
+            {
+                var thread = new Thread(() => result = GetIconFromSHGetFileInfo(filePath, size))
+                {
+                    IsBackground = true,
+                    Name = "ShellIconSTA"
+                };
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
+                thread.Join();
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ShellItemService] STA 线程提取 .url 图标失败：{filePath}，{ex.Message}");
+                return null;
+            }
+
+            if (result != null && result.CanFreeze && !result.IsFrozen)
+                result.Freeze();
+            return result;
         }
 
         /// <summary>
