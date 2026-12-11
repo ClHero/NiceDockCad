@@ -106,9 +106,9 @@ namespace NiceDockCad.Core.Services
                 ? new RectangleGeometry(new Rect(0, 0, w, h), DockMetrics.ShellCornerRadius, DockMetrics.ShellCornerRadius)
                 : null;
 
-            // 配置关闭 / 系统「减少动态效果」/ 空闲停帧：停表并把光条移出视野。
-            // ★ 空闲时不是把时钟 Pause 住，而是彻底移除动画（原因见 DockAmbientAnimationService.SyncClockState）。
-            if (!_enabled || !AnimationGate.ShouldAnimate || BackgroundAnimationPause.IsPaused)
+            // 配置关闭 / 系统「减少动态效果」：停表并把光条移出视野。
+            // ★ 空闲停帧不在此列：空闲时是“冻结在当前相位”，不能把光条移走（否则恢复时会有跳变）。
+            if (!_enabled || !AnimationGate.ShouldAnimate)
             {
                 ClearClocks();
                 _transform.BeginAnimation(TranslateTransform.XProperty, null);
@@ -118,6 +118,13 @@ namespace NiceDockCad.Core.Services
                     _brushTransform.BeginAnimation(TranslateTransform.XProperty, null);
                     _brushTransform.X = 0;
                 }
+                return;
+            }
+
+            // 空闲停帧期间不建动画：恢复时 SyncClockState 会原地续播。
+            if (BackgroundAnimationPause.IsPaused)
+            {
+                Freeze();
                 return;
             }
 
@@ -140,28 +147,41 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 暂停门变化：停帧 = 移除动画并移出视野，恢复 = 重新 Apply。
-        /// <para>★ 保留已 Pause 的动画层会让分层窗口周期性闪一下（实测帧差 37 vs 静止 0），
-        ///   所以这里不用 ClockController.Pause。</para>
+        /// 暂停门变化：停帧 = 基值对齐当前值后暂停时钟（画面停在原处、不闪），恢复 = 原地续播。
+        /// <para>★ 根因：暂停的时钟退出逐帧求值后，属性会回落到<b>基值</b>；基值本身是
+        ///   "光条移出视野"，于是每 250ms 左右整层消失一帧，就是肉眼看到的闪烁。
+        ///   让基值等于正在显示的像素后，回落目标与显示一致，闪的条件消失。
+        ///   机制同 <see cref="DockAmbientAnimationService.FreezeAnimated"/>。</para>
         /// </summary>
         private void SyncClockState()
         {
             if (BackgroundAnimationPause.IsPaused)
-            {
-                if (_transform == null) return;
-                ClearClocks();
-                _transform.BeginAnimation(TranslateTransform.XProperty, null);
-                _transform.X = -DockMetrics.SweepBarWidth;
-                if (_brushTransform != null)
-                {
-                    _brushTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                    _brushTransform.X = 0;
-                }
-            }
+                Freeze();
+            else if (_moveClock != null)
+                Resume();
             else
-            {
                 Apply();
+        }
+
+        /// <summary>基值对齐 + 时钟暂停：相位保留，恢复瞬间像素不变。</summary>
+        private void Freeze()
+        {
+            if (_transform == null) return;
+
+            _transform.SetValue(TranslateTransform.XProperty, _transform.X);
+            _moveClock?.Controller?.Pause();
+
+            if (_brushTransform != null)
+            {
+                _brushTransform.SetValue(TranslateTransform.XProperty, _brushTransform.X);
+                _colorClock?.Controller?.Pause();
             }
+        }
+
+        private void Resume()
+        {
+            _moveClock?.Controller?.Resume();
+            _colorClock?.Controller?.Resume();
         }
 
         private void ClearClocks()

@@ -48,13 +48,11 @@ namespace NiceDockCad.Core.Services
         {
             public Ellipse Element = null!;
             public double Size;
-            /// <summary>当前这一轮闪烁的时钟，换轮时替换并回收。</summary>
-            public AnimationClock? Clock;
         }
 
-        // ★ 所有正在跑的时钟：暂停门关闭时统一 Pause，恢复时统一 Resume。
-        //   持有时钟而不是重启动画，才能让呼吸 / 极光停在当前相位而不是跳回起点。
-        private readonly List<AnimationClock> _clocks = new();
+        // ★ 正在动画的「目标 + 属性」：停帧时把当前值固化成基值，然后切断时钟。
+        //   不能只 Pause 时钟——暂停后属性会回落到基值，而图层的基值是 Opacity=0，会闪。
+        private readonly List<AnimatedProperty> _animated = new();
 
         private readonly List<StardustDot> _stardustDots = new();
         private Random? _stardustRng;
@@ -92,57 +90,96 @@ namespace NiceDockCad.Core.Services
 
         private void OnFrameRateChanged() => Apply();
 
-        /// <summary>把动画挂到元素属性上，并记下可控时钟以便暂停。</summary>
+        /// <summary>把动画挂到元素属性上，并记下「目标 + 属性」，以便停帧时把当前值固化成基值。</summary>
         private void BeginTracked(UIElement target, DependencyProperty property, AnimationTimeline animation)
-        {
-            var clock = animation.CreateClock();
-            target.ApplyAnimationClock(property, clock);
-            _clocks.Add(clock);
-        }
+            => Track(target, property, animation);
 
         /// <summary>画刷 / 变换（Freezable）没有 BeginAnimation(clock) 重载，只能用 ApplyAnimationClock。</summary>
         private void BeginTracked(Animatable target, DependencyProperty property, AnimationTimeline animation)
+            => Track(target, property, animation);
+
+        private void Track(DependencyObject target, DependencyProperty property, AnimationTimeline animation)
         {
             var clock = animation.CreateClock();
-            target.ApplyAnimationClock(property, clock);
-            _clocks.Add(clock);
+            switch (target)
+            {
+                case UIElement element:
+                    element.ApplyAnimationClock(property, clock);
+                    break;
+                case Animatable animatable:
+                    animatable.ApplyAnimationClock(property, clock);
+                    break;
+                default:
+                    return;
+            }
+
+            // 同一属性只保留最后一个时钟（星尘每轮都会重建，不清理会无限增长）。
+            _animated.RemoveAll(e => ReferenceEquals(e.Target, target) && e.Property == property);
+            _animated.Add(new AnimatedProperty(target, property, clock));
         }
 
         /// <summary>
-        /// 暂停门变化：**停掉整个动画层**，而不是把时钟 Pause 住。
-        /// <para>★ 实测结论（踩过坑）：在 <c>AllowsTransparency=True</c> 的分层窗口里，
-        ///   保留一个已 Pause 的透明动画层，DWM 合成会周期性把这一层"丢一帧"，
-        ///   表现为背景每 ~300ms 闪一下（帧差 37 vs 静止 0）。直接移除动画、隐藏图层就完全没有该现象。</para>
-        /// <para>★ 代价：恢复时动画从起点重来。用户此时才刚把鼠标移回 dock，看不出相位差。</para>
+        /// 停帧：**先把基值对齐当前显示值，再暂停时钟**。
+        /// <para>
+        /// ★「掉一帧」的真正机制：暂停的时钟退出逐帧求值，WPF 在随后某次属性失效 / 重绘时
+        ///   按<b>基值</b>取值。这些图层的 XAML 基值是兜底的 <c>Opacity="0"</c>，
+        ///   于是那一帧整层透明——下一帧时钟又被拉起来求值，层又出现。
+        ///   于是画面在「当前相位」和「整层消失」之间来回跳，
+        ///   实测约 250~300ms 一次、帧差 0 → 37 → 0 的方波。
+        /// </para>
+        /// <para>
+        /// ★ 根治点不是"别暂停"，而是**让回落目标等于正在显示的画面**：
+        ///   基值写成当前动画值后，无论求值走动画路径还是回落路径，看到的像素完全一致，闪的条件消失。
+        /// </para>
+        /// <para>
+        /// ★ 保留时钟（Pause 而不是断开）是为了恢复时能原地续播：相位连续，不会从起点跳一下。
+        /// </para>
+        /// </summary>
+        private void FreezeAnimated()
+        {
+            foreach (var entry in _animated)
+            {
+                // 先取当前生效值（此刻动画仍在跑，GetValue 拿到的就是屏上那一帧的值）。
+                object current = entry.Target.GetValue(entry.Property);
+                // 基值对齐：动画仍覆盖它，显示不变；一旦回落，回落到的也是同一画面。
+                entry.Target.SetValue(entry.Property, current);
+                entry.Clock.Controller?.Pause();
+            }
+        }
+
+        /// <summary>恢复：原相位续播（基值已被对齐，恢复瞬间像素不变）。</summary>
+        private void ResumeAnimated()
+        {
+            foreach (var entry in _animated)
+                entry.Clock.Controller?.Resume();
+        }
+
+        private readonly struct AnimatedProperty
+        {
+            public AnimatedProperty(DependencyObject target, DependencyProperty property, AnimationClock clock)
+            {
+                Target = target;
+                Property = property;
+                Clock = clock;
+            }
+
+            public DependencyObject Target { get; }
+            public DependencyProperty Property { get; }
+            public AnimationClock Clock { get; }
+        }
+
+        /// <summary>
+        /// 暂停门变化：暂停时冻结在当前画面（不闪、相位不丢），恢复时原地续播。
+        /// <para>★ 根因与修法见 <see cref="FreezeAnimated"/>：不是"别暂停"，而是让基值等于显示值。</para>
         /// </summary>
         private void SyncClockState()
         {
             if (BackgroundAnimationPause.IsPaused)
-            {
-                StopAll();
-            }
+                FreezeAnimated();
+            else if (_animated.Count > 0)
+                ResumeAnimated();
             else
-            {
                 Apply();
-                FadeInAfterResume();
-            }
-        }
-
-        /// <summary>
-        /// 恢复时用 180ms 淡入，遮掉"图层从无到有"的那一下突兀变化（实测会有一帧帧差 37 的跳变）。
-        /// </summary>
-        private void FadeInAfterResume()
-        {
-            if (_host == null || !AnimationGate.ShouldAnimate) return;
-
-            // 基值保持 1（动画结束回落到基值），动画本身只是 0 → 1 的一次性过渡。
-            _host.BeginAnimation(UIElement.OpacityProperty, null);
-            _host.Opacity = 1;
-            _host.BeginAnimation(UIElement.OpacityProperty,
-                AnimationFrameRate.Apply(new DoubleAnimation(0, 1, TimeSpan.FromSeconds(0.18))
-                {
-                    FillBehavior = FillBehavior.Stop
-                }));
         }
 
         /// <summary>
@@ -386,12 +423,8 @@ namespace NiceDockCad.Core.Services
 
             // 换位的唯一入口：本轮完全淡出后，先挪到新随机点，再开始下一轮闪烁。
             twinkle.Completed += (_, _) => OnTwinkleCompleted(dot);
-            // 换轮时回收上一轮的时钟，跟踪表不会随闪烁次数无限增长。
-            if (dot.Clock != null) _clocks.Remove(dot.Clock);
-            var clock = twinkle.CreateClock();
-            dot.Clock = clock;
-            _clocks.Add(clock);
-            dot.Element.ApplyAnimationClock(UIElement.OpacityProperty, clock);
+            // 换轮时 Track 会自动替换同一属性的旧记录，跟踪表不会随闪烁次数无限增长。
+            Track(dot.Element, UIElement.OpacityProperty, twinkle);
         }
 
         private void OnTwinkleCompleted(StardustDot dot)
@@ -421,9 +454,9 @@ namespace NiceDockCad.Core.Services
         /// <summary>停掉所有背景动画、隐藏所有层并归位。互斥切换的第一步。</summary>
         private void StopAll()
         {
-            // 跟踪表只服务于暂停门；停表后旧时钟全部作废，必须清空，
-            // 否则暂停门恢复时会去 Resume 一批已经不再驱动任何属性的时钟。
-            _clocks.Clear();
+            // 跟踪表只服务于停帧；这里所有时钟都会随 HideAndStop 被切断，必须清空，
+            // 否则停帧时会去固化一批已经不再驱动任何属性的记录。
+            _animated.Clear();
 
             HideAndStop(_glow);
             HideAndStop(_aurora);
