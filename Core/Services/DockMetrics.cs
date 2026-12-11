@@ -120,11 +120,25 @@ namespace NiceDockCad.Core.Services
         /// <summary>随机布点期望的最小归一化间距（尽力满足，非硬约束）。</summary>
         public const double StardustMinSeparation = 0.13;
 
-        /// <summary>星尘在动画播放期间重新随机布点的间隔（秒）。</summary>
-        public const double StardustMoveIntervalSeconds = 2.6;
+        /// <summary>星尘单次明灭的随机系数下限（乘在 <see cref="StardustTwinkleSeconds"/> 上）。</summary>
+        public const double StardustTwinkleJitterMin = 0.7;
 
-        /// <summary>星尘迁移到新位置的浮动时长（秒），必须小于重排间隔以免动画互相打断。</summary>
-        public const double StardustMoveDurationSeconds = 1.6;
+        /// <summary>星尘单次明灭的随机系数上限。</summary>
+        public const double StardustTwinkleJitterMax = 1.3;
+
+        /// <summary>
+        /// ★ 星尘换位的唯一时机：一次「淡入→最亮→淡出」走完、透明度回到 0 时。
+        /// 绝不在光点可见期间移动——否则会看到它在最亮时飘到别处再消失（用户明确否定的观感）。
+        /// </summary>
+        public static double StardustCycleSeconds(double jitter)
+            => StardustTwinkleSeconds * (double.IsFinite(jitter) ? jitter : 1.0);
+
+        /// <summary>
+        /// 星尘换位的准入判定：只有完全透明（淡出终态）才允许挪窝。
+        /// 服务在动画 Completed 回调里用一次，防止未来改动把换位提前到最亮时。
+        /// </summary>
+        public static bool StardustCanRelocate(double opacity)
+            => double.IsFinite(opacity) && opacity <= 0.001;
 
         /// <summary>极光流带宽度占面板宽度的比例。</summary>
         public const double AuroraBandRatio = 0.6;

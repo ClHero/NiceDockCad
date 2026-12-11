@@ -140,7 +140,8 @@
                         </LinearGradientBrush>
                     </Rectangle.OpacityMask>
                 </Rectangle>
-                <!-- 星尘：彩色光点由服务按面板尺寸动态布置、错峰明灭，并在播放期间持续随机换位 -->
+                <!-- 星尘：彩色光点原位淡入淡出；只有完全淡出（Opacity=0）后才换到新的随机位置，
+                     绝不在最亮时移动，否则会变成“飘走的光点”而不是闪烁的星星 -->
                 <Canvas x:Name="StardustCanvas" Visibility="Collapsed"/>
             </Grid>
 

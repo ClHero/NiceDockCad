@@ -40,18 +40,17 @@ namespace NiceDockCad.Core.Services
         private TranslateTransform? _auroraBrushTransform;
         private TranslateTransform? _flowBrushTransform;
 
-        /// <summary>星尘光点的运行时状态：位移用 TranslateTransform，只走合成不触发布局。</summary>
+        /// <summary>
+        /// 星尘光点的运行时状态。★ 光点在一次明灭周期内【绝不动位置】：
+        /// 只在透明度回到 0 后换到新的随机点，用户看到的才是“原地闪烁、随机出现”。
+        /// </summary>
         private sealed class StardustDot
         {
             public Ellipse Element = null!;
-            public TranslateTransform Transform = null!;
-            public double BaseX;   // 当前视觉位置的基准（Canvas.Left）
-            public double BaseY;
             public double Size;
         }
 
         private readonly List<StardustDot> _stardustDots = new();
-        private DispatcherTimer? _stardustMoveTimer;
         private Random? _stardustRng;
         private double _stardustWidth;
         private double _stardustHeight;
@@ -223,7 +222,7 @@ namespace NiceDockCad.Core.Services
             _stardust.Children.Clear();
             _stardustDots.Clear();
 
-            // ★ 每次「显示 / 重新切回」都换种子：位置不再固定，隐藏后再出现必然不同。
+            // ★ 每次「显示 / 重新切回」都换种子：初始位置不固定，隐藏后再出现必然不同。
             //   Guid 保证短时间内连续切换也不会撞种子；同一 seed 同时驱动尺寸/相位/颜色随机。
             int seed = HashCode.Combine(Environment.TickCount, Guid.NewGuid().GetHashCode());
             var positions = DockMetrics.StardustRandomPositions(DockMetrics.StardustCount, seed);
@@ -246,92 +245,67 @@ namespace NiceDockCad.Core.Services
                     Fill = new SolidColorBrush(DockAmbientPalette.Pick(rng)),
                     Opacity = 0
                 };
-                var translate = new TranslateTransform(0, 0);
-                dot.RenderTransform = translate;
                 Canvas.SetLeft(dot, left);
                 Canvas.SetTop(dot, top);
                 _stardust.Children.Add(dot);
-                _stardustDots.Add(new StardustDot
-                {
-                    Element = dot,
-                    Transform = translate,
-                    BaseX = left,
-                    BaseY = top,
-                    Size = size
-                });
+                var state = new StardustDot { Element = dot, Size = size };
+                _stardustDots.Add(state);
 
-                // 基准 1.1s × 0.7~1.3 随机系数：比旧值 2.8s 明显加快，又不至于闪成噪点。
-                double seconds = DockMetrics.StardustTwinkleSeconds * (0.7 + rng.NextDouble() * 0.6);
-                var twinkle = new DoubleAnimation(0.25, 0.95, TimeSpan.FromSeconds(seconds))
-                {
-                    BeginTime = TimeSpan.FromSeconds(rng.NextDouble() * DockMetrics.StardustTwinkleSeconds),
-                    AutoReverse = true,
-                    RepeatBehavior = RepeatBehavior.Forever,
-                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-                };
-                dot.BeginAnimation(UIElement.OpacityProperty, twinkle);
+                // 首轮用随机 BeginTime 错峰；之后每点按自己的节奏循环。
+                StartTwinkle(state, firstRound: true);
             }
-
-            // ★ 用户反馈的重点：位置不能只在切换动画类型时随机，播放期间也要持续变化。
-            StartStardustMoveTimer();
         }
-
-        /// <summary>启动“播放中持续换位”的定时器；重排用位移动画过渡，不瞬移。</summary>
-        private void StartStardustMoveTimer()
-        {
-            StopStardustMoveTimer();
-            _stardustMoveTimer = new DispatcherTimer(DispatcherPriority.Render)
-            {
-                Interval = TimeSpan.FromSeconds(DockMetrics.StardustMoveIntervalSeconds)
-            };
-            _stardustMoveTimer.Tick += OnStardustMoveTick;
-            _stardustMoveTimer.Start();
-        }
-
-        private void StopStardustMoveTimer()
-        {
-            if (_stardustMoveTimer == null) return;
-            _stardustMoveTimer.Stop();
-            _stardustMoveTimer.Tick -= OnStardustMoveTick;
-            _stardustMoveTimer = null;
-        }
-
-        private void OnStardustMoveTick(object? sender, EventArgs e) => MoveStardustDots();
 
         /// <summary>
-        /// 播放期间重新随机全部光点位置。
-        /// ★ 只动 TranslateTransform：先“重定基准”到当前视觉位置（画面不跳），
-        ///   再把位移从 0 缓动到新目标，避免直接改 Canvas.Left/Top 触发布局。
+        /// 播放一次「淡入 → 最亮 → 淡出」。★ RepeatBehavior 故意不设 Forever：
+        /// 必须在淡出结束时拿到 Completed，才能在【透明度为 0】这一刻换位。
         /// </summary>
-        private void MoveStardustDots()
+        private void StartTwinkle(StardustDot dot, bool firstRound)
         {
-            if (_stardustRng == null || _stardustDots.Count == 0) return;
+            var rng = _stardustRng;
+            if (rng == null || !_stardustDots.Contains(dot)) return;
 
-            var targets = DockMetrics.StardustRandomPositions(_stardustDots.Count, _stardustRng.Next());
-            var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
-            var duration = TimeSpan.FromSeconds(DockMetrics.StardustMoveDurationSeconds);
+            double jitter = DockMetrics.StardustTwinkleJitterMin
+                          + rng.NextDouble() * (DockMetrics.StardustTwinkleJitterMax - DockMetrics.StardustTwinkleJitterMin);
+            double half = DockMetrics.StardustCycleSeconds(jitter);   // 0.77~1.43s，单程
+            double peak = 0.65 + rng.NextDouble() * 0.35;             // 亮度也逐轮微调
 
-            for (int i = 0; i < _stardustDots.Count; i++)
+            var twinkle = new DoubleAnimation(0, peak, TimeSpan.FromSeconds(half))
             {
-                var dot = _stardustDots[i];
-                // 关键：先读取动画中的当前位移，再停表重定基准，视觉位置保持连续。
-                double visualX = dot.BaseX + dot.Transform.X;
-                double visualY = dot.BaseY + dot.Transform.Y;
-                dot.Transform.BeginAnimation(TranslateTransform.XProperty, null);
-                dot.Transform.BeginAnimation(TranslateTransform.YProperty, null);
-                dot.BaseX = visualX;
-                dot.BaseY = visualY;
-                dot.Transform.X = 0;
-                dot.Transform.Y = 0;
+                BeginTime = firstRound
+                    ? TimeSpan.FromSeconds(rng.NextDouble() * DockMetrics.StardustTwinkleSeconds)
+                    : TimeSpan.Zero,
+                AutoReverse = true,   // 正向淡入、反向淡出，总时长 2×half，结束时 Opacity=0
+                FillBehavior = FillBehavior.HoldEnd,
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
 
-                double targetX = Math.Max(0, targets[i].Nx * _stardustWidth - dot.Size / 2);
-                double targetY = Math.Max(0, targets[i].Ny * _stardustHeight - dot.Size / 2);
+            // 换位的唯一入口：本轮完全淡出后，先挪到新随机点，再开始下一轮闪烁。
+            twinkle.Completed += (_, _) => OnTwinkleCompleted(dot);
+            dot.Element.BeginAnimation(UIElement.OpacityProperty, twinkle);
+        }
 
-                dot.Transform.BeginAnimation(TranslateTransform.XProperty,
-                    new DoubleAnimation(0, targetX - visualX, duration) { EasingFunction = ease });
-                dot.Transform.BeginAnimation(TranslateTransform.YProperty,
-                    new DoubleAnimation(0, targetY - visualY, duration) { EasingFunction = ease });
-            }
+        private void OnTwinkleCompleted(StardustDot dot)
+        {
+            // 已经切走动画类型 / 释放时，旧动画的 Completed 可能迟到，直接忽略。
+            if (_stardust == null || !_stardustDots.Contains(dot) || _stardustRng == null) return;
+            // ★ 硬门槛：没完全淡出就绝不换位，杜绝“最亮时飘走”。
+            if (!DockMetrics.StardustCanRelocate(dot.Element.Opacity)) return;
+
+            // 延后一帧再重启，避免在动画 Completed 回调内部 BeginAnimation 引发重入。
+            // 服务本身不是 DispatcherObject，借宿主元素的 Dispatcher 延后一帧。
+            _stardust.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!_stardustDots.Contains(dot) || _stardustRng == null) return;
+
+                // ★ 此刻 Opacity 仍为 0（淡出终值被 HoldEnd 保持），搬位置用户看不见。
+                //   绝不用 TranslateTransform 做可见位移——那会变成“最亮时飘走再消失”。
+                var target = DockMetrics.StardustRandomPositions(1, _stardustRng.Next())[0];
+                Canvas.SetLeft(dot.Element, Math.Max(0, target.Nx * _stardustWidth - dot.Size / 2));
+                Canvas.SetTop(dot.Element, Math.Max(0, target.Ny * _stardustHeight - dot.Size / 2));
+
+                StartTwinkle(dot, firstRound: false);
+            }), DispatcherPriority.Render);
         }
         #endregion
 
@@ -361,22 +335,15 @@ namespace NiceDockCad.Core.Services
                 _flowBrushTransform.Y = 0;
             }
 
-            StopStardustMoveTimer();
+            // 先清空点集合：让已排队的 Completed 回调自检失败、不会重启闪烁。
+            _stardustDots.Clear();
             _stardustRng = null;
             if (_stardust != null)
             {
                 // UIElementCollection 枚举出 object，必须显式声明 UIElement，否则无法调 BeginAnimation。
                 foreach (UIElement child in _stardust.Children)
-                {
                     child.BeginAnimation(UIElement.OpacityProperty, null);
-                    if (child.RenderTransform is TranslateTransform t)
-                    {
-                        t.BeginAnimation(TranslateTransform.XProperty, null);
-                        t.BeginAnimation(TranslateTransform.YProperty, null);
-                    }
-                }
                 _stardust.Children.Clear();
-                _stardustDots.Clear();
                 _stardust.Visibility = Visibility.Collapsed;
             }
         }

@@ -42,11 +42,22 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
-        public void StardustMoveDuration_DoesNotOverlapNextReshuffle()
+        public void StardustCycleSeconds_TracksJitterAndHandlesNonFinite()
         {
-            Assert.True(DockMetrics.StardustMoveDurationSeconds > 0);
-            Assert.True(DockMetrics.StardustMoveDurationSeconds < DockMetrics.StardustMoveIntervalSeconds,
-                "位移动画未结束就重排会造成跳点");
+            Assert.Equal(0.77, DockMetrics.StardustCycleSeconds(DockMetrics.StardustTwinkleJitterMin), 6);
+            Assert.Equal(1.43, DockMetrics.StardustCycleSeconds(DockMetrics.StardustTwinkleJitterMax), 6);
+            Assert.Equal(DockMetrics.StardustTwinkleSeconds, DockMetrics.StardustCycleSeconds(double.NaN), 6);
+        }
+
+        [Fact]
+        public void StardustRelocate_OnlyWhenFullyInvisible()
+        {
+            // 用户明确否定的观感：光点最亮时移动到别处再渐隐。
+            Assert.True(DockMetrics.StardustCanRelocate(0));
+            Assert.True(DockMetrics.StardustCanRelocate(0.0005));
+            Assert.False(DockMetrics.StardustCanRelocate(0.2));
+            Assert.False(DockMetrics.StardustCanRelocate(0.95));  // 最亮时禁止换位
+            Assert.False(DockMetrics.StardustCanRelocate(double.NaN));
         }
     }
 }
