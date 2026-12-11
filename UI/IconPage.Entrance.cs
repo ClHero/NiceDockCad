@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using NiceDockCad.Config;
 using NiceDockCad.Core.Services;
 
 namespace NiceDockCad.UI
@@ -29,6 +30,33 @@ namespace NiceDockCad.UI
         private bool _entrancePlayed;
 
         /// <summary>
+        /// ★ 本次加载/打开是否已经把图标预置为隐藏起点（Opacity=0）。
+        /// 必须早于按钮进入视觉树设置，否则会先渲染一帧“全亮”再被动画压到 0（用户看到的闪现）。
+        /// </summary>
+        private bool _entrancePreparedHidden;
+
+        /// <summary>本次渲染是否要为入场动画预置隐藏起点。纯判定，供 RenderIcons 逐项调用。</summary>
+        internal bool ShouldPrepareHiddenForEntrance()
+            => _entrancePending && SystemParameters.ClientAreaAnimation && !_disposed && IsOpen;
+
+        /// <summary>
+        /// 缓存命中路径（网格不重建）：在 Popup 首次渲染前把已有按钮压到隐藏起点。
+        /// 冷加载路径由 RenderIcons 在 CreateIconItem 后逐个预置，不经过这里。
+        /// </summary>
+        internal void PrepareExistingIconsHiddenForEntrance()
+        {
+            if (!ShouldPrepareHiddenForEntrance() || IconContainer.Children.Count == 0) return;
+            _entrancePreparedHidden = true;
+            foreach (UIElement child in IconContainer.Children)
+                if (child is Button btn) btn.Opacity = 0;
+        }
+
+        /// <summary>入场动画的目标透明度：只认图标状态，不读按钮当前值（当前值已被预置成 0）。</summary>
+        private double EntranceTargetOpacity(Button btn)
+            => IconPageMetrics.EntranceTargetOpacity(
+                btn.Tag is CachedIcon icon && ReferenceEquals(icon, _cutIcon));
+
+        /// <summary>
         /// Opened 时调用：只有该页面从未播放过入场，才标记本次打开需要播放。
         /// 已经播放过（或已在首次展现时消费过机会）则直接忽略，后续打开不再有动画。
         /// </summary>
@@ -47,6 +75,8 @@ namespace NiceDockCad.UI
         {
             if (!_entrancePending) return;
             _entrancePending = false;
+            // 已预置的隐藏起点即将由动画接管；之后 ApplyCutVisual / 重绘不再受它影响。
+            _entrancePreparedHidden = false;
             if (_disposed || !IsOpen) return;
 
             // ★ 首次真正展现即消费掉入场机会：无论本次是否因系统设置而跳过动画，
@@ -76,18 +106,17 @@ namespace NiceDockCad.UI
             return list;
         }
 
-        private static void AnimateIcon(Button btn, int order)
+        private void AnimateIcon(Button btn, int order)
         {
             double delay = IconPageMetrics.EntranceDelay(order);
             var duration = TimeSpan.FromSeconds(IconPageMetrics.EntranceItemSeconds);
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
 
-            // ★ 关键：把「起始态」写成本地值。带 BeginTime 的动画在 delay 到达之前并不激活，
-            //   若只靠动画的 From=0，等待期显示的是基值（Opacity=1，完全可见），
-            //   于是错峰等待的图标都是可见的，主观看上去只有位移、没有从无到有的渐显。
-            //   先记下当前目标透明度（正常=1，剪切态=0.4，由 ApplyCutVisual 预设），
-            //   再把本地值压到 0（不可见）作为起点，等待期保持隐藏，轮到自己时真正 0→目标 淡入。
-            double targetOpacity = btn.Opacity;
+            // ★ 起始态必须在按钮进视觉树【之前】就写好（见 RenderIcons / PrepareExistingIconsHiddenForEntrance）。
+            //   带 BeginTime 的动画在 delay 到达之前并不激活，若等到这里才压 Opacity=0，
+            //   中间已经渲染过一帧“全部图标全亮”，于是用户看到：一次性显示 → 消失 → 渐显。
+            //   这里只再写一次作为兜底，并依据图标状态算出正确的目标透明度。
+            double targetOpacity = EntranceTargetOpacity(btn);
             btn.Opacity = 0;
             var fade = new DoubleAnimation(0, targetOpacity, duration)
             {

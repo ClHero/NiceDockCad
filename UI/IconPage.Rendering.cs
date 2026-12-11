@@ -519,16 +519,28 @@ namespace NiceDockCad.UI
 
             var ordered = icons.OrderBy(i => i.OrderIndex).ToList();
             int batchSize = pumpMessages ? IconPageMetrics.ColdRenderBatchSize : int.MaxValue;
+
+            // ★ 闪现根因修复：入场动画的隐藏起点必须在按钮进视觉树之前写好。
+            //   原先只在 PlayIconEntranceIfNeeded 的延迟回调里压 Opacity=0，中间已渲染出一帧
+            //   “全部图标全亮”，于是观感是「显示 → 消失 → 渐显」。这里先预置。
+            bool hideForEntrance = ShouldPrepareHiddenForEntrance();
+            _entrancePreparedHidden = hideForEntrance;
+
             for (int i = 0; i < ordered.Count; i++)
             {
                 // ★ 每批开始前检查代数：泵消息期间若用户切换页面触发了重绘/关闭，
                 //   代数已变，旧循环必须立即停手，不能往新重建的 Children 里继续加按钮。
                 if (pumpMessages &&
                     (generation != System.Threading.Volatile.Read(ref _renderGeneration) || _disposed || !IsOpen))
+                {
+                    // 本次不会走到 PlayIconEntranceIfNeeded，预置标记不能留到下一次操作。
+                    _entrancePreparedHidden = false;
                     return false; // 被打断：由调用方决定是否稍后重来
+                }
 
                 var icon = ordered[i];
                 var btn = CreateIconItem(icon);
+                if (hideForEntrance) btn.Opacity = 0;
                 double left = icon.GridColumn * _itemSize;
                 double top = icon.GridRow * _itemSize;
                 Canvas.SetLeft(btn, left);
@@ -546,7 +558,10 @@ namespace NiceDockCad.UI
             // 分批渲染可能中途因代数变化中止；收尾布局只在完整渲染时执行
             if (pumpMessages &&
                 (generation != System.Threading.Volatile.Read(ref _renderGeneration) || _disposed || !IsOpen))
+            {
+                _entrancePreparedHidden = false;
                 return false;
+            }
 
             // ★ Canvas 高度至少覆盖 GridRows 行，确保空行也能拖入（否则拖出检测会误判）
             int maxRow = Math.Max(icons.Max(i => i.GridRow), GridRows - 1);

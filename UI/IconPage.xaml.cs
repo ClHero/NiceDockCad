@@ -283,6 +283,10 @@ namespace NiceDockCad.UI
                 // 0''. 本次打开需要一次图标错峰入场：首次加载在 RenderIcons 后消费，
                 //      缓存命中（图标已就绪）时由 SilentRefresh 路径立即消费。
                 RequestIconEntrance();
+                // 缓存命中（网格不重建）时，现有按钮同样要在 Popup 首帧前压到隐藏起点。
+                // 冷加载路径由 RenderIcons 在创建按钮时预置，这里不重复。
+                if (_iconsLoaded)
+                    PrepareExistingIconsHiddenForEntrance();
 
                 // 0. 安装全局键盘钩子 + 将 Popup 窗口置为前台，确保 F2 等快捷键可靠
                 InstallKeyboardHook();
@@ -569,8 +573,10 @@ namespace NiceDockCad.UI
         {
             if (icon == null) return;
             var btn = FindButtonForIcon(icon);
-            if (btn != null)
-                btn.Opacity = cut ? 0.4 : 1.0;
+            // ★ 入场动画已把按钮预置为隐藏起点：此时不能写 1.0/0.4，否则会先亮一帧；
+            //   目标透明度由 EntranceTargetOpacity 在动画里按剪切状态正确还原。
+            if (btn != null && !_entrancePreparedHidden)
+                btn.Opacity = IconPageMetrics.EntranceTargetOpacity(cut);
         }
 
         /// <summary>

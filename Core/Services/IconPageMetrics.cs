@@ -87,6 +87,15 @@ namespace NiceDockCad.Core.Services
         /// </summary>
         public static double EntranceDelay(int order)
             => (order > 0 ? order : 0) * EntranceStaggerSeconds;
+
+        /// <summary>被剪切图标的常驻透明度（虚化，但仍可见）。</summary>
+        public const double CutOpacity = 0.4;
+
+        /// <summary>
+        /// 入场动画结束后的目标透明度。纯函数：正常 1.0、剪切态 0.4。
+        /// 入场前按钮本地值会被压到 0，所以目标值不能从当前 Opacity 读取。
+        /// </summary>
+        public static double EntranceTargetOpacity(bool cut) => cut ? CutOpacity : 1.0;
         #endregion
 
         #region 选中态按钮高度地板

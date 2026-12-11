@@ -198,6 +198,16 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
+        public void EntranceTargetOpacity_IsIndependentOfCurrentOpacity()
+        {
+            // 入场前按钮本地值会被压到 0；目标透明度必须只由“是否剪切”决定，
+            // 否则动画会变成 0→0，图标再也显示不出来。
+            Assert.Equal(1.0, IconPageMetrics.EntranceTargetOpacity(false), 6);
+            Assert.Equal(0.4, IconPageMetrics.EntranceTargetOpacity(true), 6);
+            Assert.Equal(IconPageMetrics.CutOpacity, IconPageMetrics.EntranceTargetOpacity(true), 6);
+        }
+
+        [Fact]
         public void ColdRenderBatchSize_IsResponsiveButNotTooSmall()
         {
             // 分批泵消息：太小会让批数过多、渲染变慢；太大则点击响应不及时。
