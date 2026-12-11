@@ -161,6 +161,45 @@ namespace NiceDockCad.Core.Services
         #region 图标获取（含覆盖层）
 
         /// <summary>
+        /// 把「包装 GDI 句柄」的 BitmapSource 深拷贝为独立的、已冻结的像素位图。
+        /// <para>
+        /// ★ 关键：<c>Imaging.CreateBitmapSourceFromHIcon/HBitmap</c> 返回的对象只是
+        /// 包了 HICON/HBITMAP 句柄，不是像素副本。句柄在调用方 finally 里被
+        /// DestroyIcon/DeleteObject 销毁后，这个位图被缓存复用（IconBitmap 随内存缓存
+        /// 长期驻留），句柄被系统回收／重用时就渲染成纯白图标 —— 表现为「反复打开后
+        /// 部分图标变白」。因此必须在句柄仍有效时把像素真正拷出来，脱离原生资源。
+        /// </para>
+        /// </summary>
+        private static BitmapSource? CloneToFrozenBitmap(BitmapSource? source)
+        {
+            if (source == null) return null;
+            try
+            {
+                // 统一转成 Pbgra32 再 CopyPixels：强制材料化像素，彻底脱离 GDI 句柄。
+                var converted = new FormatConvertedBitmap(
+                    source, System.Windows.Media.PixelFormats.Pbgra32, null, 0);
+                int stride = converted.PixelWidth * 4; // Pbgra32 = 4 字节/像素
+                var pixels = new byte[stride * converted.PixelHeight];
+                converted.CopyPixels(pixels, stride, 0);
+
+                var frozen = new WriteableBitmap(
+                    converted.PixelWidth, converted.PixelHeight,
+                    converted.DpiX, converted.DpiY,
+                    System.Windows.Media.PixelFormats.Pbgra32, null);
+                frozen.WritePixels(
+                    new Int32Rect(0, 0, converted.PixelWidth, converted.PixelHeight),
+                    pixels, stride, 0);
+                if (frozen.CanFreeze) frozen.Freeze();
+                return frozen;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[ShellItemService] 图标像素深拷贝失败：{ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
         /// 后台预提取专用：只走线程友好的 SHGetFileInfo，避开需要 STA 单元的接口，
         /// 并把结果冻结，使其能在后台线程创建、UI 线程直接贴现。
         /// <para>供 <c>IconBitmapPrefetchService</c> 在 Task.Run 中并行调用；
@@ -266,12 +305,15 @@ namespace NiceDockCad.Core.Services
 
                     try
                     {
-                        // HBITMAP → BitmapSource
-                        return Imaging.CreateBitmapSourceFromHBitmap(
+                        // HBITMAP → BitmapSource → 像素深拷贝并冻结：
+                        // CreateBitmapSourceFromHBitmap 只包装 hbm 句柄，DeleteObject 后
+                        // 缓存复用的位图会变白；必须在句柄有效时拷贝出独立像素。
+                        var wrapped = Imaging.CreateBitmapSourceFromHBitmap(
                             hbm,
                             IntPtr.Zero,
                             Int32Rect.Empty,
                             BitmapSizeOptions.FromEmptyOptions());
+                        return CloneToFrozenBitmap(wrapped);
                     }
                     finally
                     {
@@ -319,13 +361,15 @@ namespace NiceDockCad.Core.Services
 
                 try
                 {
-                    // Icon → BitmapSource
+                    // Icon → BitmapSource。★ 必须在句柄有效时完成像素深拷贝：
+                    // CreateBitmapSourceFromHIcon 只包装 HICON，句柄销毁后缓存复用会变白。
                     using (Icon icon = Icon.FromHandle(shfi.hIcon))
                     {
-                        return Imaging.CreateBitmapSourceFromHIcon(
+                        var wrapped = Imaging.CreateBitmapSourceFromHIcon(
                             icon.Handle,
                             Int32Rect.Empty,
                             BitmapSizeOptions.FromEmptyOptions());
+                        return CloneToFrozenBitmap(wrapped);
                     }
                 }
                 finally

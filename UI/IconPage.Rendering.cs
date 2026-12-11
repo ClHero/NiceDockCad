@@ -96,9 +96,12 @@ namespace NiceDockCad.UI
                 {
                     // #9：扫描是 await 出来的，回 UI 前弹窗可能已被 Dispose
                     if (_disposed) return;
-                    // ★ 首次冷加载分批泵消息：图标多时用户仍能在加载期间即时切换页面
-                    RenderIcons(icons, pumpMessages: true);
-                    _iconsLoaded = true;
+                    // ★ 首次冷加载分批泵消息：图标多时用户仍能在加载期间即时切换页面。
+                    //   RenderIcons 返回 false = 渲染被页面切换/关闭中途打断，此时
+                    //   绝不能标记「已加载」——否则再次打开会走缓存分支跳过渲染，
+                    //   页面停在「加载中」或只有半截图标，必须点刷新才恢复。
+                    if (RenderIcons(icons, pumpMessages: true))
+                        _iconsLoaded = true;
                 }, DispatcherPriority.Render);
             }
             catch (Exception ex)
@@ -411,7 +414,12 @@ namespace NiceDockCad.UI
         /// 让"加载期间切换页面"的点击能即时处理，消除卡顿。
         /// 其他重绘（重命名/拖拽/刷新）保持默认 false，同步契约与行为完全不变。
         /// </param>
-        private void RenderIcons(List<CachedIcon> icons, bool pumpMessages = false)
+        /// <returns>
+        /// true = 完整渲染到底（含空列表）；false = 分批泵消息期间被页面切换/关闭打断。
+        /// 调用方（冷加载）据此决定是否标记 _iconsLoaded：被打断时保持 false，
+        /// 下次打开重新走完整加载，避免停在「加载中 / 半截图标」。
+        /// </returns>
+        private bool RenderIcons(List<CachedIcon> icons, bool pumpMessages = false)
         {
             int generation = System.Threading.Interlocked.Increment(ref _renderGeneration);
 
@@ -454,7 +462,7 @@ namespace NiceDockCad.UI
                 // ★ 确保拖放目标已注册
                 AttachDropTargetIfNeeded();
                 RestoreScrollOffset(savedOffset);
-                return;
+                return true; // 空列表也是一次完整渲染
             }
 
             // ★ 注册跨页面移动处理器（每个 IconPage 实例注册自己的）
@@ -517,7 +525,7 @@ namespace NiceDockCad.UI
                 //   代数已变，旧循环必须立即停手，不能往新重建的 Children 里继续加按钮。
                 if (pumpMessages &&
                     (generation != System.Threading.Volatile.Read(ref _renderGeneration) || _disposed || !IsOpen))
-                    return;
+                    return false; // 被打断：由调用方决定是否稍后重来
 
                 var icon = ordered[i];
                 var btn = CreateIconItem(icon);
@@ -538,7 +546,7 @@ namespace NiceDockCad.UI
             // 分批渲染可能中途因代数变化中止；收尾布局只在完整渲染时执行
             if (pumpMessages &&
                 (generation != System.Threading.Volatile.Read(ref _renderGeneration) || _disposed || !IsOpen))
-                return;
+                return false;
 
             // ★ Canvas 高度至少覆盖 GridRows 行，确保空行也能拖入（否则拖出检测会误判）
             int maxRow = Math.Max(icons.Max(i => i.GridRow), GridRows - 1);
@@ -561,6 +569,7 @@ namespace NiceDockCad.UI
             // ★ 图标错峰入场只在此处（本次打开的首次网格渲染）消费一次；
             //   后续刷新 / 拖拽排序重建不会重播，避免每次操作都满屏闪动。
             PlayIconEntranceIfNeeded();
+            return true;
         }
 
         /// <summary>
