@@ -30,6 +30,13 @@ namespace NiceDockCad.UI
     /// </summary>
     public partial class IconPage
     {
+        /// <summary>
+        /// 渲染代数：每次 RenderIcons 进入时自增。冷加载分批泵消息期间，
+        /// 若用户切换页面触发了重绘 / 关闭，代数变化会让旧批次立即中止，
+        /// 防止旧的同步循环往已被清空重建的 Children 里继续添加按钮。
+        /// </summary>
+        private int _renderGeneration;
+
         #region 异步图标加载（Opened后立即触发，无延迟）
         private async Task LoadIconsAsync()
         {
@@ -71,12 +78,26 @@ namespace NiceDockCad.UI
                     }
                 }
 
+                // ★ 后台并行预提取图标位图并冻结：把原本要占住 UI 线程的 N 次 Shell 图标提取
+                //   移到后台完成。冷加载（磁盘缓存 / 首次扫描）时这里并行提取；内存缓存命中时
+                //   IconBitmap 已在位、PrefetchAsync 会跳过，二次打开近乎零成本。
+                //   提取全程尊重 _scanCts：页面切换 / 弹窗关闭后可立即中止。
+                await IconBitmapPrefetchService.PrefetchAsync(
+                    icons,
+                    (int)(DefaultIconSize * _scale),
+                    ShellItemService.Instance.GetIconForBackground,
+                    _scanCts.Token);
+
+                // 预提取期间弹窗可能已关闭；回 UI 前再确认一次
+                if (_disposed || _scanCts.IsCancellationRequested) return;
+
                 // 使用Render优先级：图标数据就绪后立即渲染到UI，无延迟
                 await Dispatcher.InvokeAsync(() =>
                 {
                     // #9：扫描是 await 出来的，回 UI 前弹窗可能已被 Dispose
                     if (_disposed) return;
-                    RenderIcons(icons);
+                    // ★ 首次冷加载分批泵消息：图标多时用户仍能在加载期间即时切换页面
+                    RenderIcons(icons, pumpMessages: true);
                     _iconsLoaded = true;
                 }, DispatcherPriority.Render);
             }
@@ -145,6 +166,14 @@ namespace NiceDockCad.UI
                         && !ReferenceEquals(replaced, newIcons))
                         ReleaseIcons(replaced);
                     _iconData[_pageMeta.Id] = newIcons;
+
+                    // ★ 后台并行预提取新增图标的位图，避免回 UI 渲染时同步调 Shell 占满消息泵
+                    await IconBitmapPrefetchService.PrefetchAsync(
+                        newIcons,
+                        (int)(DefaultIconSize * _scale),
+                        ShellItemService.Instance.GetIconForBackground,
+                        _scanCts.Token);
+                    if (_disposed || _scanCts.IsCancellationRequested) return;
 
                     // ★ 只保存图标缓存，不在此处 SaveLayout
                     //    因为此时部分图标 GridRow=-1（无布局信息），SaveLayout 会把 -1 写入布局文件
@@ -376,8 +405,16 @@ namespace NiceDockCad.UI
         /// <summary>
         /// 渲染图标到 Canvas 面板。
         /// </summary>
-        private void RenderIcons(List<CachedIcon> icons)
+        /// <param name="icons">待渲染图标。</param>
+        /// <param name="pumpMessages">
+        /// 冷加载首次渲染传 true：每批添加后同步泵一次 UI 消息，
+        /// 让"加载期间切换页面"的点击能即时处理，消除卡顿。
+        /// 其他重绘（重命名/拖拽/刷新）保持默认 false，同步契约与行为完全不变。
+        /// </param>
+        private void RenderIcons(List<CachedIcon> icons, bool pumpMessages = false)
         {
+            int generation = System.Threading.Interlocked.Increment(ref _renderGeneration);
+
             // ★ 全量重建前先记住滚动位置：下面 Children.Clear() 会让 ExtentHeight 归零，
             //   ScrollViewer 随即把 VerticalOffset 夹到 0；文件夹监听 / 静默刷新 / Shell 命令同步
             //   因此会把视图弹回顶部（图标超过一屏时尤其明显）。
@@ -472,15 +509,36 @@ namespace NiceDockCad.UI
                 occupiedSlots.Add((row, col));
             }
 
-            foreach (var icon in icons.OrderBy(i => i.OrderIndex))
+            var ordered = icons.OrderBy(i => i.OrderIndex).ToList();
+            int batchSize = pumpMessages ? IconPageMetrics.ColdRenderBatchSize : int.MaxValue;
+            for (int i = 0; i < ordered.Count; i++)
             {
+                // ★ 每批开始前检查代数：泵消息期间若用户切换页面触发了重绘/关闭，
+                //   代数已变，旧循环必须立即停手，不能往新重建的 Children 里继续加按钮。
+                if (pumpMessages &&
+                    (generation != System.Threading.Volatile.Read(ref _renderGeneration) || _disposed || !IsOpen))
+                    return;
+
+                var icon = ordered[i];
                 var btn = CreateIconItem(icon);
                 double left = icon.GridColumn * _itemSize;
                 double top = icon.GridRow * _itemSize;
                 Canvas.SetLeft(btn, left);
                 Canvas.SetTop(btn, top);
                 IconContainer.Children.Add(btn);
+
+                // 批末同步泵一次消息泵：让排队的输入（切换页面点击 / 快捷键）得到处理，
+                // 否则图标多时 UI 线程会被整段循环独占，用户必须等渲染完才能操作。
+                if (pumpMessages && (i + 1) % batchSize == 0 && i + 1 < ordered.Count)
+                {
+                    Dispatcher.Invoke(new Action(() => { }), DispatcherPriority.Input);
+                }
             }
+
+            // 分批渲染可能中途因代数变化中止；收尾布局只在完整渲染时执行
+            if (pumpMessages &&
+                (generation != System.Threading.Volatile.Read(ref _renderGeneration) || _disposed || !IsOpen))
+                return;
 
             // ★ Canvas 高度至少覆盖 GridRows 行，确保空行也能拖入（否则拖出检测会误判）
             int maxRow = Math.Max(icons.Max(i => i.GridRow), GridRows - 1);

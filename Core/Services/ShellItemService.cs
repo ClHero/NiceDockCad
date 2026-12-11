@@ -161,6 +161,21 @@ namespace NiceDockCad.Core.Services
         #region 图标获取（含覆盖层）
 
         /// <summary>
+        /// 后台预提取专用：只走线程友好的 SHGetFileInfo，避开需要 STA 单元的接口，
+        /// 并把结果冻结，使其能在后台线程创建、UI 线程直接贴现。
+        /// <para>供 <c>IconBitmapPrefetchService</c> 在 Task.Run 中并行调用；
+        /// UI 渲染遇到 null 时会退回到常规 GetIcon / 占位图，不影响正确性。</para>
+        /// </summary>
+        public BitmapSource? GetIconForBackground(string filePath, int size)
+        {
+            if (string.IsNullOrEmpty(filePath)) return null;
+            var bitmap = GetIconFromSHGetFileInfo(filePath, size);
+            if (bitmap != null && bitmap.CanFreeze && !bitmap.IsFrozen)
+                bitmap.Freeze();
+            return bitmap;
+        }
+
+        /// <summary>
         /// 获取 Shell 项的图标（含覆盖层，如快捷方式箭头）
         /// 优先使用 SHGetFileInfo（稳定可靠），IShellItemImageFactory 作为备选
         /// </summary>

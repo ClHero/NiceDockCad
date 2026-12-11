@@ -62,6 +62,15 @@ namespace NiceDockCad.Core.Services
         public static double IconTopMargin(double itemSize, double scale, double labelHeight)
             => Math.Max(0, (itemSize - 10 - IconTileHeight(scale) - 2 - labelHeight) / 2 - 1);
 
+        #region 冷加载分批渲染
+        /// <summary>
+        /// 冷加载渲染时每批添加的图标数。每批之间同步泵一次 UI 消息，
+        /// 让页面切换点击能即时处理，避免"等全部图标渲染完才能切换"的卡顿。
+        /// 纯常量，供单测锁定批大小在合理区间。
+        /// </summary>
+        public const int ColdRenderBatchSize = GridColumns;
+        #endregion
+
         #region 图标错峰入场动画
         /// <summary>图标入场：单个图标淡入+上浮时长（秒）。</summary>
         public const double EntranceItemSeconds = 0.26;

@@ -230,9 +230,12 @@ namespace NiceDockCad.UI
             borderFactory.AppendChild(contentPresenterFactory);
             btn.Template = new ControlTemplate(typeof(Button)) { VisualTree = borderFactory };
 
-            // ★ 使用 ShellItemService 获取图标（直接传路径，稳定可靠，含覆盖层）
-            BitmapSource? imageSource = null;
-            if (!string.IsNullOrEmpty(icon.FilePath))
+            // ★ 优先贴现成位图：冷加载时已由 IconBitmapPrefetchService 在后台并行提取并冻结，
+            //   UI 渲染此处零 Shell 调用，不再占满消息泵。
+            //   回退路径：预提取被取消 / 磁盘缓存反序列化的旧对象 / 内置图标，
+            //   仍在 UI 线程取一次（数量少，且二次打开后会被后台预提取补齐）。
+            BitmapSource? imageSource = icon.IconBitmap;
+            if (imageSource == null && !string.IsNullOrEmpty(icon.FilePath))
             {
                 imageSource = ShellItemService.Instance.GetIcon(icon.FilePath, (int)(DefaultIconSize * _scale));
             }

@@ -23,6 +23,15 @@ namespace NiceDockCad.Config
         [System.Text.Json.Serialization.JsonIgnore]
         public IntPtr ShellItemPtr { get; set; } = IntPtr.Zero;
 
+        /// <summary>
+        /// 后台预提取并冻结的图标位图（运行时使用，不序列化）。
+        /// <para>冷加载时在后台线程提取 Shell 图标并 Freeze，回 UI 渲染直接贴现成的位图，
+        /// 避免 CreateIconItem 在 UI 线程逐个同步调 SHGetFileInfo 占满消息泵；
+        /// 冻结后可跨线程共享，且随 IconData 内存缓存复用 → 二次打开秒显。</para>
+        /// </summary>
+        [System.Text.Json.Serialization.JsonIgnore]
+        public BitmapSource? IconBitmap { get; set; }
+
         /// <summary>系统排序键（如 PKEY_ItemNameDisplay），用于与资源管理器一致的排序</summary>
         public string SortKey { get; set; } = string.Empty;
 

@@ -196,5 +196,24 @@ namespace NiceDockCad.Tests
             double last = IconPageMetrics.EntranceDelay(IconPageMetrics.GridColumns * IconPageMetrics.GridRows - 1);
             Assert.True(last + IconPageMetrics.EntranceItemSeconds < 1.0);
         }
+
+        [Fact]
+        public void ColdRenderBatchSize_IsResponsiveButNotTooSmall()
+        {
+            // 分批泵消息：太小会让批数过多、渲染变慢；太大则点击响应不及时。
+            Assert.True(IconPageMetrics.ColdRenderBatchSize >= 4,
+                "批太小会导致泵消息次数过多、冷加载变慢");
+            Assert.True(IconPageMetrics.ColdRenderBatchSize <= IconPageMetrics.GridColumns,
+                "批不得超过一行列数，否则一整屏渲染完才让出消息泵");
+        }
+
+        [Fact]
+        public void PrefetchConcurrency_IsBounded()
+        {
+            // Shell 图标调用并发必须受限，避免系统缓存争用与句柄风暴
+            Assert.True(IconBitmapPrefetchService.MaxConcurrency >= 1);
+            Assert.True(IconBitmapPrefetchService.MaxConcurrency <= 8,
+                "预提取并发过高会争用 Shell 图标缓存");
+        }
     }
 }
