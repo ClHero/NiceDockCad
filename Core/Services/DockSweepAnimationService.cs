@@ -27,6 +27,10 @@ namespace NiceDockCad.Core.Services
         private bool _enabled;
         private bool _applied;
 
+        // ★ 可控时钟：暂停时保留进度，恢复时原地继续（见 BackgroundAnimationPause）。
+        private AnimationClock? _moveClock;
+        private AnimationClock? _colorClock;
+
         /// <summary>绑定 XAML 中的扫描光线层；宽度和圆角裁剪均由 DockMetrics 唯一来源驱动。</summary>
         public void Attach(Border host, Rectangle bar, TranslateTransform transform)
         {
@@ -39,6 +43,7 @@ namespace NiceDockCad.Core.Services
             _host.SizeChanged += OnHostSizeChanged;
             // 帧率上限变化时重启（已在跑的 timeline 不会自动变速）
             AnimationFrameRate.Changed += OnFrameRateChanged;
+            BackgroundAnimationPause.Changed += SyncClockState;
         }
 
         private void OnFrameRateChanged() => Apply();
@@ -84,8 +89,9 @@ namespace NiceDockCad.Core.Services
                 : null;
 
             // 配置关闭，或系统开启「减少动态效果」：停表并移到视野外。
-            if (!_enabled || !SystemParameters.ClientAreaAnimation)
+            if (!_enabled || !AnimationGate.ShouldAnimate)
             {
+                ClearClocks();
                 _transform.BeginAnimation(TranslateTransform.XProperty, null);
                 _transform.X = -DockMetrics.SweepBarWidth;
                 if (_brushTransform != null)
@@ -102,21 +108,58 @@ namespace NiceDockCad.Core.Services
                 {
                     RepeatBehavior = RepeatBehavior.Forever
                 });
-            _transform.BeginAnimation(TranslateTransform.XProperty, animation);
+            _moveClock = animation.CreateClock();
+            _transform.ApplyAnimationClock(TranslateTransform.XProperty, _moveClock);
 
             // 颜色周期比位移周期短：光线每前进一段就在换色，而不是整条固定颜色平移。
-            _brushTransform?.BeginAnimation(TranslateTransform.XProperty,
-                AnimationFrameRate.Apply(
+            _colorClock = AnimationFrameRate.Apply(
                     new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.SweepColorCycleSeconds))
                     {
                         RepeatBehavior = RepeatBehavior.Forever
-                    }));
+                    }).CreateClock();
+            _brushTransform?.ApplyAnimationClock(TranslateTransform.XProperty, _colorClock);
+
+            // 新建的时钟一定处于运行态，按当前门状态校正一次。
+            SyncClockState();
+        }
+
+        /// <summary>按暂停门状态 Pause / Resume 时钟。进度保留，恢复时从原位置继续。</summary>
+        private void SyncClockState()
+        {
+            PauseOrResume(_moveClock);
+            PauseOrResume(_colorClock);
+        }
+
+        private static void PauseOrResume(AnimationClock? clock)
+        {
+            if (clock == null) return;
+            try
+            {
+                var controller = clock.Controller;
+                if (controller == null) return;
+                if (BackgroundAnimationPause.IsPaused)
+                    controller.Pause();
+                else
+                    controller.Resume();
+            }
+            catch (InvalidOperationException)
+            {
+                // 时钟已被替换 / 已结束：忽略即可，下一次 Apply 会重建。
+            }
+        }
+
+        private void ClearClocks()
+        {
+            _moveClock = null;
+            _colorClock = null;
         }
 
         public void Dispose()
         {
             AnimationFrameRate.Changed -= OnFrameRateChanged;
+            BackgroundAnimationPause.Changed -= SyncClockState;
             if (_host != null) _host.SizeChanged -= OnHostSizeChanged;
+            ClearClocks();
             _transform?.BeginAnimation(TranslateTransform.XProperty, null);
             _brushTransform?.BeginAnimation(TranslateTransform.XProperty, null);
             _host = null;

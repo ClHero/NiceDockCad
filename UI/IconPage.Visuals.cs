@@ -307,6 +307,10 @@ namespace NiceDockCad.UI
                 }
             };
 
+            // ★ 位图缓存：图标底板是固定尺寸的静态内容（圆角 + 边框 + 降采样后的图标），
+            //   入场 / 悬停 / 选中加高的每次变换都直接复用这张位图，不再逐帧重新光栅化。
+            NiceDockCad.UI.Helpers.UIRenderHelper.EnableBitmapCache(tile);
+
             // ── 悬停高亮（不干扰选中状态） ──
             btn.MouseEnter += (s, e) =>
             {

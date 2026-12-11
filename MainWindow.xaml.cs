@@ -45,6 +45,12 @@ namespace NiceDockCad
         /// <summary>显隐滑入滑出：只动 GlassBorder 变换，不改窗口持久化坐标（基本效果，恒开）。</summary>
         private readonly DockVisibilityAnimationService _visibilityService = new();
 
+        /// <summary>
+        /// 鼠标离开主界面的宽限计时器：超时后暂停背景动画，把常驻逐帧循环压成 0 帧。
+        /// 只做停表，不改画面，用户看不出跳变；鼠标一回来立即从原相位继续。
+        /// </summary>
+        private DispatcherTimer? _pointerAwayTimer;
+
         /// <summary>背景动画开关便捷读取点：仅控制主界面背景动画，其它动画恒开。</summary>
         private bool AnimationsEnabled => _appConfig.EnableAnimations;
 
@@ -267,6 +273,50 @@ namespace NiceDockCad
         }
 
         /// <summary>
+        /// 把「什么时候该停背景动画」接上：鼠标离开主界面超时、主界面被隐藏。
+        /// <para>★ 图标页打开由 <see cref="UI.IconPage"/> 自己在 Opened / Closed 里设置
+        /// <see cref="BackgroundAnimationPause.PageOpen"/>，因为弹窗生命周期不经过主窗口。</para>
+        /// <para>★ 只在主界面外壳上挂鼠标事件：图标按钮的 MouseEnter 会冒泡到 GlassBorder，
+        /// 因此悬停图标时仍在"鼠标在主界面内"，不会误停。</para>
+        /// </summary>
+        private void AttachBackgroundPauseTriggers()
+        {
+            GlassBorder.MouseEnter += (_, _) =>
+            {
+                _pointerAwayTimer?.Stop();
+                BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, false);
+            };
+            GlassBorder.MouseLeave += (_, _) => StartPointerAwayTimer();
+            IsVisibleChanged += (_, _) =>
+                BackgroundAnimationPause.Set(BackgroundAnimationPause.Hidden, !IsVisible);
+
+            // ★ 启动时鼠标通常不在 dock 上，不会收到 MouseLeave，必须主动判一次，
+            //   否则背景动画会一直跑（实测就是这么漏掉的）。
+            if (!GlassBorder.IsMouseOver)
+                BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, true);
+        }
+
+        /// <summary>鼠标离开后延迟再停，避免"移开一眼又回来"时看到画面定格。</summary>
+        private void StartPointerAwayTimer()
+        {
+            _pointerAwayTimer ??= new DispatcherTimer(DispatcherPriority.Background)
+            {
+                Interval = TimeSpan.FromSeconds(DockMetrics.BackgroundPauseDelaySeconds)
+            };
+            _pointerAwayTimer.Stop();
+            _pointerAwayTimer.Tick += OnPointerAwayTimeout;
+            _pointerAwayTimer.Start();
+        }
+
+        private void OnPointerAwayTimeout(object? sender, EventArgs e)
+        {
+            _pointerAwayTimer?.Stop();
+            if (_pointerAwayTimer != null)
+                _pointerAwayTimer.Tick -= OnPointerAwayTimeout;
+            BackgroundAnimationPause.Set(BackgroundAnimationPause.PointerAway, true);
+        }
+
+        /// <summary>
         /// 把「运行模式」展开成具体字段，并把两个全局闸门同步到位。
         /// <para>★ 只处理"明确选了精简 / 全开"的情况；自定义模式不动任何字段，
         /// 保证用户逐项调过的值不会被悄悄改写。</para>
@@ -318,6 +368,8 @@ namespace NiceDockCad
                 _ambientService.Dispose();
                 _entranceService.Reset();
                 _visibilityService.Reset();
+                // 静态门的计数不能跨实例残留：重启后必须从"未暂停"开始。
+                BackgroundAnimationPause.Reset();
                 DisposeAllIconPages();
             }
             catch (Exception ex)
@@ -376,6 +428,9 @@ namespace NiceDockCad
                 // 显隐滑入滑出 / 启动入场受「基本动画」开关控制（仍尊重系统「减少动态效果」）。
                 _visibilityService.Attach(this, GlassBorder);
                 _visibilityService.SetEnabled(_appConfig.EnableBasicAnimations);
+
+                // 背景动画按需运行：鼠标离开 / 窗口隐藏 / 图标页打开时停表（详见 BackgroundAnimationPause）。
+                AttachBackgroundPauseTriggers();
 
                 _entranceService.SetEnabled(_appConfig.EnableBasicAnimations);
                 _entranceService.Attach(GlassBorder, MainContainer);

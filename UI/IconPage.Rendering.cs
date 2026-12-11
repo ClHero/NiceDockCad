@@ -37,6 +37,9 @@ namespace NiceDockCad.UI
         /// </summary>
         private int _renderGeneration;
 
+        /// <summary>上一次渲染时的图标尺寸：与当前 _itemSize 不一致时禁止复用按钮（尺寸已变，必须重建）。</summary>
+        private double _renderedItemSize = -1;
+
         #region 异步图标加载（Opened后立即触发，无延迟）
         private async Task LoadIconsAsync()
         {
@@ -428,6 +431,21 @@ namespace NiceDockCad.UI
             //   因此会把视图弹回顶部（图标超过一屏时尤其明显）。
             double savedOffset = IconScrollViewer.VerticalOffset;
 
+            // ★ 增量复用：同一批 CachedIcon 对象再次渲染（拖入、整理、重命名、拖拽重排）时，
+            //   按钮的视觉树、位图缓存、事件闭包全部原样可用，没必要销毁重建。
+            //   只有"扫描产生了新对象"的路径（刷新 / 静默刷新）才会拿不到旧按钮，走完整重建。
+            //   ★ 复用要求按钮尺寸未变：缩放设置改动后 _itemSize 变了，旧按钮尺寸不对，必须重建。
+            bool canReuse = Math.Abs(_renderedItemSize - _itemSize) < 0.01;
+            // 有选中项时选中环 / 加高视觉挂在具体按钮上，复用会把它带到新布局里，直接全量重建最稳。
+            if (_selectedIcon != null) canReuse = false;
+            var reusable = new Dictionary<CachedIcon, Button>(ReferenceEqualityComparer.Instance);
+            if (canReuse)
+            {
+                foreach (UIElement child in IconContainer.Children)
+                    if (child is Button b && b.Tag is CachedIcon ci)
+                        reusable[ci] = b;
+            }
+
             // ★ 防御：_itemSize 必须为正数，否则所有图标位置都为 0 导致重叠
             if (_itemSize <= 0 || double.IsNaN(_itemSize))
             {
@@ -539,7 +557,17 @@ namespace NiceDockCad.UI
                 }
 
                 var icon = ordered[i];
-                var btn = CreateIconItem(icon);
+                Button btn;
+                if (canReuse && reusable.TryGetValue(icon, out var existing))
+                {
+                    btn = existing;
+                    // 名称可能被重命名改过：就地改标签文本，不重建整个按钮。
+                    RefreshReusedIconLabel(btn, icon);
+                }
+                else
+                {
+                    btn = CreateIconItem(icon);
+                }
                 if (hideForEntrance) btn.Opacity = 0;
                 double left = icon.GridColumn * _itemSize;
                 double top = icon.GridRow * _itemSize;
@@ -584,7 +612,22 @@ namespace NiceDockCad.UI
             // ★ 入场机会在 Opened 时（RequestIconEntrance）就已按页面抢定，这里只负责"播"；
             //   后续刷新 / 拖拽排序重建不会重播，避免每次操作都满屏闪动。
             PlayIconEntranceIfNeeded();
+
+            // 记住本轮的尺寸基准，供下一次判断能否复用按钮。
+            _renderedItemSize = _itemSize;
             return true;
+        }
+
+        /// <summary>
+        /// 复用旧按钮时同步标签文字（重命名路径会改 icon.Name 后重绘）。
+        /// 重命名进行中标签位置是 TextBox，此时不动，等 RestoreTextLabel 收尾。
+        /// </summary>
+        private static void RefreshReusedIconLabel(Button btn, CachedIcon icon)
+        {
+            if (btn.Content is not StackPanel panel || panel.Children.Count < 2) return;
+            if (panel.Children[1] is not TextBlock label) return;
+            if (!string.Equals(label.Text, icon.Name, StringComparison.Ordinal))
+                label.Text = icon.Name;
         }
 
         /// <summary>

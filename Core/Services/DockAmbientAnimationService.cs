@@ -48,7 +48,13 @@ namespace NiceDockCad.Core.Services
         {
             public Ellipse Element = null!;
             public double Size;
+            /// <summary>当前这一轮闪烁的时钟，换轮时替换并回收。</summary>
+            public AnimationClock? Clock;
         }
+
+        // ★ 所有正在跑的时钟：暂停门关闭时统一 Pause，恢复时统一 Resume。
+        //   持有时钟而不是重启动画，才能让呼吸 / 极光停在当前相位而不是跳回起点。
+        private readonly List<AnimationClock> _clocks = new();
 
         private readonly List<StardustDot> _stardustDots = new();
         private Random? _stardustRng;
@@ -81,9 +87,52 @@ namespace NiceDockCad.Core.Services
             _host.SizeChanged += OnHostSizeChanged;
             // 帧率上限变化时重启（已在跑的 timeline 不会自动变速）
             AnimationFrameRate.Changed += OnFrameRateChanged;
+            BackgroundAnimationPause.Changed += SyncClockState;
         }
 
         private void OnFrameRateChanged() => Apply();
+
+        /// <summary>把动画挂到元素属性上，并记下可控时钟以便暂停。</summary>
+        private void BeginTracked(UIElement target, DependencyProperty property, AnimationTimeline animation)
+        {
+            var clock = animation.CreateClock();
+            target.ApplyAnimationClock(property, clock);
+            _clocks.Add(clock);
+        }
+
+        /// <summary>画刷 / 变换（Freezable）没有 BeginAnimation(clock) 重载，只能用 ApplyAnimationClock。</summary>
+        private void BeginTracked(Animatable target, DependencyProperty property, AnimationTimeline animation)
+        {
+            var clock = animation.CreateClock();
+            target.ApplyAnimationClock(property, clock);
+            _clocks.Add(clock);
+        }
+
+        /// <summary>按暂停门状态 Pause / Resume 所有时钟；顺带清掉已停止的时钟。</summary>
+        private void SyncClockState()
+        {
+            bool paused = BackgroundAnimationPause.IsPaused;
+            for (int i = _clocks.Count - 1; i >= 0; i--)
+            {
+                var clock = _clocks[i];
+                try
+                {
+                    var controller = clock.Controller;
+                    if (controller == null)
+                    {
+                        _clocks.RemoveAt(i);
+                        continue;
+                    }
+                    if (paused) controller.Pause();
+                    else controller.Resume();
+                }
+                catch (InvalidOperationException)
+                {
+                    // 时钟已结束或被替换：从跟踪表移除即可。
+                    _clocks.RemoveAt(i);
+                }
+            }
+        }
 
         /// <summary>
         /// 配置变更 / 互斥切换时调用。值未变则不重启，避免设置保存时背景闪一下。
@@ -113,7 +162,7 @@ namespace NiceDockCad.Core.Services
             // 停掉所有旧动画（无论接下来是否启用，都先归位，杜绝叠加）
             StopAll();
 
-            if (!_enabled || !SystemParameters.ClientAreaAnimation)
+            if (!_enabled || !AnimationGate.ShouldAnimate)
                 return;
 
             switch (_kind)
@@ -132,6 +181,9 @@ namespace NiceDockCad.Core.Services
                     break;
                 // Sweep 由 DockSweepAnimationService 负责，这里保持全部隐藏
             }
+
+            // 新时钟默认运行，若此刻处于暂停门内（如设置页打开时切了动画）立即停住。
+            SyncClockState();
         }
 
         #region 呼吸光晕
@@ -148,8 +200,7 @@ namespace NiceDockCad.Core.Services
                     RepeatBehavior = RepeatBehavior.Forever,
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                 });
-            _glow.BeginAnimation(UIElement.OpacityProperty, anim);
-
+            BeginTracked(_glow, UIElement.OpacityProperty, anim);
             // 色彩：每个完整呼吸换一次调色板颜色。DiscreteColorKeyFrame 让换色发生在
             // 呼吸的明暗周期边界，而不是渐变到一半才变，观感更像“一呼一吸换一种颜色”。
             if (_glowBrush != null)
@@ -164,7 +215,7 @@ namespace NiceDockCad.Core.Services
                 for (int i = 0; i < n; i++)
                     colors.KeyFrames.Add(new DiscreteColorKeyFrame(
                         DockAmbientPalette.At(i), KeyTime.FromTimeSpan(TimeSpan.FromSeconds(breath * i))));
-                _glowBrush.BeginAnimation(SolidColorBrush.ColorProperty, colors);
+                BeginTracked(_glowBrush, SolidColorBrush.ColorProperty, colors);
             }
         }
         #endregion
@@ -182,7 +233,7 @@ namespace NiceDockCad.Core.Services
                 {
                     RepeatBehavior = RepeatBehavior.Forever
                 });
-            _auroraBrushTransform.BeginAnimation(TranslateTransform.XProperty, move);
+            BeginTracked(_auroraBrushTransform, TranslateTransform.XProperty, move);
 
             var breathe = AnimationFrameRate.Apply(
                 new DoubleAnimation(0.42, 0.82, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds / 2))
@@ -191,7 +242,7 @@ namespace NiceDockCad.Core.Services
                     RepeatBehavior = RepeatBehavior.Forever,
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                 });
-            _aurora.BeginAnimation(UIElement.OpacityProperty, breathe);
+            BeginTracked(_aurora, UIElement.OpacityProperty, breathe);
         }
         #endregion
 
@@ -210,7 +261,7 @@ namespace NiceDockCad.Core.Services
                 {
                     RepeatBehavior = RepeatBehavior.Forever
                 });
-            _flowBrushTransform.BeginAnimation(TranslateTransform.YProperty, moveY);
+            BeginTracked(_flowBrushTransform, TranslateTransform.YProperty, moveY);
 
             var breathe = AnimationFrameRate.Apply(
                 new DoubleAnimation(0.36, 0.64, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
@@ -219,7 +270,7 @@ namespace NiceDockCad.Core.Services
                     RepeatBehavior = RepeatBehavior.Forever,
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                 });
-            _flow.BeginAnimation(UIElement.OpacityProperty, breathe);
+            BeginTracked(_flow, UIElement.OpacityProperty, breathe);
         }
         #endregion
 
@@ -292,7 +343,12 @@ namespace NiceDockCad.Core.Services
 
             // 换位的唯一入口：本轮完全淡出后，先挪到新随机点，再开始下一轮闪烁。
             twinkle.Completed += (_, _) => OnTwinkleCompleted(dot);
-            dot.Element.BeginAnimation(UIElement.OpacityProperty, twinkle);
+            // 换轮时回收上一轮的时钟，跟踪表不会随闪烁次数无限增长。
+            if (dot.Clock != null) _clocks.Remove(dot.Clock);
+            var clock = twinkle.CreateClock();
+            dot.Clock = clock;
+            _clocks.Add(clock);
+            dot.Element.ApplyAnimationClock(UIElement.OpacityProperty, clock);
         }
 
         private void OnTwinkleCompleted(StardustDot dot)
@@ -322,6 +378,10 @@ namespace NiceDockCad.Core.Services
         /// <summary>停掉所有背景动画、隐藏所有层并归位。互斥切换的第一步。</summary>
         private void StopAll()
         {
+            // 跟踪表只服务于暂停门；停表后旧时钟全部作废，必须清空，
+            // 否则暂停门恢复时会去 Resume 一批已经不再驱动任何属性的时钟。
+            _clocks.Clear();
+
             HideAndStop(_glow);
             HideAndStop(_aurora);
             HideAndStop(_flow);
@@ -368,6 +428,7 @@ namespace NiceDockCad.Core.Services
         public void Dispose()
         {
             AnimationFrameRate.Changed -= OnFrameRateChanged;
+            BackgroundAnimationPause.Changed -= SyncClockState;
             if (_host != null) _host.SizeChanged -= OnHostSizeChanged;
             StopAll();
             _host = null;

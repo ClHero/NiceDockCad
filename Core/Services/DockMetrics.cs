@@ -102,6 +102,12 @@ namespace NiceDockCad.Core.Services
         /// <summary>呼吸光晕 / 渐变流动的单周期时长（秒）。</summary>
         public const double AmbientSlowSeconds = 4.2;
 
+        /// <summary>
+        /// 鼠标离开主界面后多久暂停背景动画（秒）。
+        /// 留一点宽限，避免鼠标在 dock 与弹窗之间穿行时画面反复定格。
+        /// </summary>
+        public const double BackgroundPauseDelaySeconds = 5.0;
+
         /// <summary>极光流带横移一个身位的时长（秒）。</summary>
         public const double AmbientAuroraSeconds = 5.0;
 
