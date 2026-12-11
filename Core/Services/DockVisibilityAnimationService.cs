@@ -142,7 +142,7 @@ namespace NiceDockCad.Core.Services
             _hideAnimating = false;
         }
 
-        /// <summary>取得（或创建）专用的滑入变换；不与扫光 / 悬停变换共用。</summary>
+        /// <summary>取得（或创建）专用的滑入变换；不与扫描光线 / 悬停变换共用。</summary>
         private static TranslateTransform EnsureTranslate(FrameworkElement element)
         {
             if (element.RenderTransform is TranslateTransform existing) return existing;

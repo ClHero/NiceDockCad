@@ -29,7 +29,7 @@
             CornerRadius="16"
             Padding="8">
         <Grid>
-            <!-- 原生扫光层：WPF DoubleAnimation 平移高光条（见 DockSweepAnimationService）。
+            <!-- 原生扫描光线层：WPF DoubleAnimation 平移高光条（见 DockSweepAnimationService）。
                  ★ 必须放在 MainContainer【下方】作为玻璃内衬高光：
                    上方覆盖层即使 IsHitTestVisible=False，RenderTransform 每帧变化仍会让
                    下层按钮 IsMouseOver 抖动 → MouseLeave → IconPage 被误关（实测回归）。
@@ -61,7 +61,7 @@
             </Border>
 
             <!-- 互斥背景动画层（呼吸光晕 / 极光流带 / 渐变流动 / 星尘闪烁）：
-                 与扫光同层，都在 MainContainer 下方、IsHitTestVisible=False；
+                 与扫描光线同层，都在 MainContainer 下方、IsHitTestVisible=False；
                  同一时刻由 DockAmbientAnimationService 只显示并播放一种。
                  ★ 铁律：所有矩形一律 Stretch 铺满、绝不设固定 Width —— 窗口是 SizeToContent，
                    任何超出按钮区宽度的子元素都会把窗口撑大（渐变流动曾因此撑到双屏宽并正反馈）。

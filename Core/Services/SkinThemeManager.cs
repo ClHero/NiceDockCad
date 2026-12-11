@@ -150,7 +150,7 @@ namespace NiceDockCad.Core.Services
             SetBrush("Surface.Hover", Color.FromArgb(0x14, text.R, text.G, text.B));
             SetBrush("Surface.Pressed", Color.FromArgb(0x22, text.R, text.G, text.B));
 
-            // 主界面扫光：取文字色的半透明版本（深底→白光、浅底→暗光），
+            // 主界面扫描光线：取文字色的半透明版本（深底→白光、浅底→暗光），
             // 与悬停叠加态同向，保证任何皮肤下都能看见又不过曝。
             SetBrush("Sweep.Brush", Color.FromArgb(0x40, text.R, text.G, text.B));
 

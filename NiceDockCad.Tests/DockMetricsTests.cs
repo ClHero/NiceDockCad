@@ -204,6 +204,42 @@ namespace NiceDockCad.Tests
         }
 
         [Fact]
+        public void StardustRandomPositions_AreReproducibleAndInsidePanel()
+        {
+            const int seed = 20261211;
+            var a = DockMetrics.StardustRandomPositions(DockMetrics.StardustCount, seed);
+            var b = DockMetrics.StardustRandomPositions(DockMetrics.StardustCount, seed);
+
+            Assert.Equal(DockMetrics.StardustCount, a.Length);
+            for (int i = 0; i < a.Length; i++)
+            {
+                Assert.InRange(a[i].Nx, DockMetrics.StardustRandomMargin, 1 - DockMetrics.StardustRandomMargin);
+                Assert.InRange(a[i].Ny, DockMetrics.StardustRandomMargin, 1 - DockMetrics.StardustRandomMargin);
+                Assert.Equal(a[i], b[i]); // 同种子必须可复现
+            }
+        }
+
+        [Fact]
+        public void StardustRandomPositions_DifferentSeeds_Differ()
+        {
+            var a = DockMetrics.StardustRandomPositions(18, 1);
+            var b = DockMetrics.StardustRandomPositions(18, 2);
+
+            // 至少要有若干点位置不同——用户要求每次显示位置随机且不同。
+            int changed = 0;
+            for (int i = 0; i < a.Length; i++)
+                if (a[i] != b[i]) changed++;
+            Assert.True(changed >= a.Length / 2, $"只变了 {changed} 个点，随机性不足");
+        }
+
+        [Fact]
+        public void Stardust_RenderMetricsAreFasterAndDenser()
+        {
+            Assert.Equal(18, DockMetrics.StardustCount);
+            Assert.True(DockMetrics.StardustTwinkleSeconds < 1.5, "明灭周期必须明显快于旧的 2.8 秒");
+        }
+
+        [Fact]
         public void AuroraBounds_BothEndsOutsideClip()
         {
             var (from, to) = DockMetrics.AuroraBounds(500, 120);

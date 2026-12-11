@@ -45,7 +45,7 @@
     <SolidColorBrush x:Key="Glass.SelectedBorder" Color="#9960A5FA"/>
     <SolidColorBrush x:Key="Tip.Backplate" Color="#B01F2227"/>
 
-    <!-- 主界面扫光：与 Theme.Light.xaml 键名一一对应；深底上用白色半透明高光。 -->
+    <!-- 主界面扫描光线：与 Theme.Light.xaml 键名一一对应；深底上用白色半透明高光。 -->
     <SolidColorBrush x:Key="Sweep.Brush" Color="#40FFFFFF"/>
 
     <!-- 图标瓦片底板（L2）：与 Theme.Light.xaml 键名一一对应；

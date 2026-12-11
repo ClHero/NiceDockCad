@@ -78,14 +78,14 @@ namespace NiceDockCad.Core.Services
         }
         #endregion
 
-        /// <summary>主界面扫光条宽度（DIP）。</summary>
+        /// <summary>主界面扫描光线宽度（DIP）。</summary>
         public const double SweepBarWidth = 72;
 
-        /// <summary>扫光从左扫到右的时长（秒）。</summary>
+        /// <summary>扫描光线从左扫到右的时长（秒）。</summary>
         public const double SweepDurationSeconds = 2.6;
 
         /// <summary>
-        /// 扫光的 X 轴起止点：从容器左外侧开始、到右外侧结束。
+        /// 扫描光线的 X 轴起止点：从容器左外侧开始、到右外侧结束。
         /// 两端都在圆角裁剪区之外，因此 Forever 循环跳回时不可见。
         /// 纯函数，供单测锁定「两端在外」这一不变量。
         /// </summary>
@@ -102,14 +102,20 @@ namespace NiceDockCad.Core.Services
         /// <summary>极光流带横移一个身位的时长（秒）。</summary>
         public const double AmbientAuroraSeconds = 5.0;
 
-        /// <summary>星尘单个光点明灭的时长（秒）。</summary>
-        public const double StardustTwinkleSeconds = 2.8;
+        /// <summary>星尘单个光点明灭的基准时长（秒）。实测单点随机系数 0.7~1.3，整体明显快于旧值 2.8。</summary>
+        public const double StardustTwinkleSeconds = 1.1;
 
-        /// <summary>星尘光点数量（错峰用）。</summary>
-        public const int StardustCount = 7;
+        /// <summary>星尘光点数量。旧值 7 太稀疏，提到 18 后在窄面板里也能形成“星尘”而不是几颗孤点。</summary>
+        public const int StardustCount = 18;
 
-        /// <summary>相邻星尘光点的错峰间隔（秒）。</summary>
+        /// <summary>相邻星尘光点的错峰间隔（秒）。保留给确定性函数；实际播放改用随机相位，更自然。</summary>
         public const double StardustStaggerSeconds = 0.36;
+
+        /// <summary>随机布点时距离面板边缘的最小归一化留白。</summary>
+        public const double StardustRandomMargin = 0.08;
+
+        /// <summary>随机布点期望的最小归一化间距（尽力满足，非硬约束）。</summary>
+        public const double StardustMinSeparation = 0.13;
 
         /// <summary>极光流带宽度占面板宽度的比例。</summary>
         public const double AuroraBandRatio = 0.6;
@@ -127,12 +133,62 @@ namespace NiceDockCad.Core.Services
             return (0.1 + nx * 0.8, 0.1 + ny * 0.8);
         }
 
-        /// <summary>第 index 个星尘光点的错峰延迟（秒）。</summary>
+        /// <summary>
+        /// 每次展现星尘时重新随机布点：同一 seed 可复现，不同 seed 得到不同位置。
+        /// <para>
+        /// 用「多次采样取离已布点最远者」代替纯随机，避免 18 个点挤成一团；
+        /// 这是尽力而为的分散，不保证严格满足 <see cref="StardustMinSeparation"/>，
+        /// 因此单测只锁边界与可复现性，不断言精确间距。
+        /// </para>
+        /// </summary>
+        public static (double Nx, double Ny)[] StardustRandomPositions(int count, int seed)
+        {
+            int n = count > 0 ? count : StardustCount;
+            var rng = new Random(seed);
+            var result = new (double Nx, double Ny)[n];
+            double span = 1 - 2 * StardustRandomMargin;
+
+            for (int i = 0; i < n; i++)
+            {
+                double bestX = StardustRandomMargin + span / 2;
+                double bestY = StardustRandomMargin + span / 2;
+                double bestDistance = -1;
+
+                // 24 次候选取最优：足够分散，又不至于让首次展现有明显计算延迟。
+                for (int attempt = 0; attempt < 24; attempt++)
+                {
+                    double nx = StardustRandomMargin + rng.NextDouble() * span;
+                    double ny = StardustRandomMargin + rng.NextDouble() * span;
+
+                    double nearest = double.PositiveInfinity;
+                    for (int j = 0; j < i; j++)
+                    {
+                        double dx = nx - result[j].Nx;
+                        double dy = ny - result[j].Ny;
+                        nearest = Math.Min(nearest, Math.Sqrt(dx * dx + dy * dy));
+                    }
+
+                    if (nearest > bestDistance)
+                    {
+                        bestDistance = nearest;
+                        bestX = nx;
+                        bestY = ny;
+                    }
+                    if (i == 0 || nearest >= StardustMinSeparation) break;
+                }
+
+                result[i] = (bestX, bestY);
+            }
+
+            return result;
+        }
+
+        /// <summary>第 index 个星尘光点的错峰延迟（秒）。确定性播放路径的遗留函数，保留供回归测试。</summary>
         public static double StardustDelay(int index)
             => (index > 0 ? index : 0) * StardustStaggerSeconds;
 
         /// <summary>
-        /// 极光流带的 X 起止点：与扫光同理，两端都在裁剪区外，Forever 循环无跳变。
+        /// 极光流带的 X 起止点：与扫描光线同理，两端都在裁剪区外，Forever 循环无跳变。
         /// </summary>
         public static (double From, double To) AuroraBounds(double hostWidth, double bandWidth)
         {

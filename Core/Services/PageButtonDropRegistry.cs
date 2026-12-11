@@ -179,7 +179,7 @@ namespace NiceDockCad.Core.Services
                         // ★ 蓝边已移除：用户明确要求去掉悬停时的蓝色描边。
                         //   放大动画以【底边】为锚点（原点 Y=1）：底边固定、顶边上移，
                         //   视觉上按钮变大并向上弹出，且命中区只向上扩展、不会缩水，
-                        //   从根上避免"按钮上移导致鼠标脱离 → IconPage 误关"（扫光层踩过的同类坑）。
+                        //   从根上避免"按钮上移导致鼠标脱离 → IconPage 误关"（扫描光线层踩过的同类坑）。
                         InstallHoverTransform(entry);
                         AnimateHoverScale(entry, DockMetrics.HoverScale);
                     }

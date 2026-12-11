@@ -7,7 +7,7 @@ using System.Windows.Shapes;
 namespace NiceDockCad.Core.Services
 {
     /// <summary>
-    /// 主界面扫光动画服务：用 WPF 原生 <see cref="DoubleAnimation"/> 平移一条非交互高光。
+    /// 主界面扫描光线动画服务：用 WPF 原生 <see cref="DoubleAnimation"/> 平移一条非交互高光。
     /// <para>
     /// ★ 只动 <see cref="TranslateTransform.X"/>，不动 Margin / Width / Background：
     ///   RenderTransform 走 WPF 合成路径，不触发布局，常驻 Dock 上长时间循环也几乎无开销。
@@ -24,7 +24,7 @@ namespace NiceDockCad.Core.Services
         private bool _enabled;
         private bool _applied;
 
-        /// <summary>绑定 XAML 中的扫光层；宽度和圆角裁剪均由 DockMetrics 唯一来源驱动。</summary>
+        /// <summary>绑定 XAML 中的扫描光线层；宽度和圆角裁剪均由 DockMetrics 唯一来源驱动。</summary>
         public void Attach(Border host, Rectangle bar, TranslateTransform transform)
         {
             _host = host;

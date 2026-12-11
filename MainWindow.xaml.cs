@@ -36,7 +36,7 @@ namespace NiceDockCad
         private readonly DockContextMenuService _menuService;
         private readonly MainUiBuilderService _uiBuilder;
         private readonly GlobalHotkeyService _hotkeyService = new();
-        /// <summary>主界面原生扫光：只动 RenderTransform，不触碰按钮与皮肤表面。</summary>
+        /// <summary>主界面原生扫描光线：只动 RenderTransform，不触碰按钮与皮肤表面。</summary>
         private readonly DockSweepAnimationService _sweepService = new();
         /// <summary>其余四种背景动画（互斥单选）：呼吸光晕 / 极光流带 / 渐变流动 / 星尘。</summary>
         private readonly DockAmbientAnimationService _ambientService = new();
@@ -251,14 +251,14 @@ namespace NiceDockCad
         private void HideDock() => _visibilityService.AnimatedHide(_appConfig.CurrentLayoutMode);
 
         /// <summary>
-        /// 应用主界面背景动画的互斥选择：扫光与其余四种背景动画二者只启用其一。
+        /// 应用主界面背景动画的互斥选择：扫描光线与其余四种背景动画二者只启用其一。
         /// 总开关关闭时全部停表隐藏。设置变更 / 启动加载都走这里，保证互斥不变量只有一个出口。
         /// </summary>
         private void ApplyDockBackgroundAnimation()
         {
             bool on = AnimationsEnabled;
             var kind = _appConfig.ActiveDockAnimation;
-            // 扫光服务只在选中 Sweep 时启用；未选中时停表并把光条移出视野。
+            // 扫描光线服务只在选中 Sweep 时启用；未选中时停表并把光条移出视野。
             _sweepService.SetEnabled(on && kind == DockAnimationKind.Sweep);
             // 其余四种由 ambient 服务互斥管理；选中 Sweep 时它保持全部隐藏。
             _ambientService.SetEnabled(on && kind != DockAnimationKind.Sweep, kind);
@@ -320,7 +320,7 @@ namespace NiceDockCad
                 // 启动路径不重建右键菜单：下方 Dispatcher.InvokeAsync 里会统一创建一次
                 ApplyAppearance(rebuildContextMenu: false);
 
-                // 主界面背景动画（互斥单选）：扫光 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘，
+                // 主界面背景动画（互斥单选）：扫描光线 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘，
                 // 同一时刻只启用用户选中的那一种。必须在 ApplyAppearance 之后：画刷由换肤派生。
                 _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
                 _ambientService.Attach(AmbientHost, GlowRect, AuroraRect, FlowRect,
@@ -650,7 +650,7 @@ namespace NiceDockCad
         {
             if (_appConfig.IconScale <= 0) _appConfig.IconScale = 1.0;
             if (_appConfig.IconPageMaxHeightRatio <= 0) _appConfig.IconPageMaxHeightRatio = 0.6;
-            // 背景动画枚举越界（损坏配置 / 未来版本降级）时回退到扫光，避免背景全不播。
+            // 背景动画枚举越界（损坏配置 / 未来版本降级）时回退到扫描光线，避免背景全不播。
             if (!Enum.IsDefined(typeof(DockAnimationKind), _appConfig.ActiveDockAnimation))
                 _appConfig.ActiveDockAnimation = DockAnimationKind.Sweep;
         }

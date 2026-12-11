@@ -11,7 +11,7 @@ namespace NiceDockCad.Core.Services
     /// <summary>
     /// 主界面背景动画服务：管理四种互斥的柔和背景动画（呼吸光晕 / 极光流带 / 渐变流动 / 星尘闪烁）。
     /// <para>
-    /// ★ 与扫光服务 <see cref="DockSweepAnimationService"/> 平级，二者由 <c>MainWindow</c> 统一调度，
+    /// ★ 与扫描光线服务 <see cref="DockSweepAnimationService"/> 平级，二者由 <c>MainWindow</c> 统一调度，
     ///   保证任一时刻最多只有一种背景动画在跑（互斥单选）。
     /// </para>
     /// ★ 安全铁律（踩过坑）：
@@ -187,11 +187,19 @@ namespace NiceDockCad.Core.Services
             _stardust.Visibility = Visibility.Visible;
             _stardust.Children.Clear();
 
-            for (int i = 0; i < DockMetrics.StardustCount; i++)
+            // ★ 每次「显示 / 重新切回」都换种子：位置不再固定，隐藏后再出现必然不同。
+            //   Guid 保证短时间内连续切换也不会撞种子；同一 seed 同时驱动尺寸/相位随机，
+            //   同一次展现内的光点节奏各异，不会整排同步呼吸。
+            int seed = HashCode.Combine(Environment.TickCount, Guid.NewGuid().GetHashCode());
+            var positions = DockMetrics.StardustRandomPositions(DockMetrics.StardustCount, seed);
+            var rng = new Random(seed ^ 0x5F3759DF);
+
+            double width = Math.Max(0, hostWidth);
+            double height = Math.Max(0, hostHeight);
+
+            foreach (var (nx, ny) in positions)
             {
-                var (nx, ny) = DockMetrics.StardustPosition(i, DockMetrics.StardustCount);
-                // 旧值 3~4px + 半透明 Sweep.Brush 几乎看不见；加大到 6~9px 并用不透明亮白点。
-                double size = i % 2 == 0 ? 9 : 6;
+                double size = 4 + rng.NextDouble() * 5;   // 4~9px，大小不一更像星尘
                 var dot = new Ellipse
                 {
                     Width = size,
@@ -199,14 +207,16 @@ namespace NiceDockCad.Core.Services
                     Fill = Brushes.White,
                     Opacity = 0
                 };
-                Canvas.SetLeft(dot, nx * Math.Max(0, hostWidth - size));
-                Canvas.SetTop(dot, ny * Math.Max(0, hostHeight - size));
+                // 以随机点为圆心摆放，再夹回画布内，避免边缘点被圆角 Clip 吃掉一半。
+                Canvas.SetLeft(dot, Math.Max(0, nx * width - size / 2));
+                Canvas.SetTop(dot, Math.Max(0, ny * height - size / 2));
                 _stardust.Children.Add(dot);
 
-                var twinkle = new DoubleAnimation(0.2, 0.85,
-                    TimeSpan.FromSeconds(DockMetrics.StardustTwinkleSeconds))
+                // 基准 1.1s × 0.7~1.3 随机系数：比旧值 2.8s 明显加快，又不至于闪成噪点。
+                double seconds = DockMetrics.StardustTwinkleSeconds * (0.7 + rng.NextDouble() * 0.6);
+                var twinkle = new DoubleAnimation(0.15, 0.95, TimeSpan.FromSeconds(seconds))
                 {
-                    BeginTime = TimeSpan.FromSeconds(DockMetrics.StardustDelay(i)),
+                    BeginTime = TimeSpan.FromSeconds(rng.NextDouble() * DockMetrics.StardustTwinkleSeconds),
                     AutoReverse = true,
                     RepeatBehavior = RepeatBehavior.Forever,
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }

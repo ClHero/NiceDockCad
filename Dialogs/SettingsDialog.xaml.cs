@@ -66,6 +66,17 @@ namespace NiceDockCad.Dialogs
         private bool _suppressScreenChange;
 
         /// <summary>
+        /// 左侧导航点击引发的滚动期间：忽略 ScrollChanged 的反写，避免两边互相拉扯。
+        /// 由 ScrollToElement 的延后回调负责清零。
+        /// </summary>
+        private bool _navDrivenScroll;
+
+        /// <summary>
+        /// 右侧滚动反写左侧选中期间：抑制 SelectionChanged 再次触发滚动。
+        /// </summary>
+        private bool _scrollDrivenNav;
+
+        /// <summary>
         /// 皮肤列表项 ViewModel，避免匿名类型绑定不稳定。
         /// </summary>
         private sealed class SkinItemViewModel
@@ -167,33 +178,92 @@ namespace NiceDockCad.Dialogs
         /// </summary>
         private void NavList_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            // 右侧滚动反写选中时不能再滚回去，否则用户滚轮会被“吸”回旧位置。
+            if (_scrollDrivenNav) return;
             if (e.AddedItems.Count == 0) return;
             if (e.AddedItems[0] is not ListBoxItem item) return;
             if (item.Tag is not string sectionName) return;
             var section = FindName(sectionName) as FrameworkElement;
             if (section == null || section.Visibility != Visibility.Visible) return;
-            ScrollToElement(section);
+
+            _navDrivenScroll = true;
+            ScrollToElement(section, () => _navDrivenScroll = false);
+        }
+
+        /// <summary>
+        /// 右侧连续滚动时反写左侧导航高亮：滚动到哪个区块，左侧就选中哪一项。
+        /// </summary>
+        private void SettingsScroll_ScrollChanged(object sender, ScrollChangedEventArgs e)
+        {
+            // 由左侧点击触发的滚动：此时左侧已经是正确目标，反写只会引起来回拉扯。
+            if (_navDrivenScroll) return;
+
+            _scrollDrivenNav = true;
+            try
+            {
+                var sections = new[] { SectionBasic, SectionAnimation, SectionSkin, SectionOps, SectionReward }
+                    .Where(s => s.Visibility == Visibility.Visible)
+                    .ToArray();
+                if (sections.Length == 0) return;
+
+                var tops = new double[sections.Length];
+                for (int i = 0; i < sections.Length; i++)
+                {
+                    try
+                    {
+                        tops[i] = sections[i].TransformToVisual(ContentStack)
+                            .Transform(new Point(0, 0)).Y;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // 区块正在切换可视化树（打赏按需显示），本次不同步。
+                        return;
+                    }
+                }
+
+                int index = SettingsNavMetrics.ResolveActiveIndex(
+                    tops, SettingsScroll.VerticalOffset,
+                    SettingsScroll.ViewportHeight, SettingsScroll.ExtentHeight);
+                if (index < 0 || index >= sections.Length) return;
+
+                string name = sections[index].Name;
+                var target = NavList.Items.OfType<ListBoxItem>()
+                    .FirstOrDefault(i => i.Visibility == Visibility.Visible && i.Tag as string == name);
+                if (target != null && !ReferenceEquals(NavList.SelectedItem, target))
+                    NavList.SelectedItem = target;
+            }
+            finally
+            {
+                _scrollDrivenNav = false;
+            }
         }
 
         /// <summary>
         /// 把指定区块滚动到右侧滚动区视野顶部（留一点上边距）。
         /// 延后到 Loaded 优先级执行，确保刚显示/刚布局的区块已有正确偏移。
+        /// <paramref name="afterScroll"/>用于清除调用方的防重入守卫，异常时也会执行。
         /// </summary>
-        private void ScrollToElement(FrameworkElement element)
+        private void ScrollToElement(FrameworkElement element, Action? afterScroll = null)
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (!element.IsLoaded) return;
                 try
                 {
-                    // 相对滚动内容换算偏移；减去上边距让标题不被贴顶裁切。
-                    var offset = element.TransformToVisual(ContentStack)
-                        .Transform(new Point(0, 0));
-                    SettingsScroll.ScrollToVerticalOffset(Math.Max(0, offset.Y - 4));
+                    if (element.IsLoaded)
+                    {
+                        // 相对滚动内容换算偏移；减去上边距让标题不被贴顶裁切。
+                        var offset = element.TransformToVisual(ContentStack)
+                            .Transform(new Point(0, 0));
+                        SettingsScroll.ScrollToVerticalOffset(Math.Max(0, offset.Y - 4));
+                    }
                 }
                 catch (InvalidOperationException)
                 {
                     // 区块与滚动内容不在同一可视化树（快速切换中），忽略本次定位。
+                }
+                finally
+                {
+                    afterScroll?.Invoke();
                 }
             }), DispatcherPriority.Loaded);
         }

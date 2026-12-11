@@ -176,7 +176,7 @@ namespace NiceDockCad.Config
 
         /// <summary>
         /// 主界面背景动画总开关（默认开启）。
-        /// ★ 语义已收缩：仅控制【主界面背景动画】这一组（扫光 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘闪烁）。
+        /// ★ 语义已收缩：仅控制【主界面背景动画】这一组（扫描光线 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘闪烁）。
         /// 其余动画（启动入场、显隐滑动、图标错峰、页面切换、按钮悬停缩放）为软件基本效果，恒开、
         /// 不再受任何软件内开关控制，只尊重 Windows 系统级「减少动态效果」无障碍设置。
         /// </summary>
@@ -184,7 +184,7 @@ namespace NiceDockCad.Config
 
         /// <summary>
         /// 当前选中的主界面背景动画（互斥单选）。以【数字】持久化，只能在末尾追加，禁止重排。
-        /// 默认 Sweep=0：旧配置没有本字段时反序列化得到 0，行为与历史一致（仍是扫光）。
+        /// 默认 Sweep=0：旧配置没有本字段时反序列化得到 0，行为与历史一致（仍是扫描光线）。
         /// </summary>
         public DockAnimationKind ActiveDockAnimation { get; set; } = DockAnimationKind.Sweep;
 
@@ -264,7 +264,7 @@ namespace NiceDockCad.Config
     /// </summary>
     public enum DockAnimationKind
     {
-        Sweep = 0,           // 原生扫光：一条高光从左到右循环
+        Sweep = 0,           // 原生扫描光线：一条高光从左到右循环
         BreathingGlow = 1,   // 呼吸光晕：面板中心柔光缓慢明灭
         Aurora = 2,          // 极光流带：宽而柔的彩色光带横移 + 明灭
         FlowingGradient = 3, // 渐变流动：底色渐变光斑沿对角线流动
