@@ -265,6 +265,13 @@ namespace NiceDockCad
             // 其余四种由 ambient 服务互斥管理；选中 Sweep 时它保持全部隐藏。
             _ambientService.SetEnabled(on && kind != DockAnimationKind.Sweep, kind);
         }
+
+        /// <summary>
+        /// 把「动画帧率上限」同步到全局。★ 必须在启动时（Attach 之前）和每次设置变更时各调一次：
+        /// 新建的 timeline 在创建时读当前值；正在循环的背景 / 扫描光线靠
+        /// <see cref="AnimationFrameRate.Changed"/> 自己重启，因此改完即刻生效、无需重启程序。
+        /// </summary>
+        private void ApplyAnimationFrameRate() => AnimationFrameRate.Set(_appConfig.AnimationFrameRate);
         #endregion
 
         #region 窗口生命周期
@@ -324,6 +331,8 @@ namespace NiceDockCad
 
                 // 主界面背景动画（互斥单选）：扫描光线 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘，
                 // 同一时刻只启用用户选中的那一种。必须在 ApplyAppearance 之后：画刷由换肤派生。
+                // 帧率上限要先于 Attach 应用，服务建 timeline 时才会读到用户设定。
+                ApplyAnimationFrameRate();
                 _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
                 _ambientService.Attach(AmbientHost, GlowRect, GlowBrush, AuroraRect, FlowRect,
                     StardustCanvas, AuroraBrushTransform, FlowBrushTransform);
@@ -1031,6 +1040,8 @@ namespace NiceDockCad
                         // ★ 外观三件套统一入口：主界面表面（含亚克力开关实时生效）
                         //   + 全局对话框/菜单画刷 + 停靠栏右键菜单重建
                         ApplyAppearance();
+                        // 动画帧率上限：连续循环的动画会自行重启，一次性动画下次播放即生效
+                        ApplyAnimationFrameRate();
                         // 背景动画互斥切换：按总开关 + 当前选择，只启用一种。
                         ApplyDockBackgroundAnimation();
                         // ★ 全局热键组合若被修改，立即重新注册使之生效

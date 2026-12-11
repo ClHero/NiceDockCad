@@ -79,7 +79,11 @@ namespace NiceDockCad.Core.Services
             _auroraBrushTransform = auroraBrushTransform;
             _flowBrushTransform = flowBrushTransform;
             _host.SizeChanged += OnHostSizeChanged;
+            // 帧率上限变化时重启（已在跑的 timeline 不会自动变速）
+            AnimationFrameRate.Changed += OnFrameRateChanged;
         }
+
+        private void OnFrameRateChanged() => Apply();
 
         /// <summary>
         /// 配置变更 / 互斥切换时调用。值未变则不重启，避免设置保存时背景闪一下。
@@ -137,12 +141,13 @@ namespace NiceDockCad.Core.Services
             _glow.Visibility = Visibility.Visible;
 
             // 明灭：一次“亮起→熄灭→亮起”为一个完整呼吸，时长 2 × AmbientSlowSeconds。
-            var anim = new DoubleAnimation(0.28, 0.78, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
+            var anim = AnimationFrameRate.Apply(
+                new DoubleAnimation(0.28, 0.78, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                });
             _glow.BeginAnimation(UIElement.OpacityProperty, anim);
 
             // 色彩：每个完整呼吸换一次调色板颜色。DiscreteColorKeyFrame 让换色发生在
@@ -151,11 +156,11 @@ namespace NiceDockCad.Core.Services
             {
                 int n = DockAmbientPalette.Colors.Length;
                 double breath = DockMetrics.AmbientSlowSeconds * 2;
-                var colors = new ColorAnimationUsingKeyFrames
+                var colors = AnimationFrameRate.Apply(new ColorAnimationUsingKeyFrames
                 {
                     Duration = TimeSpan.FromSeconds(breath * n),
                     RepeatBehavior = RepeatBehavior.Forever
-                };
+                });
                 for (int i = 0; i < n; i++)
                     colors.KeyFrames.Add(new DiscreteColorKeyFrame(
                         DockAmbientPalette.At(i), KeyTime.FromTimeSpan(TimeSpan.FromSeconds(breath * i))));
@@ -172,18 +177,20 @@ namespace NiceDockCad.Core.Services
 
             // 平移画刷一个相对周期（X: 0 → -1），Repeat + 首尾同色 → 无缝七彩横流。
             // 只动画 RelativeTransform，矩形本身 Stretch 不动，绝不撑宽窗口。
-            var move = new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds))
-            {
-                RepeatBehavior = RepeatBehavior.Forever
-            };
+            var move = AnimationFrameRate.Apply(
+                new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever
+                });
             _auroraBrushTransform.BeginAnimation(TranslateTransform.XProperty, move);
 
-            var breathe = new DoubleAnimation(0.42, 0.82, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds / 2))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
+            var breathe = AnimationFrameRate.Apply(
+                new DoubleAnimation(0.42, 0.82, TimeSpan.FromSeconds(DockMetrics.AmbientAuroraSeconds / 2))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                });
             _aurora.BeginAnimation(UIElement.OpacityProperty, breathe);
         }
         #endregion
@@ -198,18 +205,20 @@ namespace NiceDockCad.Core.Services
             //   XAML 里 Fill 的渐变轴已改为垂直(0,0→0,1)、遮罩改为横向淡出，
             //   否则上下淡出遮罩会把纵向流动的色带吃掉。
             // 旧实现把矩形 Width 设为 hostWidth*2 是撑宽根因，已彻底移除。
-            var moveY = new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
-            {
-                RepeatBehavior = RepeatBehavior.Forever
-            };
+            var moveY = AnimationFrameRate.Apply(
+                new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever
+                });
             _flowBrushTransform.BeginAnimation(TranslateTransform.YProperty, moveY);
 
-            var breathe = new DoubleAnimation(0.36, 0.64, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
-            {
-                AutoReverse = true,
-                RepeatBehavior = RepeatBehavior.Forever,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
+            var breathe = AnimationFrameRate.Apply(
+                new DoubleAnimation(0.36, 0.64, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
+                {
+                    AutoReverse = true,
+                    RepeatBehavior = RepeatBehavior.Forever,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                });
             _flow.BeginAnimation(UIElement.OpacityProperty, breathe);
         }
         #endregion
@@ -270,15 +279,16 @@ namespace NiceDockCad.Core.Services
             double half = DockMetrics.StardustCycleSeconds(jitter);   // 0.77~1.43s，单程
             double peak = 0.65 + rng.NextDouble() * 0.35;             // 亮度也逐轮微调
 
-            var twinkle = new DoubleAnimation(0, peak, TimeSpan.FromSeconds(half))
-            {
-                BeginTime = firstRound
-                    ? TimeSpan.FromSeconds(rng.NextDouble() * DockMetrics.StardustTwinkleSeconds)
-                    : TimeSpan.Zero,
-                AutoReverse = true,   // 正向淡入、反向淡出，总时长 2×half，结束时 Opacity=0
-                FillBehavior = FillBehavior.HoldEnd,
-                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
-            };
+            var twinkle = AnimationFrameRate.Apply(
+                new DoubleAnimation(0, peak, TimeSpan.FromSeconds(half))
+                {
+                    BeginTime = firstRound
+                        ? TimeSpan.FromSeconds(rng.NextDouble() * DockMetrics.StardustTwinkleSeconds)
+                        : TimeSpan.Zero,
+                    AutoReverse = true,   // 正向淡入、反向淡出，总时长 2×half，结束时 Opacity=0
+                    FillBehavior = FillBehavior.HoldEnd,
+                    EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+                });
 
             // 换位的唯一入口：本轮完全淡出后，先挪到新随机点，再开始下一轮闪烁。
             twinkle.Completed += (_, _) => OnTwinkleCompleted(dot);
@@ -357,6 +367,7 @@ namespace NiceDockCad.Core.Services
 
         public void Dispose()
         {
+            AnimationFrameRate.Changed -= OnFrameRateChanged;
             if (_host != null) _host.SizeChanged -= OnHostSizeChanged;
             StopAll();
             _host = null;

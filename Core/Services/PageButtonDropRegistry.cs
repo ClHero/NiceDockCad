@@ -265,9 +265,9 @@ namespace NiceDockCad.Core.Services
             var duration = TimeSpan.FromSeconds(DockMetrics.HoverAnimationSeconds);
             var easing = new QuadraticEase { EasingMode = EasingMode.EaseOut };
             scale.BeginAnimation(ScaleTransform.ScaleXProperty,
-                new DoubleAnimation(target, duration) { EasingFunction = easing });
+                AnimationFrameRate.Apply(new DoubleAnimation(target, duration) { EasingFunction = easing }));
             scale.BeginAnimation(ScaleTransform.ScaleYProperty,
-                new DoubleAnimation(target, duration) { EasingFunction = easing });
+                AnimationFrameRate.Apply(new DoubleAnimation(target, duration) { EasingFunction = easing }));
         }
 
         /// <summary>停掉正在播放的悬停动画并固化当前值（拖拽接管前调用）。</summary>

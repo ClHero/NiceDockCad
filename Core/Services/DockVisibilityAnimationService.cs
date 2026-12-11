@@ -69,12 +69,12 @@ namespace NiceDockCad.Core.Services
             window.Show();
 
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var fade = new DoubleAnimation(0, 1,
-                TimeSpan.FromSeconds(DockMetrics.VisibilityDurationSeconds)) { EasingFunction = ease };
-            var animX = new DoubleAnimation(dx, 0,
-                TimeSpan.FromSeconds(DockMetrics.VisibilityDurationSeconds)) { EasingFunction = ease };
-            var animY = new DoubleAnimation(dy, 0,
-                TimeSpan.FromSeconds(DockMetrics.VisibilityDurationSeconds)) { EasingFunction = ease };
+            var fade = AnimationFrameRate.Apply(new DoubleAnimation(0, 1,
+                TimeSpan.FromSeconds(DockMetrics.VisibilityDurationSeconds)) { EasingFunction = ease });
+            var animX = AnimationFrameRate.Apply(new DoubleAnimation(dx, 0,
+                TimeSpan.FromSeconds(DockMetrics.VisibilityDurationSeconds)) { EasingFunction = ease });
+            var animY = AnimationFrameRate.Apply(new DoubleAnimation(dy, 0,
+                TimeSpan.FromSeconds(DockMetrics.VisibilityDurationSeconds)) { EasingFunction = ease });
             animY.Completed += (_, _) => Reset();
             shell.BeginAnimation(UIElement.OpacityProperty, fade);
             translate.BeginAnimation(TranslateTransform.XProperty, animX);
@@ -107,9 +107,9 @@ namespace NiceDockCad.Core.Services
             _hideAnimating = true;
             var ease = new QuadraticEase { EasingMode = EasingMode.EaseIn };
             var duration = TimeSpan.FromSeconds(DockMetrics.VisibilityDurationSeconds);
-            var fade = new DoubleAnimation(shell.Opacity, 0, duration) { EasingFunction = ease };
-            var animX = new DoubleAnimation(fromX, dx, duration) { EasingFunction = ease };
-            var animY = new DoubleAnimation(fromY, dy, duration) { EasingFunction = ease };
+            var fade = AnimationFrameRate.Apply(new DoubleAnimation(shell.Opacity, 0, duration) { EasingFunction = ease });
+            var animX = AnimationFrameRate.Apply(new DoubleAnimation(fromX, dx, duration) { EasingFunction = ease });
+            var animY = AnimationFrameRate.Apply(new DoubleAnimation(fromY, dy, duration) { EasingFunction = ease });
             animY.Completed += (_, _) =>
             {
                 // token 校验：期间若有新的显示 / 隐藏，本次回调直接作废。

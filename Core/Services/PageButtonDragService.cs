@@ -554,10 +554,10 @@ namespace NiceDockCad.Core.Services
             if (Math.Abs(item.CurrentShift - targetShift) < 0.01) return;
             item.CurrentShift = targetShift;
 
-            var anim = new DoubleAnimation(targetShift, TimeSpan.FromMilliseconds(ReflowAnimMs))
+            var anim = AnimationFrameRate.Apply(new DoubleAnimation(targetShift, TimeSpan.FromMilliseconds(ReflowAnimMs))
             {
                 EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            };
+            });
             if (state.PanelOrientation == WpfOrientation.Horizontal)
                 item.Translate.BeginAnimation(TranslateTransform.XProperty, anim);
             else

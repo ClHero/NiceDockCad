@@ -117,8 +117,8 @@ namespace NiceDockCad.UI
             CancelCloseDelay();
 
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            var animX = new DoubleAnimation(startLeft, _finalLeft, duration) { EasingFunction = ease };
-            var animY = new DoubleAnimation(startTop, _finalTop, duration) { EasingFunction = ease };
+            var animX = AnimationFrameRate.Apply(new DoubleAnimation(startLeft, _finalLeft, duration) { EasingFunction = ease });
+            var animY = AnimationFrameRate.Apply(new DoubleAnimation(startTop, _finalTop, duration) { EasingFunction = ease });
             animY.Completed += (s, e) => FinishTransitionVisuals();
 
             BeginAnimation(HorizontalOffsetProperty, animX);
@@ -141,7 +141,7 @@ namespace NiceDockCad.UI
         private void StartOpacityAnimation(double from, double to, TimeSpan duration,
             EasingFunctionBase ease, Action? completed)
         {
-            var anim = new DoubleAnimation(from, to, duration) { EasingFunction = ease };
+            var anim = AnimationFrameRate.Apply(new DoubleAnimation(from, to, duration) { EasingFunction = ease });
             if (completed != null)
                 anim.Completed += (s, e) => completed();
             RootBorder.BeginAnimation(UIElement.OpacityProperty, anim);

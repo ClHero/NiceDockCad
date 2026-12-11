@@ -375,6 +375,27 @@
                             </StackPanel>
                         </StackPanel>
                     </Border>
+
+                    <!-- 卡 2：动画帧率（全局上限，所有动画共用）
+                         ★ 与上一张卡的「启用背景动画」互不影响：即便关掉背景光效，
+                           入场 / 切换 / 悬停这些恒开动画同样受这里的上限约束。 -->
+                    <Border Style="{StaticResource ND.SettingCard}" Margin="0,12,0,0">
+                        <StackPanel>
+                            <ContentControl Style="{StaticResource ND.SettingRow}"
+                                            nd:SettingRow.Icon="&#xE9D2;"
+                                            nd:SettingRow.Title="动画帧率"
+                                            nd:SettingRow.Description="所有动画共用的帧率上限。数值越低越省 CPU，越高越顺滑。">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton x:Name="AnimFps30" Content="30" GroupName="AnimationFps"
+                                                 ToolTip="最省 CPU。缓慢光带与淡入淡出看不出差别，快速滑动可能略见台阶。"/>
+                                    <RadioButton x:Name="AnimFps60" Content="60" GroupName="AnimationFps" Margin="18,0,0,0"
+                                                 ToolTip="常规流畅度。适合 60 Hz 屏幕，或想在不牺牲观感的前提下省一半开销。"/>
+                                    <RadioButton x:Name="AnimFps144" Content="144" GroupName="AnimationFps" Margin="18,0,0,0"
+                                                 ToolTip="不设限，跟随显示器刷新率（默认）。最顺滑，也最费 CPU。"/>
+                                </StackPanel>
+                            </ContentControl>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- ===== 区块 3：皮肤设置 ===== -->

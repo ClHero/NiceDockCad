@@ -188,6 +188,16 @@ namespace NiceDockCad.Config
         /// </summary>
         public DockAnimationKind ActiveDockAnimation { get; set; } = DockAnimationKind.Sweep;
 
+        /// <summary>
+        /// 动画帧率上限（30 / 60 / 144），对所有动画统一生效（背景、启动入场、图标入场、
+        /// 页面切换、悬停缩放、拖拽回弹）。见 <see cref="Core.Services.AnimationFrameRate"/>。
+        /// <para>
+        /// 默认 144 = 不设限（跟随显示器刷新率），保证老配置升级后观感与历史完全一致。
+        /// 反序列化得到非法值时由 <c>AnimationFrameRate.Normalize</c> 回落默认，不影响启动。
+        /// </para>
+        /// </summary>
+        public int AnimationFrameRate { get; set; } = Core.Services.AnimationFrameRate.Default;
+
         #region 设置草稿（#18：设置对话框不再直接持有主窗口的配置实例）
 
         /// <summary>
@@ -234,6 +244,7 @@ namespace NiceDockCad.Config
             UseNativeContextMenu = source.UseNativeContextMenu;
             EnableAnimations = source.EnableAnimations;
             ActiveDockAnimation = source.ActiveDockAnimation;
+            AnimationFrameRate = source.AnimationFrameRate;
         }
 
         /// <summary>

@@ -692,16 +692,16 @@ namespace NiceDockCad.Core.Services
             double neededX = targetCanvasX - state.OriginalCanvasPos.X;
             double neededY = targetCanvasY - state.OriginalCanvasPos.Y;
 
-            var animX = new DoubleAnimation(neededX, TimeSpan.FromMilliseconds(durationMs))
+            var animX = AnimationFrameRate.Apply(new DoubleAnimation(neededX, TimeSpan.FromMilliseconds(durationMs))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop,
-            };
-            var animY = new DoubleAnimation(neededY, TimeSpan.FromMilliseconds(durationMs))
+            });
+            var animY = AnimationFrameRate.Apply(new DoubleAnimation(neededY, TimeSpan.FromMilliseconds(durationMs))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop,
-            };
+            });
 
             // 动画完成后：清除动画 → 设置本地值 → 更新记录位置
             animX.Completed += (_, _) =>
@@ -734,16 +734,16 @@ namespace NiceDockCad.Core.Services
             if (double.IsNaN(currentX)) currentX = 0;
             if (double.IsNaN(currentY)) currentY = 0;
 
-            var animX = new DoubleAnimation(currentX, targetX, TimeSpan.FromMilliseconds(durationMs))
+            var animX = AnimationFrameRate.Apply(new DoubleAnimation(currentX, targetX, TimeSpan.FromMilliseconds(durationMs))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop,
-            };
-            var animY = new DoubleAnimation(currentY, targetY, TimeSpan.FromMilliseconds(durationMs))
+            });
+            var animY = AnimationFrameRate.Apply(new DoubleAnimation(currentY, targetY, TimeSpan.FromMilliseconds(durationMs))
             {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop,
-            };
+            });
 
             // 设置目标本地值（动画会在 FillBehavior.Stop 模式下让位给本地值）
             Canvas.SetLeft(btn, targetX);
@@ -777,7 +777,7 @@ namespace NiceDockCad.Core.Services
         {
             if (animateOpacity)
             {
-                var opacityAnim = new DoubleAnimation(state.OldOpacity, TimeSpan.FromMilliseconds(150));
+                var opacityAnim = AnimationFrameRate.Apply(new DoubleAnimation(state.OldOpacity, TimeSpan.FromMilliseconds(150)));
                 btn.BeginAnimation(UIElement.OpacityProperty, opacityAnim);
             }
             else
@@ -787,14 +787,14 @@ namespace NiceDockCad.Core.Services
 
             if (state.Scale != null)
             {
-                var scaleXAnim = new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150))
+                var scaleXAnim = AnimationFrameRate.Apply(new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                };
-                var scaleYAnim = new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150))
+                });
+                var scaleYAnim = AnimationFrameRate.Apply(new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(150))
                 {
                     EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-                };
+                });
                 state.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim);
                 state.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim);
             }

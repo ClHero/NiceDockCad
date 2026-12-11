@@ -136,11 +136,11 @@ namespace NiceDockCad.UI
             //   这里只再写一次作为兜底，并依据图标状态算出正确的目标透明度。
             double targetOpacity = EntranceTargetOpacity(btn);
             btn.Opacity = 0;
-            var fade = new DoubleAnimation(0, targetOpacity, duration)
+            var fade = AnimationFrameRate.Apply(new DoubleAnimation(0, targetOpacity, duration)
             {
                 BeginTime = TimeSpan.FromSeconds(delay),
                 EasingFunction = ease
-            };
+            });
             // 动画结束必须清掉动画并写回最终本地值：
             // 否则 HoldEnd 只保持动画输出、本地值仍是 0，后续拖拽读取 btn.Opacity 会拿到 0 导致按钮消失。
             fade.Completed += (_, _) =>
@@ -157,11 +157,11 @@ namespace NiceDockCad.UI
             // 位移同样写起始本地值：等待期就停在下方，避免「先到位→跳下→上浮」的闪烁。
             double from = IconPageMetrics.EntranceRiseDip;
             translate.Y = from;
-            var rise = new DoubleAnimation(from, 0, duration)
+            var rise = AnimationFrameRate.Apply(new DoubleAnimation(from, 0, duration)
             {
                 BeginTime = TimeSpan.FromSeconds(delay),
                 EasingFunction = ease
-            };
+            });
             rise.Completed += (_, _) =>
             {
                 translate.BeginAnimation(TranslateTransform.YProperty, null);

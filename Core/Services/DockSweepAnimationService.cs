@@ -37,7 +37,11 @@ namespace NiceDockCad.Core.Services
             // XAML 里的 Sweep.Brush 只是布局前兜底；运行时改用调色板生成的彩色渐变。
             _bar.Fill = CreateRainbowBrush(out _brushTransform);
             _host.SizeChanged += OnHostSizeChanged;
+            // 帧率上限变化时重启（已在跑的 timeline 不会自动变速）
+            AnimationFrameRate.Changed += OnFrameRateChanged;
         }
+
+        private void OnFrameRateChanged() => Apply();
 
         /// <summary>首尾同色的循环渐变；平移 RelativeTransform 一个周期即可无缝换色。</summary>
         private static LinearGradientBrush CreateRainbowBrush(out TranslateTransform brushTransform)
@@ -93,22 +97,25 @@ namespace NiceDockCad.Core.Services
             }
 
             var (from, to) = DockMetrics.SweepBounds(w);
-            var animation = new DoubleAnimation(from, to, TimeSpan.FromSeconds(DockMetrics.SweepDurationSeconds))
-            {
-                RepeatBehavior = RepeatBehavior.Forever
-            };
+            var animation = AnimationFrameRate.Apply(
+                new DoubleAnimation(from, to, TimeSpan.FromSeconds(DockMetrics.SweepDurationSeconds))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever
+                });
             _transform.BeginAnimation(TranslateTransform.XProperty, animation);
 
             // 颜色周期比位移周期短：光线每前进一段就在换色，而不是整条固定颜色平移。
             _brushTransform?.BeginAnimation(TranslateTransform.XProperty,
-                new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.SweepColorCycleSeconds))
-                {
-                    RepeatBehavior = RepeatBehavior.Forever
-                });
+                AnimationFrameRate.Apply(
+                    new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.SweepColorCycleSeconds))
+                    {
+                        RepeatBehavior = RepeatBehavior.Forever
+                    }));
         }
 
         public void Dispose()
         {
+            AnimationFrameRate.Changed -= OnFrameRateChanged;
             if (_host != null) _host.SizeChanged -= OnHostSizeChanged;
             _transform?.BeginAnimation(TranslateTransform.XProperty, null);
             _brushTransform?.BeginAnimation(TranslateTransform.XProperty, null);

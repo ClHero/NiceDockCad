@@ -317,6 +317,7 @@ namespace NiceDockCad.Dialogs
                 UseNativeMenuCheck.IsChecked = _config.UseNativeContextMenu;
                 AnimationsCheck.IsChecked = _config.EnableAnimations;
                 SetAnimationKindRadio(_config.ActiveDockAnimation);
+                SetFrameRateRadio(_config.AnimationFrameRate);
                 UpdateAnimationSubControls();
 
                 // 全局热键：按钮初始显示当前组合
@@ -418,6 +419,9 @@ namespace NiceDockCad.Dialogs
             AnimAurora.Checked += (_, _) => SetAnimationKind(DockAnimationKind.Aurora);
             AnimFlowingGradient.Checked += (_, _) => SetAnimationKind(DockAnimationKind.FlowingGradient);
             AnimStardust.Checked += (_, _) => SetAnimationKind(DockAnimationKind.Stardust);
+            AnimFps30.Checked += (_, _) => SetAnimationFrameRate(30);
+            AnimFps60.Checked += (_, _) => SetAnimationFrameRate(60);
+            AnimFps144.Checked += (_, _) => SetAnimationFrameRate(144);
             AutoStartCheck.Checked += (_, _) => ApplyAutoStart(true);
             AutoStartCheck.Unchecked += (_, _) => ApplyAutoStart(false);
 
@@ -488,6 +492,27 @@ namespace NiceDockCad.Dialogs
             AnimAurora.IsChecked = kind == DockAnimationKind.Aurora;
             AnimFlowingGradient.IsChecked = kind == DockAnimationKind.FlowingGradient;
             AnimStardust.IsChecked = kind == DockAnimationKind.Stardust;
+        }
+
+        /// <summary>动画帧率上限（30 / 60 / 144）：全局唯一旋钮，所有动画共用。</summary>
+        private void SetAnimationFrameRate(int fps)
+        {
+            if (_suppressEvents) return;
+            fps = AnimationFrameRate.Normalize(fps);
+            _config.AnimationFrameRate = fps;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"动画帧率上限：{(fps >= AnimationFrameRate.Default ? "不设限（跟随屏幕）" : fps + " fps")}");
+        }
+
+        /// <summary>把帧率值回填到单选组（回调由 _suppressEvents 守卫，不会误存）。</summary>
+        private void SetFrameRateRadio(int fps)
+        {
+            switch (AnimationFrameRate.Normalize(fps))
+            {
+                case 30: AnimFps30.IsChecked = true; break;
+                case 60: AnimFps60.IsChecked = true; break;
+                default: AnimFps144.IsChecked = true; break;
+            }
         }
 
         /// <summary>总开关关闭时禁用互斥单选组，避免"选了却没效果"的错觉。</summary>

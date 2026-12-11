@@ -46,20 +46,22 @@ namespace NiceDockCad.Core.Services
             if (buttons.Count == 0) return;
 
             // 面板淡入：0 → 1。
-            var fade = new DoubleAnimation(0, 1, TimeSpan.FromSeconds(DockMetrics.EntranceFadeSeconds))
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            };
+            var fade = AnimationFrameRate.Apply(
+                new DoubleAnimation(0, 1, TimeSpan.FromSeconds(DockMetrics.EntranceFadeSeconds))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                });
             _shell.BeginAnimation(UIElement.OpacityProperty, fade);
 
             // 整体上浮：TranslateTransform.Y 从 rise → 0（RenderTransform，不触发布局）。
             var translate = new TranslateTransform(0, DockMetrics.EntranceRiseDip);
             _container.RenderTransform = translate;
-            var rise = new DoubleAnimation(DockMetrics.EntranceRiseDip, 0,
-                TimeSpan.FromSeconds(DockMetrics.EntranceFadeSeconds))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
+            var rise = AnimationFrameRate.Apply(
+                new DoubleAnimation(DockMetrics.EntranceRiseDip, 0,
+                    TimeSpan.FromSeconds(DockMetrics.EntranceFadeSeconds))
+                {
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                });
             rise.Completed += (_, _) =>
             {
                 // 结束必须归零并摘掉动画：否则残留的 Translate 会让后续 PointToScreen 定位整体偏移。
@@ -74,12 +76,13 @@ namespace NiceDockCad.Core.Services
             {
                 var btn = buttons[i];
                 btn.Opacity = 0;
-                var itemFade = new DoubleAnimation(0, 1,
-                    TimeSpan.FromSeconds(DockMetrics.EntranceFadeSeconds * 0.8))
-                {
-                    BeginTime = TimeSpan.FromSeconds(DockMetrics.EntranceDelay(i)),
-                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-                };
+                var itemFade = AnimationFrameRate.Apply(
+                    new DoubleAnimation(0, 1,
+                        TimeSpan.FromSeconds(DockMetrics.EntranceFadeSeconds * 0.8))
+                    {
+                        BeginTime = TimeSpan.FromSeconds(DockMetrics.EntranceDelay(i)),
+                        EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                    });
                 btn.BeginAnimation(UIElement.OpacityProperty, itemFade);
             }
         }
