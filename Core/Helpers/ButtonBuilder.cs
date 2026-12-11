@@ -202,7 +202,7 @@ namespace NiceDockCad.Core.Helpers
         {
             try
             {
-                var icon = LoadButtonIcon(pageMeta.ButtonIconPath);
+                var icon = LoadButtonIcon(pageMeta.ButtonIconPath, buttonSize);
                 var btn = CreateBaseButton(pageMeta, icon, buttonSize);
 
                 // ★ 挂上元数据快照：主界面差分刷新靠它判断"这一页变没变"，
@@ -235,15 +235,21 @@ namespace NiceDockCad.Core.Helpers
         }
 
         #region 私有辅助方法
-        private static BitmapSource LoadButtonIcon(string iconPath)
+        /// <summary>
+        /// 加载页面按钮图标。★ 按<b>显示尺寸</b>解码（<see cref="IconHelper.GetButtonIconDecodeWidth"/>）：
+        /// 用户给的 512/1024 原图没必要按原始分辨率常驻内存 —— 按钮上只有 40 来像素，
+        /// 解码阶段缩到 3 倍显示尺寸即可，画质肉眼无差别，内存差出几十倍。
+        /// </summary>
+        private static BitmapSource LoadButtonIcon(string iconPath, ButtonSize size)
         {
+            int decodeWidth = IconHelper.GetButtonIconDecodeWidth(RenderIconSizeOf(size));
             try
             {
-                var icon = IconHelper.LoadBitmapSource(iconPath);
+                var icon = IconHelper.LoadBitmapSource(iconPath, decodeWidth);
                 if (icon != null) return icon;
 
                 Debug.WriteLine($"[ButtonBuilder] 图标加载失败，使用默认：{iconPath}");
-                return IconHelper.LoadBitmapSource(DefaultIconPath) ??
+                return IconHelper.LoadBitmapSource(DefaultIconPath, decodeWidth) ??
                        IconHelper.CreateTransparentPlaceholder();
             }
             catch (Exception ex)
@@ -251,6 +257,13 @@ namespace NiceDockCad.Core.Helpers
                 Debug.WriteLine($"[ButtonBuilder] 图标加载异常：{ex.Message}");
                 return IconHelper.CreateTransparentPlaceholder();
             }
+        }
+
+        /// <summary>该尺寸档位下图标在界面上的显示尺寸（DIP）。</summary>
+        private static double RenderIconSizeOf(ButtonSize size)
+        {
+            var (btnSize, _, _) = GetButtonDimensions(size);
+            return DockMetrics.RenderIconSize(btnSize);
         }
 
         /// <summary>

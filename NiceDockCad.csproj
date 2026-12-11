@@ -12,6 +12,11 @@
 	  <RuntimeIdentifier>win-x64</RuntimeIdentifier>
 	  <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
 	  <PublishTrimmed>false</PublishTrimmed>
+	  <!-- ★ 发布优化（仅影响 publish，不影响 build/test）：
+	       ReadyToRun = 预编译为原生代码，省掉启动时的大段 JIT，冷启动更快；体积增大约 30~40%。
+	       卫星资源只保留中文：.NET/WPF 默认带十几种语言的资源 Dll，本项目只用简体中文界面。 -->
+	  <PublishReadyToRun>true</PublishReadyToRun>
+	  <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <TargetPlatformMinVersion>6.1</TargetPlatformMinVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
