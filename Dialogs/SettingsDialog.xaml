@@ -17,12 +17,17 @@
         · CheckBox / RadioButton / Button 的隐式样式改为 BasedOn ND.*，
           于是复选框获得真正的勾选图形与悬停反馈、按钮获得五态 —— 这三项是本次可见度最高的变化。
         · 画刷目标统一换成语义令牌。
+        · ★ 布局：左侧锚点导航 + 右侧【单一连续滚动区】。
+            旧版用四个 TabItem 切页，「基础设置」内容超出高度又没有滚动条，
+            动画专栏排在最后导致无法滚动查看。现在所有区块串成一条可一直下滚的长列表，
+            左侧点分类即滚动定位到对应区块。打赏区块默认隐藏，由代码按需显示。
         · ★ 刻意保留两处"不跟主题"的白底：
             1) 打赏二维码容器（Background="White"）—— 二维码必须白底才能稳定识别；
             2) 见 CropImageDialog 说明，裁剪覆盖层同理。
           判断原则：覆盖在 UI 外壳上 → 跟主题；覆盖在用户内容（二维码 / 图片 / 图标）上 → 保持固定。
     -->
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
         <Style TargetType="GroupBox">
             <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
             <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}"/>
@@ -37,45 +42,29 @@
         <Style TargetType="TextBlock">
             <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
         </Style>
-        <Style TargetType="TabControl">
-            <Setter Property="Background" Value="{DynamicResource Surface.Dialog}"/>
+        <!-- 左侧锚点导航：ListBox 去边框透明底，项做成 DeskBox 风格胶囊（左侧竖条选中 + 浅高亮） -->
+        <Style TargetType="ListBox">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
-            <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}"/>
         </Style>
-        <Style TargetType="TabItem">
-            <!-- ★ 左侧导航布局（TabStripPlacement="Left"）：
-                 菜单项做成 DeskBox 风格的圆角胶囊（图标 + 文字），
-                 悬停浅高亮、选中强调色底；图标用 Segoe MDL2 Assets 字形，无需新增图片资源。
-                 Tag 存图标字形码，Header 仍是纯文字 —— 代码里 SettingsTabs.SelectedItem / RewardTab 逻辑不受影响。 -->
+        <Style TargetType="ListBoxItem">
             <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
-            <Setter Property="MinWidth" Value="180"/>
-            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="0"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <!-- DeskBox 同款左侧导航：左侧 3px 强调色竖条（仅选中）+ 浅高亮背景，
-                         图标 + 标签；不用全填充胶囊（更克制、与"已选/未选"区分更清晰）。 -->
-                    <ControlTemplate TargetType="TabItem">
+                    <ControlTemplate TargetType="ListBoxItem">
                         <Grid>
                             <Border x:Name="LeftBar"
-                                    Width="3" Height="18" Margin="0,0,0,0"
+                                    Width="3" Height="18"
                                     HorizontalAlignment="Left" VerticalAlignment="Center"
-                                    Background="Transparent"
-                                    CornerRadius="0,2,2,0"/>
+                                    Background="Transparent" CornerRadius="0,2,2,0"/>
                             <Border x:Name="Bd"
-                                    Background="Transparent"
-                                    CornerRadius="6"
-                                    Padding="14,10,14,10"
-                                    Margin="8,2,8,2">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="{TemplateBinding Tag}"
-                                               FontFamily="Segoe MDL2 Assets"
-                                               FontSize="15"
-                                               VerticalAlignment="Center"
-                                               Margin="0,0,10,0"/>
-                                    <ContentPresenter ContentSource="Header"
-                                                      VerticalAlignment="Center"
-                                                      RecognizesAccessKey="True"/>
-                                </StackPanel>
+                                    Background="Transparent" CornerRadius="6"
+                                    Padding="14,10,14,10" Margin="4,2,4,2">
+                                <ContentPresenter VerticalAlignment="Center"
+                                                  RecognizesAccessKey="True"/>
                             </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
@@ -101,16 +90,67 @@
         <Style TargetType="Button" BasedOn="{StaticResource ND.Button.Secondary}"/>
         <Style TargetType="ComboBox" BasedOn="{StaticResource ND.ComboBox}"/>
     </Window.Resources>
+
     <Grid Margin="16">
-        <TabControl x:Name="SettingsTabs" TabStripPlacement="Left">
-            <TabControl.Resources>
-                <!-- 皮肤选中状态：将 bool IsSelected 转为可见性 -->
-                <BooleanToVisibilityConverter x:Key="BoolToVis"/>
-            </TabControl.Resources>
-            <!-- 基础设置 -->
-            <TabItem Header="基础设置" Tag="&#xE713;">
-                <StackPanel Margin="8,12,16,12">
-                    <!-- DeskBox 风格：右栏顶部标题 + 描述 -->
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="190"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- 左侧锚点导航：点任一项，右侧滚动区定位到对应区块顶部 -->
+        <ListBox x:Name="NavList" Grid.Row="0" Grid.Column="0"
+                 SelectionChanged="NavList_SelectionChanged"
+                 VerticalAlignment="Top" Margin="0,4,8,0">
+            <ListBoxItem x:Name="NavBasic" Tag="SectionBasic" IsSelected="True">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="基础设置" VerticalAlignment="Center"/>
+                </StackPanel>
+            </ListBoxItem>
+            <ListBoxItem x:Name="NavAnimation" Tag="SectionAnimation">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE9D7;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="界面动画" VerticalAlignment="Center"/>
+                </StackPanel>
+            </ListBoxItem>
+            <ListBoxItem x:Name="NavSkin" Tag="SectionSkin">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE790;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="皮肤设置" VerticalAlignment="Center"/>
+                </StackPanel>
+            </ListBoxItem>
+            <ListBoxItem x:Name="NavOps" Tag="SectionOps">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE77B;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="运维与备份" VerticalAlignment="Center"/>
+                </StackPanel>
+            </ListBoxItem>
+            <!-- 打赏：默认隐藏，由 ShowRewardTab 按需显示并定位 -->
+            <ListBoxItem x:Name="RewardNavItem" Tag="SectionReward" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE734;" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                               VerticalAlignment="Center" Margin="0,0,10,0"/>
+                    <TextBlock Text="打赏" VerticalAlignment="Center"/>
+                </StackPanel>
+            </ListBoxItem>
+        </ListBox>
+
+        <!-- 右侧唯一滚动区：所有区块连续排列，可一直下滚到底 -->
+        <ScrollViewer x:Name="SettingsScroll" Grid.Row="0" Grid.Column="1"
+                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="12,4,18,4">
+            <StackPanel x:Name="ContentStack">
+
+                <!-- ===== 区块 1：基础设置 ===== -->
+                <StackPanel x:Name="SectionBasic" Margin="0,0,0,8">
                     <TextBlock Text="基础设置" Style="{StaticResource ND.Text.Title}" Margin="0,0,0,4"/>
                     <TextBlock Text="图标缩放、页面按钮大小、显示屏幕与主界面全局快捷键"
                                Style="{StaticResource ND.Text.BodySecondary}"
@@ -163,29 +203,6 @@
                         </StackPanel>
                     </GroupBox>
 
-                    <!-- 界面动画（独立专栏）：只管主界面背景动画的开/关与互斥选择。
-                         启动入场 / 显隐滑动 / 图标入场 / 页面切换 / 悬停缩放为软件基本效果，恒开不暴露开关。 -->
-                    <GroupBox Header="界面动画" Margin="0,0,0,16">
-                        <StackPanel Margin="8">
-                            <CheckBox x:Name="AnimationsCheck" Content="启用主界面背景动画"
-                                      IsChecked="True"
-                                      ToolTip="只控制主界面背景光效；其余动画（启动入场、显隐滑动、图标入场、页面切换、悬停缩放）为基本效果恒开。系统开启「减少动态效果」时自动停用。"/>
-                            <!-- 5 种背景动画互斥单选：同一时刻只播放一种 -->
-                            <StackPanel x:Name="AnimationKindPanel" Margin="20,8,0,0">
-                                <RadioButton x:Name="AnimSweep" Content="扫光（高光从左到右循环）"
-                                             GroupName="DockAnimation" IsChecked="True"/>
-                                <RadioButton x:Name="AnimBreathingGlow" Content="呼吸光晕（中心柔光缓慢明灭）"
-                                             GroupName="DockAnimation" Margin="0,8,0,0"/>
-                                <RadioButton x:Name="AnimAurora" Content="极光流带（彩色光带缓慢横移）"
-                                             GroupName="DockAnimation" Margin="0,8,0,0"/>
-                                <RadioButton x:Name="AnimFlowingGradient" Content="渐变流动（底色光斑对角线流动）"
-                                             GroupName="DockAnimation" Margin="0,8,0,0"/>
-                                <RadioButton x:Name="AnimStardust" Content="星尘闪烁（微光点错峰明灭）"
-                                             GroupName="DockAnimation" Margin="0,8,0,0"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </GroupBox>
-
                     <!-- 快捷键 -->
                     <GroupBox Header="快捷键" Margin="0,0,0,16">
                         <StackPanel Margin="8">
@@ -208,178 +225,207 @@
                         </StackPanel>
                     </GroupBox>
                 </StackPanel>
-            </TabItem>
 
-            <!-- 皮肤设置 -->
-            <TabItem Header="皮肤设置" Tag="&#xE790;">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="8,12,16,12">
-                    <StackPanel>
-                        <!-- DeskBox 风格：右栏顶部标题 + 描述 -->
-                        <TextBlock Text="皮肤与外观" Style="{StaticResource ND.Text.Title}" Margin="0,0,0,4"/>
-                        <TextBlock Text="皮肤 / 深浅模式互斥单选，亚克力毛玻璃与透明度"
-                                   Style="{StaticResource ND.Text.BodySecondary}"
-                                   Foreground="{DynamicResource Text.Tertiary}"
-                                   Margin="0,0,0,16"/>
-                        <!-- ★ 外观主题：皮肤卡片与深浅模式合并为【一组互斥单选】。
-                             选中皮肤 → 皮肤配色生效、三个单选取消勾选；
-                             选中浅色/深色/跟随系统 → 中性配色、皮肤卡片取消高亮。 -->
-                        <GroupBox Header="外观主题（皮肤与深浅模式互斥，单选生效）">
-                            <StackPanel Margin="8">
-                                <ItemsControl x:Name="SkinList">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <!-- 皮肤一排显示 -->
-                                            <StackPanel Orientation="Horizontal"/>
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <!-- 皮肤方形按钮：正方形预览图，点击即应用；选中用强调色边框高亮（无勾选框） -->
-                                            <StackPanel Margin="0,0,14,0" HorizontalAlignment="Left">
-                                                <Border Width="64" Height="64" CornerRadius="10" ClipToBounds="True"
-                                                        Cursor="Hand" MouseLeftButtonDown="SkinItem_Click">
-                                                    <Border.Style>
-                                                        <Style TargetType="Border">
-                                                            <Setter Property="Background" Value="{DynamicResource Surface.Sunken}"/>
-                                                            <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}"/>
-                                                            <Setter Property="BorderThickness" Value="2"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                                                    <Setter Property="BorderBrush" Value="{DynamicResource Accent.Default}"/>
-                                                                    <Setter Property="BorderThickness" Value="3"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Border.Style>
-                                                    <Image Source="{Binding Preview}" Stretch="UniformToFill"/>
-                                                </Border>
-                                                <TextBlock Text="{Binding Name}"
-                                                           Style="{StaticResource ND.Text.Caption}"
-                                                           HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                                            </StackPanel>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                <Separator Margin="0,4,0,16"/>
 
-                                <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-                                    <RadioButton x:Name="ThemeLightRadio" Content="浅色" GroupName="ThemeMode"/>
-                                    <RadioButton x:Name="ThemeDarkRadio" Content="深色" GroupName="ThemeMode" Margin="18,0,0,0"/>
-                                    <RadioButton x:Name="ThemeSystemRadio" Content="跟随系统" GroupName="ThemeMode" Margin="18,0,0,0"/>
-                                </StackPanel>
-                                <TextBlock x:Name="ThemeModeHint"
+                <!-- ===== 区块 2：界面动画（独立区块，可从左侧一键定位） ===== -->
+                <StackPanel x:Name="SectionAnimation" Margin="0,0,0,8">
+                    <TextBlock Text="界面动画" Style="{StaticResource ND.Text.Title}" Margin="0,0,0,4"/>
+                    <TextBlock Text="主界面背景光效的开/关与互斥选择"
+                               Style="{StaticResource ND.Text.BodySecondary}"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               Margin="0,0,0,16"/>
+                    <!-- 只管主界面背景动画的开/关与互斥选择。
+                         启动入场 / 显隐滑动 / 图标入场 / 页面切换 / 悬停缩放为软件基本效果，恒开不暴露开关。 -->
+                    <GroupBox Header="背景动画" Margin="0,0,0,16">
+                        <StackPanel Margin="8">
+                            <CheckBox x:Name="AnimationsCheck" Content="启用主界面背景动画"
+                                      IsChecked="True"
+                                      ToolTip="只控制主界面背景光效；其余动画（启动入场、显隐滑动、图标入场、页面切换、悬停缩放）为基本效果恒开。系统开启「减少动态效果」时自动停用。"/>
+                            <!-- 5 种背景动画互斥单选：同一时刻只播放一种 -->
+                            <StackPanel x:Name="AnimationKindPanel" Margin="20,8,0,0">
+                                <RadioButton x:Name="AnimSweep" Content="扫光（高光从左到右循环）"
+                                             GroupName="DockAnimation" IsChecked="True"/>
+                                <RadioButton x:Name="AnimBreathingGlow" Content="呼吸光晕（中心柔光缓慢明灭）"
+                                             GroupName="DockAnimation" Margin="0,8,0,0"/>
+                                <RadioButton x:Name="AnimAurora" Content="极光流带（彩色光带缓慢横移）"
+                                             GroupName="DockAnimation" Margin="0,8,0,0"/>
+                                <RadioButton x:Name="AnimFlowingGradient" Content="渐变流动（底色光斑对角线流动）"
+                                             GroupName="DockAnimation" Margin="0,8,0,0"/>
+                                <RadioButton x:Name="AnimStardust" Content="星尘闪烁（微光点错峰明灭）"
+                                             GroupName="DockAnimation" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </GroupBox>
+                </StackPanel>
+
+                <Separator Margin="0,4,0,16"/>
+
+                <!-- ===== 区块 3：皮肤设置 ===== -->
+                <StackPanel x:Name="SectionSkin" Margin="0,0,0,8">
+                    <TextBlock Text="皮肤与外观" Style="{StaticResource ND.Text.Title}" Margin="0,0,0,4"/>
+                    <TextBlock Text="皮肤 / 深浅模式互斥单选，亚克力毛玻璃与透明度"
+                               Style="{StaticResource ND.Text.BodySecondary}"
+                               Foreground="{DynamicResource Text.Tertiary}"
+                               Margin="0,0,0,16"/>
+                    <!-- ★ 外观主题：皮肤卡片与深浅模式合并为【一组互斥单选】。
+                         选中皮肤 → 皮肤配色生效、三个单选取消勾选；
+                         选中浅色/深色/跟随系统 → 中性配色、皮肤卡片取消高亮。 -->
+                    <GroupBox Header="外观主题（皮肤与深浅模式互斥，单选生效）">
+                        <StackPanel Margin="8">
+                            <ItemsControl x:Name="SkinList">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <!-- 皮肤一排显示 -->
+                                        <StackPanel Orientation="Horizontal"/>
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <!-- 皮肤方形按钮：正方形预览图，点击即应用；选中用强调色边框高亮（无勾选框） -->
+                                        <StackPanel Margin="0,0,14,0" HorizontalAlignment="Left">
+                                            <Border Width="64" Height="64" CornerRadius="10" ClipToBounds="True"
+                                                    Cursor="Hand" MouseLeftButtonDown="SkinItem_Click">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="{DynamicResource Surface.Sunken}"/>
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource Border.Default}"/>
+                                                        <Setter Property="BorderThickness" Value="2"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource Accent.Default}"/>
+                                                                <Setter Property="BorderThickness" Value="3"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <Image Source="{Binding Preview}" Stretch="UniformToFill"/>
+                                            </Border>
+                                            <TextBlock Text="{Binding Name}"
+                                                       Style="{StaticResource ND.Text.Caption}"
+                                                       HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+                                <RadioButton x:Name="ThemeLightRadio" Content="浅色" GroupName="ThemeMode"/>
+                                <RadioButton x:Name="ThemeDarkRadio" Content="深色" GroupName="ThemeMode" Margin="18,0,0,0"/>
+                                <RadioButton x:Name="ThemeSystemRadio" Content="跟随系统" GroupName="ThemeMode" Margin="18,0,0,0"/>
+                            </StackPanel>
+                            <TextBlock x:Name="ThemeModeHint"
+                                       Style="{StaticResource ND.Text.Caption}"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </GroupBox>
+
+                    <!-- 亚克力效果：仅在不支持时显示说明（正常情况一行勾选框，不占空间） -->
+                    <GroupBox Header="亚克力效果" Margin="0,16,0,0">
+                        <StackPanel Margin="8">
+                            <CheckBox x:Name="AcrylicCheck" Content="启用亚克力毛玻璃（实时背景模糊）"/>
+                            <TextBlock x:Name="AcrylicHint"
+                                       Visibility="Collapsed"
+                                       Style="{StaticResource ND.Text.Caption}"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        </StackPanel>
+                    </GroupBox>
+
+                    <!-- 透明度设置 -->
+                    <GroupBox Header="透明度设置" Margin="0,16,0,0">
+                        <StackPanel Margin="8">
+                            <!-- 主界面透明度 -->
+                            <TextBlock Text="主界面背景不透明度"
+                                       Style="{StaticResource ND.Text.BodySecondary}"
+                                       Margin="0,0,0,4"/>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Slider x:Name="MainOpacitySlider"
+                                        Grid.Column="0"
+                                        Minimum="0.1" Maximum="1.0"
+                                        Value="1.0"
+                                        TickFrequency="0.05"
+                                        IsSnapToTickEnabled="True"
+                                        Foreground="{DynamicResource Accent.Default}"
+                                        ValueChanged="OpacitySlider_ValueChanged"/>
+                                <TextBlock x:Name="MainOpacityValue"
+                                           Grid.Column="1"
+                                           Text="100%"
+                                           Width="45"
+                                           TextAlignment="Right"
                                            Style="{StaticResource ND.Text.Caption}"
-                                           Foreground="{DynamicResource Text.Tertiary}"
-                                           TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            </StackPanel>
-                        </GroupBox>
+                                           VerticalAlignment="Center"/>
+                            </Grid>
 
-                        <!-- 亚克力效果：仅在不支持时显示说明（正常情况一行勾选框，不占空间） -->
-                        <GroupBox Header="亚克力效果" Margin="0,16,0,0">
-                            <StackPanel Margin="8">
-                                <CheckBox x:Name="AcrylicCheck" Content="启用亚克力毛玻璃（实时背景模糊）"/>
-                                <TextBlock x:Name="AcrylicHint"
-                                           Visibility="Collapsed"
+                            <!-- 弹出页面透明度 -->
+                            <TextBlock Text="弹出页面背景不透明度"
+                                       Style="{StaticResource ND.Text.BodySecondary}"
+                                       Margin="0,0,0,4"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Slider x:Name="PopupOpacitySlider"
+                                        Grid.Column="0"
+                                        Minimum="0.0" Maximum="1.0"
+                                        Value="0.88"
+                                        TickFrequency="0.05"
+                                        IsSnapToTickEnabled="True"
+                                        Foreground="{DynamicResource Accent.Default}"
+                                        ValueChanged="OpacitySlider_ValueChanged"/>
+                                <TextBlock x:Name="PopupOpacityValue"
+                                           Grid.Column="1"
+                                           Text="88%"
+                                           Width="45"
+                                           TextAlignment="Right"
                                            Style="{StaticResource ND.Text.Caption}"
-                                           Foreground="{DynamicResource Text.Tertiary}"
-                                           TextWrapping="Wrap" Margin="0,6,0,0"/>
-                            </StackPanel>
-                        </GroupBox>
+                                           VerticalAlignment="Center"/>
+                            </Grid>
+                            <!-- #17：说明默认值调整与低透明度下的可读性兜底，避免用户把滑块拉到 0 后以为文字丢字 -->
+                            <TextBlock Style="{StaticResource ND.Text.Caption}"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       TextWrapping="Wrap" Margin="0,8,0,0"
+                                       Text="默认 88%：过低会让面板几乎全透明，图标文字压在壁纸上难以辨认（通透感应由亚克力毛玻璃承担）。加载/空状态提示自带底板，低透明度下仍可读。拖动即时预览。"/>
+                        </StackPanel>
+                    </GroupBox>
 
-                        <!-- 透明度设置 -->
-                        <GroupBox Header="透明度设置" Margin="0,16,0,0">
-                            <StackPanel Margin="8">
-                                <!-- 主界面透明度 -->
-                                <TextBlock Text="主界面背景不透明度"
+                    <!-- 全局颜色设置 -->
+                    <GroupBox Header="全局颜色设置" Margin="0,16,0,0">
+                        <StackPanel Margin="8">
+                            <TextBlock Text="自定义主题背景色：取色确认后全局应用，对话框 / 菜单 / 输入控件 / 按钮将按同一色系自动派生。"
+                                       Style="{StaticResource ND.Text.BodySecondary}"
+                                       TextWrapping="Wrap" Margin="0,0,0,8"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <Border x:Name="GlobalColorPreview" Width="36" Height="36"
+                                        CornerRadius="{StaticResource CornerRadius.MD}"
+                                        BorderBrush="{DynamicResource Border.Default}"
+                                        BorderThickness="1" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="GlobalColorHex" Text="未自定义（使用皮肤默认色）"
                                            Style="{StaticResource ND.Text.BodySecondary}"
-                                           Margin="0,0,0,4"/>
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Slider x:Name="MainOpacitySlider"
-                                            Grid.Column="0"
-                                            Minimum="0.1" Maximum="1.0"
-                                            Value="1.0"
-                                            TickFrequency="0.05"
-                                            IsSnapToTickEnabled="True"
-                                            Foreground="{DynamicResource Accent.Default}"
-                                            ValueChanged="OpacitySlider_ValueChanged"/>
-                                    <TextBlock x:Name="MainOpacityValue"
-                                               Grid.Column="1"
-                                               Text="100%"
-                                               Width="45"
-                                               TextAlignment="Right"
-                                               Style="{StaticResource ND.Text.Caption}"
-                                               VerticalAlignment="Center"/>
-                                </Grid>
-
-                                <!-- 弹出页面透明度 -->
-                                <TextBlock Text="弹出页面背景不透明度"
-                                           Style="{StaticResource ND.Text.BodySecondary}"
-                                           Margin="0,0,0,4"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Slider x:Name="PopupOpacitySlider"
-                                            Grid.Column="0"
-                                            Minimum="0.0" Maximum="1.0"
-                                            Value="0.88"
-                                            TickFrequency="0.05"
-                                            IsSnapToTickEnabled="True"
-                                            Foreground="{DynamicResource Accent.Default}"
-                                            ValueChanged="OpacitySlider_ValueChanged"/>
-                                    <TextBlock x:Name="PopupOpacityValue"
-                                               Grid.Column="1"
-                                               Text="88%"
-                                               Width="45"
-                                               TextAlignment="Right"
-                                               Style="{StaticResource ND.Text.Caption}"
-                                               VerticalAlignment="Center"/>
-                                </Grid>
-                                <!-- #17：说明默认值调整与低透明度下的可读性兜底，避免用户把滑块拉到 0 后以为文字丢字 -->
-                                <TextBlock Style="{StaticResource ND.Text.Caption}"
-                                           Foreground="{DynamicResource Text.Tertiary}"
-                                           TextWrapping="Wrap" Margin="0,8,0,0"
-                                           Text="默认 88%：过低会让面板几乎全透明，图标文字压在壁纸上难以辨认（通透感应由亚克力毛玻璃承担）。加载/空状态提示自带底板，低透明度下仍可读。拖动即时预览。"/>
+                                           VerticalAlignment="Center" Margin="10,0,0,0"/>
                             </StackPanel>
-                        </GroupBox>
-
-                        <!-- 全局颜色设置 -->
-                        <GroupBox Header="全局颜色设置" Margin="0,16,0,0">
-                            <StackPanel Margin="8">
-                                <TextBlock Text="自定义主题背景色：取色确认后全局应用，对话框 / 菜单 / 输入控件 / 按钮将按同一色系自动派生。"
-                                           Style="{StaticResource ND.Text.BodySecondary}"
-                                           TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                                    <Border x:Name="GlobalColorPreview" Width="36" Height="36"
-                                            CornerRadius="{StaticResource CornerRadius.MD}"
-                                            BorderBrush="{DynamicResource Border.Default}"
-                                            BorderThickness="1" VerticalAlignment="Center"/>
-                                    <TextBlock x:Name="GlobalColorHex" Text="未自定义（使用皮肤默认色）"
-                                               Style="{StaticResource ND.Text.BodySecondary}"
-                                               VerticalAlignment="Center" Margin="10,0,0,0"/>
-                                </StackPanel>
-                                <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="PickColorBtn" Content="选择颜色…" Padding="14,4"
-                                            Click="PickGlobalColor_Click"
-                                            ToolTip="打开取色器，取色确认后全局应用"/>
-                                    <Button x:Name="ResetColorBtn" Content="恢复皮肤默认色" Padding="14,4"
-                                            Margin="8,0,0,0" Click="ResetGlobalColor_Click"
-                                            ToolTip="清除全局自定义颜色，恢复使用当前皮肤的默认配色"/>
-                                </StackPanel>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="PickColorBtn" Content="选择颜色…" Padding="14,4"
+                                        Click="PickGlobalColor_Click"
+                                        ToolTip="打开取色器，取色确认后全局应用"/>
+                                <Button x:Name="ResetColorBtn" Content="恢复皮肤默认色" Padding="14,4"
+                                        Margin="8,0,0,0" Click="ResetGlobalColor_Click"
+                                        ToolTip="清除全局自定义颜色，恢复使用当前皮肤的默认配色"/>
                             </StackPanel>
-                        </GroupBox>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
+                        </StackPanel>
+                    </GroupBox>
+                </StackPanel>
 
-            <!-- 运维与备份 -->
-            <TabItem Header="运维与备份" Tag="&#xE77B;">
-                <StackPanel Margin="8,12,16,12">
-                    <!-- DeskBox 风格：右栏顶部标题 + 描述 -->
+                <Separator Margin="0,4,0,16"/>
+
+                <!-- ===== 区块 4：运维与备份 ===== -->
+                <StackPanel x:Name="SectionOps" Margin="0,0,0,8">
                     <TextBlock Text="运维与备份" Style="{StaticResource ND.Text.Title}" Margin="0,0,0,4"/>
                     <TextBlock Text="日志、图标缓存、配置备份导入与版本检查"
                                Style="{StaticResource ND.Text.BodySecondary}"
@@ -417,54 +463,53 @@
                                 ToolTip="打开项目主页（GitHub），查看是否有新版本"/>
                     </StackPanel>
                 </StackPanel>
-            </TabItem>
 
-            <!-- 打赏（默认隐藏，由代码按需打开） -->
-            <TabItem x:Name="RewardTab" Header="打赏" Tag="&#xE734;">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="8,12,16,12">
-                    <StackPanel>
-                        <TextBlock Text="打赏作者"
-                                   Style="{StaticResource ND.Text.Title}"
-                                   HorizontalAlignment="Center" Margin="0,6,0,0"/>
-                        <TextBlock Text="如果这个工具帮到了您，可以请作者喝杯柠檬水吗？"
-                                   Style="{StaticResource ND.Text.BodySecondary}"
-                                   TextWrapping="Wrap"
-                                   HorizontalAlignment="Center" Margin="0,6,0,14"/>
+                <Separator x:Name="RewardSeparator" Margin="0,4,0,16" Visibility="Collapsed"/>
 
-                        <!-- 打赏渠道切换 -->
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
-                            <RadioButton x:Name="WxPayBtn" Content="微信赞赏" GroupName="PayChannel" Tag="wx"
-                                         IsChecked="True" Click="PayChannel_Click"/>
-                            <RadioButton x:Name="ZfbPayBtn" Content="支付宝赏饭" GroupName="PayChannel" Tag="zp"
-                                         Margin="16,0,0,0" Click="PayChannel_Click"/>
-                        </StackPanel>
+                <!-- ===== 区块 5：打赏（默认隐藏，由 ShowRewardTab 显示） ===== -->
+                <StackPanel x:Name="SectionReward" Margin="0,0,0,8" Visibility="Collapsed">
+                    <TextBlock Text="打赏作者"
+                               Style="{StaticResource ND.Text.Title}"
+                               HorizontalAlignment="Center" Margin="0,6,0,0"/>
+                    <TextBlock Text="如果这个工具帮到了您，可以请作者喝杯柠檬水吗？"
+                               Style="{StaticResource ND.Text.BodySecondary}"
+                               TextWrapping="Wrap"
+                               HorizontalAlignment="Center" Margin="0,6,0,14"/>
 
-                        <!-- 二维码容器：★ 刻意保持 White —— 二维码需要白底才能稳定识别，不能跟随主题 -->
-                        <Border BorderBrush="{DynamicResource Border.Default}" BorderThickness="1"
-                                CornerRadius="{StaticResource CornerRadius.LG}" Padding="6" Background="White"
-                                HorizontalAlignment="Center">
-                            <Image x:Name="PayQrImage" Width="220" Height="220" Stretch="Uniform"/>
-                        </Border>
-
-                        <!-- 金额选择 -->
-                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,4">
-                            <RadioButton x:Name="Amount6" Content="6.6 元" GroupName="PayAmount" Tag="6.6"
-                                         IsChecked="True" Click="PayAmount_Click"/>
-                            <RadioButton x:Name="Amount8" Content="8.8 元" GroupName="PayAmount" Tag="8.8"
-                                         Margin="16,0,0,0" Click="PayAmount_Click"/>
-                            <RadioButton x:Name="Amount66" Content="66 元" GroupName="PayAmount" Tag="66"
-                                         Margin="16,0,0,0" Click="PayAmount_Click"/>
-                        </StackPanel>
+                    <!-- 打赏渠道切换 -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
+                        <RadioButton x:Name="WxPayBtn" Content="微信赞赏" GroupName="PayChannel" Tag="wx"
+                                     IsChecked="True" Click="PayChannel_Click"/>
+                        <RadioButton x:Name="ZfbPayBtn" Content="支付宝赏饭" GroupName="PayChannel" Tag="zp"
+                                     Margin="16,0,0,0" Click="PayChannel_Click"/>
                     </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-        </TabControl>
+
+                    <!-- 二维码容器：★ 刻意保持 White —— 二维码需要白底才能稳定识别，不能跟随主题 -->
+                    <Border BorderBrush="{DynamicResource Border.Default}" BorderThickness="1"
+                            CornerRadius="{StaticResource CornerRadius.LG}" Padding="6" Background="White"
+                            HorizontalAlignment="Center">
+                        <Image x:Name="PayQrImage" Width="220" Height="220" Stretch="Uniform"/>
+                    </Border>
+
+                    <!-- 金额选择 -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,12,0,4">
+                        <RadioButton x:Name="Amount6" Content="6.6 元" GroupName="PayAmount" Tag="6.6"
+                                     IsChecked="True" Click="PayAmount_Click"/>
+                        <RadioButton x:Name="Amount8" Content="8.8 元" GroupName="PayAmount" Tag="8.8"
+                                     Margin="16,0,0,0" Click="PayAmount_Click"/>
+                        <RadioButton x:Name="Amount66" Content="66 元" GroupName="PayAmount" Tag="66"
+                                     Margin="16,0,0,0" Click="PayAmount_Click"/>
+                    </StackPanel>
+                </StackPanel>
+
+            </StackPanel>
+        </ScrollViewer>
 
         <!-- 底部操作区（#18）：草稿对象 + 即时预览，但提供整体回滚与恢复默认。
              「取消」把打开对话框时的快照写回主配置并通知主界面重应用外观；
              「确定」保留当前草稿（改动已在编辑时实时写盘）。 -->
-        <StackPanel Orientation="Horizontal"
-                    HorizontalAlignment="Right" VerticalAlignment="Bottom">
+        <StackPanel Orientation="Horizontal" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,12,0,0">
             <Button x:Name="ResetDefaultsBtn" Content="恢复默认设置"
                     Width="110" Margin="0,0,8,0"
                     Click="ResetDefaultsBtn_Click"

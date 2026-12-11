@@ -131,9 +131,11 @@ namespace NiceDockCad.Dialogs
 
             LoadSettings();   // 内部完成 UI 回填 + 一次性事件订阅 + 皮肤卡片刷新
 
-            // 打赏选项卡默认隐藏（TabControl 自动跳过 Collapsed 的 TabItem）；
-            // 仅当调用方显式请求（如后续业务触发）时才显示并定位到该选项卡。
-            RewardTab.Visibility = Visibility.Collapsed;
+            // 打赏区块 / 分隔线 / 左侧导航项默认隐藏；
+            // 仅当调用方显式请求（如后续业务触发）时才显示并滚动定位到该区块。
+            SectionReward.Visibility = Visibility.Collapsed;
+            RewardSeparator.Visibility = Visibility.Collapsed;
+            RewardNavItem.Visibility = Visibility.Collapsed;
             if (openRewardTab)
                 ShowRewardTab();
 
@@ -143,15 +145,59 @@ namespace NiceDockCad.Dialogs
         }
 
         /// <summary>
-        /// 显示默认隐藏的「打赏」选项卡，并切换到该选项卡。
+        /// 显示默认隐藏的「打赏」区块，并滚动定位到它。
         /// 供将来通过代码触发打赏场景（如特定菜单项 / 条件判断）调用。
-        /// 也可在已打开的对话框实例上调用，使其即时显示打赏选项卡。
+        /// 也可在已打开的对话框实例上调用，使其即时显示打赏区块。
         /// </summary>
         public void ShowRewardTab()
         {
-            RewardTab.Visibility = Visibility.Visible;
-            SettingsTabs.SelectedItem = RewardTab;
+            SectionReward.Visibility = Visibility.Visible;
+            RewardSeparator.Visibility = Visibility.Visible;
+            RewardNavItem.Visibility = Visibility.Visible;
+            NavList.SelectedItem = RewardNavItem;
+            // 延后到布局完成后再滚动：此时 SectionReward 刚从 Collapsed 变为 Visible，
+            // 需要一轮布局才能得到正确的目标偏移。
+            Dispatcher.BeginInvoke(new Action(() => ScrollToElement(SectionReward)),
+                DispatcherPriority.Loaded);
         }
+
+        /// <summary>
+        /// 左侧锚点导航点击：把目标区块滚动到滚动区顶部。
+        /// Tag 存目标区块的 x:Name，与 XAML 中 ListBoxItem.Tag 对应。
+        /// </summary>
+        private void NavList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (e.AddedItems.Count == 0) return;
+            if (e.AddedItems[0] is not ListBoxItem item) return;
+            if (item.Tag is not string sectionName) return;
+            var section = FindName(sectionName) as FrameworkElement;
+            if (section == null || section.Visibility != Visibility.Visible) return;
+            ScrollToElement(section);
+        }
+
+        /// <summary>
+        /// 把指定区块滚动到右侧滚动区视野顶部（留一点上边距）。
+        /// 延后到 Loaded 优先级执行，确保刚显示/刚布局的区块已有正确偏移。
+        /// </summary>
+        private void ScrollToElement(FrameworkElement element)
+        {
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!element.IsLoaded) return;
+                try
+                {
+                    // 相对滚动内容换算偏移；减去上边距让标题不被贴顶裁切。
+                    var offset = element.TransformToVisual(ContentStack)
+                        .Transform(new Point(0, 0));
+                    SettingsScroll.ScrollToVerticalOffset(Math.Max(0, offset.Y - 4));
+                }
+                catch (InvalidOperationException)
+                {
+                    // 区块与滚动内容不在同一可视化树（快速切换中），忽略本次定位。
+                }
+            }), DispatcherPriority.Loaded);
+        }
+
 
         /// <summary>
         /// 初始化设置界面：UI 回填 + 一次性事件订阅。
