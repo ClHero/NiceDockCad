@@ -130,6 +130,32 @@ namespace NiceDockCad.Core.Services
         /// <summary>星尘光点数量。旧值 7 太稀疏，提到 18 后在窄面板里也能形成“星尘”而不是几颗孤点。</summary>
         public const int StardustCount = 18;
 
+        /// <summary>星尘核心（最亮那颗小球）的最小直径（像素）。</summary>
+        public const double StardustMinDiameter = 5.0;
+
+        /// <summary>
+        /// 星尘核心直径上限 = 宿主高度 × 该系数。
+        /// ★ 用户要求"最大不超过主界面高度"，这里留 10% 余量，保证 2 倍光晕外圈也不会被裁掉。
+        /// </summary>
+        public const double StardustMaxDiameterRatio = 0.45;
+
+        /// <summary>光晕直径相对核心直径的倍数（径向渐变一直在扩，不靠 Effect）。</summary>
+        public const double StardustHaloScale = 2.4;
+
+        /// <summary>
+        /// 随机直径：<paramref name="roll"/> ∈ [0,1) 越大越接近上限，用 1.8 次方压偏，
+        /// 使多数是小点、每屏总有 2~3 颗明显大的 —— 均匀分布会让每颗都一样大，看起来像装饰而不是星尘。
+        /// </summary>
+        public static double StardustDiameter(double hostHeight, double roll)
+        {
+            double height = double.IsFinite(hostHeight) && hostHeight > 0 ? hostHeight : 90;
+            double max = Math.Max(StardustMinDiameter, height * StardustMaxDiameterRatio);
+            double t = double.IsFinite(roll) ? Math.Clamp(roll, 0, 1) : 0;
+            double size = StardustMinDiameter + (max - StardustMinDiameter) * Math.Pow(t, 1.8);
+            // 双保险：整颗（核心 + 光晕）不超过宿主高度，否则圆角裁剪会给光晕切出一条硬边
+            return Math.Min(size, height / StardustHaloScale);
+        }
+
         /// <summary>相邻星尘光点的错峰间隔（秒）。保留给确定性函数；实际播放改用随机相位，更自然。</summary>
         public const double StardustStaggerSeconds = 0.36;
 

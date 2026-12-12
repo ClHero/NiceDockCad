@@ -260,5 +260,45 @@ namespace NiceDockCad.Tests
             Assert.True(paused <= 150, "停帧周期应 ≤150ms，恢复延迟才不明显");
             Assert.True(active <= 700, "播放中周期也不应太长，离开后要能及时停帧");
         }
+
+        [Theory]
+        [InlineData(90)]
+        [InlineData(64)]
+        [InlineData(120)]
+        public void StardustDiameter_NeverExceedsHostHeight(double hostHeight)
+        {
+            // 含光晕的外接直径也不能超过宿主高度，否则会被圆角裁剪出硬边。
+            for (int i = 0; i <= 100; i++)
+            {
+                double size = DockMetrics.StardustDiameter(hostHeight, i / 100.0);
+                Assert.True(size >= DockMetrics.StardustMinDiameter, "直径不应小于最小核心");
+                Assert.True(size * DockMetrics.StardustHaloScale <= hostHeight + 0.001,
+                    $"光晕外径 {size * DockMetrics.StardustHaloScale} 超过了宿主高度 {hostHeight}");
+            }
+        }
+
+        [Fact]
+        public void StardustDiameter_IsSkewedSmall_ButHasVariation()
+        {
+            // 视觉要求：多数是小点、偶尔一颗明显大的，不能"每个都一样大"。
+            double small = DockMetrics.StardustDiameter(90, 0.3);
+            double medium = DockMetrics.StardustDiameter(90, 0.7);
+            double large = DockMetrics.StardustDiameter(90, 1.0);
+
+            Assert.True(small < medium && medium < large, "直径必须随 roll 单调递增");
+            // roll=0.7 仍应落在最大值的 70% 以内（次方压偏：多数偏小、少数明显大）
+            Assert.True(medium < large * 0.70, "中段应仍然偏小（次方压偏）");
+            Assert.True(large / small > 3.0, "最大与最小必须拉开差距，否则又是一堆同样大小的圆");
+        }
+
+        [Theory]
+        [InlineData(0, double.NaN)]
+        [InlineData(90, -5)]
+        [InlineData(0, 2)]
+        public void StardustDiameter_HandlesInvalidInput(double hostHeight, double roll)
+        {
+            double size = DockMetrics.StardustDiameter(hostHeight, roll);
+            Assert.True(double.IsFinite(size) && size >= DockMetrics.StardustMinDiameter);
+        }
     }
 }

@@ -46,8 +46,11 @@ namespace NiceDockCad.Core.Services
         /// </summary>
         private sealed class StardustDot
         {
-            public Ellipse Element = null!;
+            public FrameworkElement Element = null!;
+            /// <summary>核心（最亮小球）直径。</summary>
             public double Size;
+            /// <summary>含光晕的外接直径 —— 布点与换位都按它居中，否则光晕会被画布边缘裁掉。</summary>
+            public double Extent;
         }
 
         // ★ 正在动画的「目标 + 属性」：停帧时把当前值固化成基值，然后切断时钟。
@@ -373,28 +376,113 @@ namespace NiceDockCad.Core.Services
 
             foreach (var (nx, ny) in positions)
             {
-                double size = 4 + rng.NextDouble() * 5;   // 4~9px，大小不一更像星尘
-                double left = Math.Max(0, nx * _stardustWidth - size / 2);
-                double top = Math.Max(0, ny * _stardustHeight - size / 2);
+                // ★ 直径随机且明显分层：多数是小点、偶尔一颗大的。
+                //   上限由 DockMetrics 按宿主高度收口（用户要求"最大不超过主界面高度"）。
+                double size = DockMetrics.StardustDiameter(_stardustHeight, rng.NextDouble());
+                double extent = size * DockMetrics.StardustHaloScale;
+                double left = Math.Max(0, nx * _stardustWidth - extent / 2);
+                double top = Math.Max(0, ny * _stardustHeight - extent / 2);
 
-                // ★ 彩色光点：取自共用调色板，浅色主题下也不会被白底吃掉。
-                var dot = new Ellipse
-                {
-                    Width = size,
-                    Height = size,
-                    Fill = new SolidColorBrush(DockAmbientPalette.Pick(rng)),
-                    Opacity = 0
-                };
+                // ★ 光点 = 光晕 + 核心 + 中心高光，三层径向渐变叠出来。
+                //   不用 BlurEffect / DropShadowEffect：Effect 会在每帧透明度变化时重新光栅化整层，
+                //   18 颗 × 144fps 直接吃掉一个核心；径向渐变是矢量填充，视觉上就是"被模糊的光源"，成本接近 0。
+                var dot = CreateGlowDot(size, DockAmbientPalette.Pick(rng));
                 Canvas.SetLeft(dot, left);
                 Canvas.SetTop(dot, top);
                 _stardust.Children.Add(dot);
-                var state = new StardustDot { Element = dot, Size = size };
+                var state = new StardustDot { Element = dot, Size = size, Extent = extent };
                 _stardustDots.Add(state);
 
                 // 首轮用随机 BeginTime 错峰；之后每点按自己的节奏循环。
                 StartTwinkle(state, firstRound: true);
             }
         }
+
+        /// <summary>构造一颗带光晕的星尘：外层柔光、内核亮球、中心高光。</summary>
+        private static Grid CreateGlowDot(double coreSize, Color color)
+        {
+            double halo = coreSize * DockMetrics.StardustHaloScale;
+            double hot = Math.Max(1.5, coreSize * 0.42);
+
+            var container = new Grid
+            {
+                Width = halo,
+                Height = halo,
+                Opacity = 0,
+                IsHitTestVisible = false
+            };
+
+            container.Children.Add(new Ellipse { Width = halo, Height = halo, Fill = CreateHaloBrush(color) });
+            container.Children.Add(new Ellipse
+            {
+                Width = coreSize,
+                Height = coreSize,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Fill = CreateCoreBrush(color)
+            });
+            container.Children.Add(new Ellipse
+            {
+                Width = hot,
+                Height = hot,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Fill = CreateHotspotBrush()
+            });
+
+            return container;
+        }
+
+        /// <summary>
+        /// 外层光晕：多段停靠点模拟高斯衰减（这是"模糊感"的来源，而不是 BlurEffect）。
+        /// 段数越多过渡越顺，两段式会出现肉眼可见的环。
+        /// </summary>
+        private static Brush CreateHaloBrush(Color color)
+        {
+            var brush = NewRadialBrush();
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0x78), 0.0));
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0x58), 0.25));
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0x30), 0.50));
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0x10), 0.75));
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0x00), 1.0));
+            brush.Freeze();
+            return brush;
+        }
+
+        /// <summary>核心亮球：中段仍是实色，边缘柔化，避免"硬边小圆点"。</summary>
+        private static Brush CreateCoreBrush(Color color)
+        {
+            var brush = NewRadialBrush();
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0xF0), 0.0));
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0xB4), 0.35));
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0x50), 0.70));
+            brush.GradientStops.Add(new GradientStop(WithAlpha(color, 0x00), 1.0));
+            brush.Freeze();
+            return brush;
+        }
+
+        /// <summary>中心高光：偏白的一点，让光点有"光源"感而不是一块色斑。</summary>
+        private static Brush CreateHotspotBrush()
+        {
+            var brush = NewRadialBrush();
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xE6, 0xFF, 0xFF, 0xFF), 0.0));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF), 0.55));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0xFF, 0xFF, 0xFF), 1.0));
+            brush.Freeze();
+            return brush;
+        }
+
+        private static RadialGradientBrush NewRadialBrush()
+            => new()
+            {
+                GradientOrigin = new Point(0.5, 0.5),
+                Center = new Point(0.5, 0.5),
+                RadiusX = 0.5,
+                RadiusY = 0.5
+            };
+
+        private static Color WithAlpha(Color color, byte alpha)
+            => Color.FromArgb(alpha, color.R, color.G, color.B);
 
         /// <summary>
         /// 播放一次「淡入 → 最亮 → 淡出」。★ RepeatBehavior 故意不设 Forever：
@@ -443,8 +531,8 @@ namespace NiceDockCad.Core.Services
                 // ★ 此刻 Opacity 仍为 0（淡出终值被 HoldEnd 保持），搬位置用户看不见。
                 //   绝不用 TranslateTransform 做可见位移——那会变成“最亮时飘走再消失”。
                 var target = DockMetrics.StardustRandomPositions(1, _stardustRng.Next())[0];
-                Canvas.SetLeft(dot.Element, Math.Max(0, target.Nx * _stardustWidth - dot.Size / 2));
-                Canvas.SetTop(dot.Element, Math.Max(0, target.Ny * _stardustHeight - dot.Size / 2));
+                Canvas.SetLeft(dot.Element, Math.Max(0, target.Nx * _stardustWidth - dot.Extent / 2));
+                Canvas.SetTop(dot.Element, Math.Max(0, target.Ny * _stardustHeight - dot.Extent / 2));
 
                 StartTwinkle(dot, firstRound: false);
             }), DispatcherPriority.Render);
