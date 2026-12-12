@@ -500,8 +500,7 @@ namespace NiceDockCad
                 ApplyAnimationFrameRate();
                 _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
                 _ambientService.Attach(AmbientHost, GlowRect, GlowBrush, AuroraRect, FlowCanvas,
-                    StardustCanvas, AuroraBrushTransform, FlowBrushTransform,
-                    FlowPath, FlowWaveTransform, FlowDropTransform);
+                    StardustCanvas, AuroraBrushTransform);
                 ApplyDockBackgroundAnimation();
 
                 // 显隐滑入滑出 / 启动入场受「基本动画」开关控制（仍尊重系统「减少动态效果」）。

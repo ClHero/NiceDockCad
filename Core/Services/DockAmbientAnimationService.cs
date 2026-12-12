@@ -33,15 +33,21 @@ namespace NiceDockCad.Core.Services
         private UIElement? _glow;                    // 呼吸光晕
         private SolidColorBrush? _glowBrush;         // 呼吸光晕的 Fill：每次呼吸换一个颜色
         private UIElement? _aurora;                  // 极光流带
-        private UIElement? _flow;                    // 渐变流动
+        private UIElement? _flow;                    // 渐变流动（瀑布）容器
         private Canvas? _stardust;                   // 星尘容器
-        private Path? _flowPath;                     // 渐变流动：正弦色带几何
-        private TranslateTransform? _flowWaveTransform;  // 波形横向漂移（相位）
-        private TranslateTransform? _flowDropTransform;  // 整条色带向下流动
+        private readonly List<FlowLayer> _flowLayers = new();
+
+        /// <summary>瀑布的一层水帘：形状 + 控制"水纹向下滚"的画刷平移 + 轻微上下摆动。</summary>
+        private sealed class FlowLayer
+        {
+            public Path Shape = null!;
+            public LinearGradientBrush Fill = null!;
+            public TranslateTransform Sway = null!;
+        }
+
         // ★ 动的是画刷的相对平移，不是元素的 RenderTransform：
         //   平移一个相对单位 = 一个渐变周期，配合 SpreadMethod=Repeat 首尾同色实现无缝循环。
         private TranslateTransform? _auroraBrushTransform;
-        private TranslateTransform? _flowBrushTransform;
 
         /// <summary>
         /// 星尘光点的运行时状态。★ 光点在一次明灭周期内【绝不动位置】：
@@ -77,11 +83,7 @@ namespace NiceDockCad.Core.Services
             UIElement aurora,
             UIElement flow,
             Canvas stardust,
-            TranslateTransform auroraBrushTransform,
-            TranslateTransform flowBrushTransform,
-            Path flowPath,
-            TranslateTransform flowWaveTransform,
-            TranslateTransform flowDropTransform)
+            TranslateTransform auroraBrushTransform)
         {
             _host = host;
             _glow = glow;
@@ -90,10 +92,6 @@ namespace NiceDockCad.Core.Services
             _flow = flow;
             _stardust = stardust;
             _auroraBrushTransform = auroraBrushTransform;
-            _flowBrushTransform = flowBrushTransform;
-            _flowPath = flowPath;
-            _flowWaveTransform = flowWaveTransform;
-            _flowDropTransform = flowDropTransform;
             _host.SizeChanged += OnHostSizeChanged;
             // 帧率上限变化时重启（已在跑的 timeline 不会自动变速）
             AnimationFrameRate.Changed += OnFrameRateChanged;
@@ -345,57 +343,95 @@ namespace NiceDockCad.Core.Services
         }
         #endregion
 
-        #region 渐变流动
+        #region 渐变流动（瀑布）
+        /// <summary>
+        /// 瀑布：4 条「水流带」各自从上往下淌，宽窄、弯曲、速度、透明度都不同，所以是错落的，
+        /// 不是一条规整的波线。
+        /// <para>
+        /// ★ 每条带子的上下边缘都是随机控制点的平滑曲线（Catmull-Rom → 贝塞尔），没有固定节奏，
+        ///   看不出正弦周期；带子被竖向渐变柔化，边缘是渐隐的，不存在一条能看出来的硬"波形线"。
+        /// </para>
+        /// <para>
+        /// ★ 循环方式：带子从面板上方之外进入，linear 移动到下方之外，回跳时整条带子都在可视区外，
+        ///   所以看不到接缝，也不需要几何是周期图案。各条用负 BeginTime 错开相位。
+        /// </para>
+        /// </summary>
         private void StartFlow()
         {
-            if (_flow == null || _flowPath == null
-                || _flowWaveTransform == null || _flowDropTransform == null) return;
+            if (_flow is not Canvas canvas) return;
 
             double w = _host?.ActualWidth ?? 0;
             double h = _host?.ActualHeight ?? 0;
             if (w <= 0 || h <= 0) return;
 
-            _flow.Visibility = Visibility.Visible;
+            StopFlowLayers();
+            canvas.Visibility = Visibility.Visible;
 
-            // ★ 形态：若干条**平行正弦带**从上往下流。
-            //   几何按宿主尺寸一次生成：横向多画一个波长（供相位漂移循环），
-            //   纵向按 spacing 排满并多画一条（供整条下移一个 spacing 后无缝跳回）。
-            double thickness = Math.Clamp(h * 0.15, 7, 20);
-            double amplitude = Math.Clamp(h * 0.085, 3, 12);
-            double wavelength = Math.Clamp(w * 0.42, 180, 420);
-            double spacing = thickness + amplitude * 2 + Math.Clamp(h * 0.17, 8, 22);
-
-            _flowPath.Data = BuildFlowRibbons(w, h, thickness, amplitude, wavelength, spacing);
-
-            // 1) 整条向下流动：起点 0 → 一个 spacing，循环回跳时图案完全重合，看不到接缝。
-            var drop = AnimationFrameRate.Apply(
-                new DoubleAnimation(0, spacing, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
-                {
-                    RepeatBehavior = RepeatBehavior.Forever
-                });
-            BeginTracked(_flowDropTransform, TranslateTransform.YProperty, drop);
-
-            // 2) 波形横向漂移：正弦以 wavelength 为周期，位移一个波长即无缝 → 波峰看起来在原地起伏。
-            var wave = AnimationFrameRate.Apply(
-                new DoubleAnimation(0, -wavelength, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds * 2.2))
-                {
-                    RepeatBehavior = RepeatBehavior.Forever
-                });
-            BeginTracked(_flowWaveTransform, TranslateTransform.XProperty, wave);
-
-            // 3) 色相沿色带流动（横向平移画刷一个相对周期）
-            if (_flowBrushTransform != null)
+            // Seed 固定 ⇒ 每次启动的形状一致；Thick/Alpha/Tint/曲线各不相同 ⇒ 错落。
+            // ★ 所有层用**同一个速度**，相位按层号均分 —— 否则速度不同会周期性挤成一堆、
+            //   留下空档（看着像水流断了一截）。错落感靠形状与厚度差，不靠速度差。
+            var specs = new[]
             {
-                var hue = AnimationFrameRate.Apply(
-                    new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds * 3))
+                new FlowSpec(Seed: 7331, Thick: 0.36, Alpha: 0.22, Speed: 6.0, Drift: -0.10, Tint: Color.FromRgb(0x9F, 0xD8, 0xFF), wobble: 0.55),
+                new FlowSpec(Seed: 5150, Thick: 0.28, Alpha: 0.30, Speed: 6.0, Drift:  0.04, Tint: Color.FromRgb(0xBF, 0xEF, 0xFF), wobble: 0.90),
+                new FlowSpec(Seed: 9091, Thick: 0.20, Alpha: 0.40, Speed: 6.0, Drift: -0.03, Tint: Color.FromRgb(0xD6, 0xF4, 0xFF), wobble: 1.05),
+                new FlowSpec(Seed: 3377, Thick: 0.15, Alpha: 0.50, Speed: 6.0, Drift:  0.09, Tint: Color.FromRgb(0xEC, 0xFB, 0xFF), wobble: 0.75),
+                new FlowSpec(Seed: 6188, Thick: 0.12, Alpha: 0.58, Speed: 6.0, Drift: -0.07, Tint: Color.FromRgb(0xFF, 0xFF, 0xFF), wobble: 0.65),
+            };
+
+            for (int index = 0; index < specs.Length; index++)
+            {
+                var spec = specs[index];
+                double thick = Math.Max(10.0, h * spec.Thick);
+                var rng = new Random(spec.Seed);
+
+                var layer = new FlowLayer
+                {
+                    Shape = new Path
                     {
-                        RepeatBehavior = RepeatBehavior.Forever
+                        Data = BuildFlowRibbon(w, h, thick, spec, rng),
+                        IsHitTestVisible = false,
+                    },
+                    Sway = new TranslateTransform(),
+                };
+
+                var fill = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(0, 1),
+                };
+                byte A(double k) => (byte)Math.Round(255 * spec.Alpha * k);
+                var c = spec.Tint;
+                // 两端透明 ⇒ 带子的上下边缘是渐隐的，看不到硬边。
+                fill.GradientStops.Add(new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 0.00));
+                fill.GradientStops.Add(new GradientStop(Color.FromArgb(A(0.45), c.R, c.G, c.B), 0.18));
+                fill.GradientStops.Add(new GradientStop(Color.FromArgb(A(0.92), c.R, c.G, c.B), 0.42));
+                fill.GradientStops.Add(new GradientStop(Color.FromArgb(A(1.00), c.R, c.G, c.B), 0.58));
+                fill.GradientStops.Add(new GradientStop(Color.FromArgb(A(0.30), c.R, c.G, c.B), 0.86));
+                fill.GradientStops.Add(new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 1.00));
+                layer.Fill = fill;
+                layer.Shape.Fill = fill;
+                layer.Shape.RenderTransform = layer.Sway;
+                canvas.Children.Add(layer.Shape);
+                _flowLayers.Add(layer);
+
+                // 从面板上方之外 → 下方之外，linear，回跳时整条带子在屏幕外，看不见接缝。
+                double start = -thick * 1.6;
+                double end = h + thick * 1.2;
+                var drop = AnimationFrameRate.Apply(
+                    new DoubleAnimation(start, end, TimeSpan.FromSeconds(spec.Speed))
+                    {
+                        RepeatBehavior = RepeatBehavior.Forever,
+                        // 负 BeginTime 把该层推进到周期内的不同位置：均分相位，任何时刻都有一两条在画面中间。
+                        BeginTime = TimeSpan.FromSeconds(-spec.Speed * index / specs.Length),
+                        EasingFunction = null,
                     });
-                BeginTracked(_flowBrushTransform, TranslateTransform.XProperty, hue);
+                BeginTracked(layer.Sway, TranslateTransform.YProperty, drop);
             }
 
+            // 整层轻微明暗呼吸，让水面有活气（不改变流动方向）
             var breathe = AnimationFrameRate.Apply(
-                new DoubleAnimation(0.30, 0.56, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
+                new DoubleAnimation(0.82, 1.0, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
                 {
                     AutoReverse = true,
                     RepeatBehavior = RepeatBehavior.Forever,
@@ -404,57 +440,108 @@ namespace NiceDockCad.Core.Services
             BeginTracked(_flow, UIElement.OpacityProperty, breathe);
         }
 
-        /// <summary>
-        /// 生成「多条平行正弦带」几何：横向覆盖 [-wavelength, w + wavelength]，
-        /// 纵向从 -spacing 排到 h + spacing，每条带宽 thickness、以 amplitude 起伏。
-        /// </summary>
-        private static Geometry BuildFlowRibbons(
-            double width, double height,
-            double thickness, double amplitude, double wavelength, double spacing)
-        {
-            var geometry = new StreamGeometry();
+        private readonly record struct FlowSpec(
+            int Seed, double Thick, double Alpha, double Speed,
+            double Drift, Color Tint, double wobble);
 
+        /// <summary>
+        /// 一条水流带：上边缘是一条随机控制点的平滑曲线，下边缘是另一条相位不同的平滑曲线，
+        /// 所以带宽沿横向有粗有细（像水流散开合拢），左右各溢出面板，横向漂移也不会露边。
+        /// </summary>
+        private static Geometry BuildFlowRibbon(double width, double height, double thick, FlowSpec spec, Random rng)
+        {
+            double x0 = -width * 0.12 + width * spec.Drift;
+            double x1 = width * 1.12 + width * spec.Drift;
+
+            // 带子上边缘的基准高度：让它在 [0, h] 里分布，四条各自不同。
+            double baseY = -thick * 0.5;
+            double amp = Math.Max(4.0, height * 0.17 * spec.wobble);
+
+            int segments = 4;
+            var xs = new double[segments + 1];
+            var top = new double[segments + 1];
+            var bottom = new double[segments + 1];
+
+            // 段宽随机，避免等间距的机器感。
+            var weights = new double[segments];
+            double weight = 0;
+            for (int i = 0; i < segments; i++) { weights[i] = 0.55 + rng.NextDouble() * 0.9; weight += weights[i]; }
+
+            double x = x0;
+            for (int i = 0; i <= segments; i++)
+            {
+                xs[i] = x;
+                if (i < segments) x += (x1 - x0) * weights[i] / weight;
+            }
+            xs[segments] = x1;
+
+            // 上边缘：随机游走（相邻点差值受限，曲线平缓但起伏明显）。
+            double yTop = baseY + (rng.NextDouble() - 0.5) * amp;
+            top[0] = yTop;
+            for (int i = 1; i <= segments; i++)
+            {
+                yTop += (rng.NextDouble() - 0.5) * amp * 1.1;
+                yTop = Math.Clamp(yTop, baseY - amp * 0.8, baseY + amp * 0.8);
+                top[i] = yTop;
+            }
+
+            // 下边缘：以 top + thick 为基线，再叠一条自己的随机曲线 ⇒ 带子粗细不一。
+            double yBot = thick + (rng.NextDouble() - 0.5) * amp;
+            for (int i = 0; i <= segments; i++)
+            {
+                yBot += (rng.NextDouble() - 0.5) * amp * 0.9;
+                yBot = Math.Clamp(yBot, thick * 0.55, thick * 1.45);
+                bottom[i] = top[i] + yBot;
+            }
+
+            var geometry = new StreamGeometry();
             using (var ctx = geometry.Open())
             {
-                // 横向只多画一个波长：波形最多横向左移一个波长，够覆盖整块面板，面积尽量小。
-                double x0 = 0;
-                double x1 = width + wavelength;
-                int bands = (int)Math.Ceiling((height + spacing * 2) / spacing) + 1;
+                ctx.BeginFigure(new Point(xs[0], top[0]), isFilled: true, isClosed: true);
+                for (int i = 0; i < segments; i++)
+                    CatmullRomTo(ctx, xs, top, i, segments, 0);
 
-                for (int band = 0; band < bands; band++)
-                {
-                    double centerY = -spacing + band * spacing;
-
-                    // 上沿：左 → 右
-                    bool started = false;
-                    for (double x = x0; x <= x1; x += 6)
-                    {
-                        double y = centerY + amplitude * Math.Sin(2 * Math.PI * (x - x0) / wavelength) - thickness / 2;
-                        if (!started)
-                        {
-                            ctx.BeginFigure(new Point(x, y), isFilled: true, isClosed: true);
-                            started = true;
-                        }
-                        else
-                        {
-                            ctx.LineTo(new Point(x, y), isStroked: false, isSmoothJoin: true);
-                        }
-                    }
-
-                    // 下沿：右 → 左，闭合出一条带
-                    for (double x = x1; x >= x0; x -= 6)
-                    {
-                        double y = centerY + amplitude * Math.Sin(2 * Math.PI * (x - x0) / wavelength) + thickness / 2;
-                        ctx.LineTo(new Point(x, y), isStroked: false, isSmoothJoin: true);
-                    }
-                }
+                // 转到下边缘（竖直连一下，横向在面板之外，看不见）
+                ctx.LineTo(new Point(xs[segments], bottom[segments]), isStroked: false, isSmoothJoin: true);
+                for (int i = segments - 1; i >= 0; i--)
+                    CatmullRomTo(ctx, xs, bottom, i, segments, 0, reverse: true);
             }
 
             geometry.Freeze();
             return geometry;
         }
-        #endregion
 
+        /// <summary>把第 i 段（i → i+1）用 Catmull-Rom 切线转成三次贝塞尔追加到上下文。</summary>
+        private static void CatmullRomTo(StreamGeometryContext ctx, double[] xs, double[] ys,
+                                         int i, int last, double offsetY, bool reverse = false)
+        {
+            var p0 = new Point(xs[Math.Max(0, i - 1)], ys[Math.Max(0, i - 1)] + offsetY);
+            var p1 = new Point(xs[i], ys[i] + offsetY);
+            var p2 = new Point(xs[i + 1], ys[i + 1] + offsetY);
+            var p3 = new Point(xs[Math.Min(last, i + 2)], ys[Math.Min(last, i + 2)] + offsetY);
+
+            var c1 = new Point(p1.X + (p2.X - p0.X) / 6.0, p1.Y + (p2.Y - p0.Y) / 6.0);
+            var c2 = new Point(p2.X - (p3.X - p1.X) / 6.0, p2.Y - (p3.Y - p1.Y) / 6.0);
+
+            if (reverse) ctx.BezierTo(c2, c1, p1, isStroked: false, isSmoothJoin: true);
+            else ctx.BezierTo(c1, c2, p2, isStroked: false, isSmoothJoin: true);
+        }
+
+        /// <summary>停掉并移除全部水流带（切走动画 / 尺寸变化重建 / 关闭时调用）。</summary>
+        private void StopFlowLayers()
+        {
+            foreach (var layer in _flowLayers)
+            {
+                layer.Shape.BeginAnimation(UIElement.OpacityProperty, null);
+                layer.Sway.BeginAnimation(TranslateTransform.YProperty, null);
+                layer.Sway.Y = 0;
+                layer.Shape.Fill = null;   // 断开画刷，别让时钟拖着整棵 Brush 树
+            }
+            _flowLayers.Clear();
+
+            if (_flow is Canvas canvas) canvas.Children.Clear();
+        }
+        #endregion
         #region 星尘闪烁
         private void StartStardust(double hostWidth, double hostHeight)
         {
@@ -659,23 +746,8 @@ namespace NiceDockCad.Core.Services
                 _auroraBrushTransform.BeginAnimation(TranslateTransform.XProperty, null);
                 _auroraBrushTransform.X = 0;
             }
-            if (_flowBrushTransform != null)
-            {
-                _flowBrushTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                _flowBrushTransform.BeginAnimation(TranslateTransform.YProperty, null);
-                _flowBrushTransform.X = 0;
-                _flowBrushTransform.Y = 0;
-            }
-            if (_flowWaveTransform != null)
-            {
-                _flowWaveTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                _flowWaveTransform.X = 0;
-            }
-            if (_flowDropTransform != null)
-            {
-                _flowDropTransform.BeginAnimation(TranslateTransform.YProperty, null);
-                _flowDropTransform.Y = 0;
-            }
+            // 瀑布是运行时建的多层水流带：连形状、画刷时钟一起扔掉，别留在树上。
+            StopFlowLayers();
 
             // 先清空点集合：让已排队的 Completed 回调自检失败、不会重启闪烁。
             _stardustDots.Clear();
@@ -711,10 +783,6 @@ namespace NiceDockCad.Core.Services
             _stardust = null;
             _stardustRng = null;
             _auroraBrushTransform = null;
-            _flowBrushTransform = null;
-            _flowPath = null;
-            _flowWaveTransform = null;
-            _flowDropTransform = null;
         }
     }
 }

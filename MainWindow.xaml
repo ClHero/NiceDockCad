@@ -113,36 +113,15 @@
                         </LinearGradientBrush>
                     </Rectangle.OpacityMask>
                 </Rectangle>
-                <!-- 渐变流动：正弦波形色带，从上往下流动。
-                     几何由 DockAmbientAnimationService 按宿主尺寸生成（N 条平行正弦带，间距 = spacing），
-                     整体下移一个 spacing 即无缝循环；再让波形横向漂移一个波长，波峰就有"上下起伏"的观感。
-                     不用逐帧重建几何，只有两个平移变换在跑。 -->
+                <!-- 渐变流动（瀑布）：成片的水帘自上而下流动。
+                     形状与画刷全部由 DockAmbientAnimationService.StartFlow 程序化生成：
+                     每层是一块上边缘弯曲、下边缘在屏幕外的"水帘"，填充竖向重复渐变，
+                     平移画刷让明暗水纹持续向下滚动，多层不同速度/相位/厚度 → 水流错落。
+                     不用逐帧重建几何，只有画刷平移与轻微上下摆动在跑。 -->
                 <Canvas x:Name="FlowCanvas"
                         ClipToBounds="True"
                         IsHitTestVisible="False"
-                        Visibility="Collapsed" Opacity="0">
-                    <Path x:Name="FlowPath" Stretch="None">
-                        <Path.Fill>
-                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,0" SpreadMethod="Repeat">
-                                <LinearGradientBrush.RelativeTransform>
-                                    <TranslateTransform x:Name="FlowBrushTransform" X="0"/>
-                                </LinearGradientBrush.RelativeTransform>
-                                <!-- 首尾同色：蓝→紫→玫红→青→蓝 -->
-                                <GradientStop Color="#FF2E6BE6" Offset="0"/>
-                                <GradientStop Color="#FF7A3FE0" Offset="0.25"/>
-                                <GradientStop Color="#FFD6337A" Offset="0.5"/>
-                                <GradientStop Color="#FF0D9E9E" Offset="0.75"/>
-                                <GradientStop Color="#FF2E6BE6" Offset="1"/>
-                            </LinearGradientBrush>
-                        </Path.Fill>
-                        <Path.RenderTransform>
-                            <TransformGroup>
-                                <TranslateTransform x:Name="FlowWaveTransform" X="0"/>
-                                <TranslateTransform x:Name="FlowDropTransform" Y="0"/>
-                            </TransformGroup>
-                        </Path.RenderTransform>
-                    </Path>
-                </Canvas>
+                        Visibility="Collapsed" Opacity="0"/>
                 <!-- 星尘：彩色光点原位淡入淡出；只有完全淡出（Opacity=0）后才换到新的随机位置，
                      绝不在最亮时移动，否则会变成“飘走的光点”而不是闪烁的星星 -->
                 <Canvas x:Name="StardustCanvas" Visibility="Collapsed"/>
