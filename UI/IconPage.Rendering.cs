@@ -81,7 +81,7 @@ namespace NiceDockCad.UI
                     }
                 }
 
-                // ★ 图标总数此刻已知：切到确定进度（骨架延迟 120ms 才出现，避免快路径闪灰块）。
+                // ★ 图标总数此刻已知：切到确定进度（几毫秒就完成的命中缓存路径，进度卡只会闪一下，可忽略）。
                 PrepareLoadingProgress(icons.Count);
 
                 // ★ 后台并行预提取图标位图并冻结：把原本要占住 UI 线程的 N 次 Shell 图标提取
@@ -604,8 +604,7 @@ namespace NiceDockCad.UI
             // ★ 为 Canvas 附加拖入目标行为（允许从桌面/资源管理器拖入文件）
             AttachDropTargetIfNeeded();
 
-            // ★ 图标已就位：加载卡淡出，骨架留到入场动画结束再撤
-            //   （直接一起收掉会出现一整帧空面板，见 CompleteLoadingAfterRender 注释）
+            // ★ 图标已就位：加载卡淡出，剩下的交给入场动画（两张动画在 0.14s 内交叉，不会出现空面板一帧）
             CompleteLoadingAfterRender(ordered.Count, hideForEntrance);
             EmptyTip.Visibility = Visibility.Collapsed;
 
@@ -1075,3 +1074,4 @@ namespace NiceDockCad.UI
         #endregion
     }
 }
+

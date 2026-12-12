@@ -28,7 +28,7 @@ namespace NiceDockCad.UI
     /// <summary>
     /// 图标页（继承Popup，实现IDisposable防止内存泄漏）
     /// 固定尺寸6×6视口网格布局，内容超出可滚动（滚动条完全隐藏，仅滚轮操作）
-    /// 骨架屏机制：IsOpen=true 后立即显示黑框+加载中，图标异步加载后立即刷新
+    /// 加载提示：IsOpen=true 后立即显示黑框+加载卡（计数+进度），图标异步加载完后淡出
     /// 图标尺寸锁定：每个Button固定宽高，从顶部开始逐行紧凑排列
     /// </summary>
     public partial class IconPage : Popup, IDisposable
@@ -847,7 +847,7 @@ namespace NiceDockCad.UI
             _qlHoldOpen = false;
             _qlHoldGeneration++;
 
-            // ★ 停掉加载骨架/进度动画：页面被销毁后骨架层的呼吸动画若还在跑，会一直占渲染线程。
+            // ★ 停掉加载动画：页面销毁后跑马灯/进度条动画若还在跑，会一直占渲染线程。
             SafeCleanup("清理加载中视觉", ClearLoadingVisuals);
 
             // #9：让仍在后台 ThreadPool 上跑的目录扫描尽快停下，不再回写缓存 / 触碰已释放的 UI。
@@ -918,3 +918,4 @@ namespace NiceDockCad.UI
         #endregion
     }
 }
+

@@ -63,16 +63,6 @@
                         Style="{StaticResource ND.Button.Secondary}"/>
             </Grid>
 
-            <!-- 骨架占位层：图标加载期间在真实网格位置铺占位方块（呼吸动画），
-                 必须排在 ScrollViewer 之前，图标渲染出来后才能盖住占位。
-                 逻辑见 UI/IconPage.Loading.cs。 -->
-            <Canvas x:Name="LoadingSkeleton"
-                    Grid.Row="1"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Top"
-                    IsHitTestVisible="False"
-                    Visibility="Collapsed"/>
-
             <!-- 图标区域：Canvas 绝对定位，支持自由拖动 + 槽位吸附重排 -->
             <ScrollViewer Grid.Row="1"
                           x:Name="IconScrollViewer"
@@ -87,7 +77,7 @@
                         Background="Transparent"/>
             </ScrollViewer>
 
-            <!-- 加载中提示（骨架屏：空框弹出后、图标加载前显示）
+            <!-- 加载中提示（空框弹出后、图标加载前显示）
                  文字 + 进度条 + 计数，进度来源是图标位图预提取的真实完成数；
                  总数未知时退化为不确定模式（跑马灯 + "正在加载…"）。
                  底板 Tip.Backplate 的来历见下方空状态提示的注释。 -->
@@ -164,3 +154,4 @@
         </Grid>
     </Border>
 </Popup>
+
