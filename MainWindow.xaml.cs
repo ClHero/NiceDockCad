@@ -139,6 +139,8 @@ namespace NiceDockCad
             return new DockContextMenuService
             {
                 OnToggleLock = ToggleLockState,
+                // 右键菜单「隐藏界面」：与托盘、全局热键共用同一个带滑出动画的隐藏入口
+                OnHide = HideDock,
                 OnAddPage = () => MenuAddPage_Click(this, new RoutedEventArgs()),
                 OnManagePages = () => MenuManagePages_Click(this, new RoutedEventArgs()),
                 OnSettings = () => MenuSettings_Click(this, new RoutedEventArgs()),
