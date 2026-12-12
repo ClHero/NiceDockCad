@@ -346,15 +346,15 @@ namespace NiceDockCad.Core.Services
 
         #region 渐变流动（瀑布）
         /// <summary>
-        /// 瀑布：4 条「水流带」各自从上往下淌，宽窄、弯曲、速度、透明度都不同，所以是错落的，
-        /// 不是一条规整的波线。
+        /// 瀑布：整片彩色渐变**连续不断**地自上而下循环流动。
         /// <para>
-        /// ★ 每条带子的上下边缘都是随机控制点的平滑曲线（Catmull-Rom → 贝塞尔），没有固定节奏，
-        ///   看不出正弦周期；带子被竖向渐变柔化，边缘是渐隐的，不存在一条能看出来的硬"波形线"。
+        /// ★ 之前是多条单色带子叠在深色底上，叠加处 RGB 相加过曝成白色。
+        ///   现在只保留两层**同一套彩色渐变**的整幅水幕，色板首尾同色、Repeat +
+        ///   画刷竖向平移一个周期 ⇒ 颜色循环滚动且完全无缝，中间没有任何断口或白线。
         /// </para>
         /// <para>
-        /// ★ 循环方式：带子从面板上方之外进入，linear 移动到下方之外，回跳时整条带子都在可视区外，
-        ///   所以看不到接缝，也不需要几何是周期图案。各条用负 BeginTime 错开相位。
+        /// ★ 两层不同速度（7s / 10.5s）互相超越，颜色就一直在错落变化；
+        ///   同色相叠加只会更亮一点，不会像多色叠加那样发白。
         /// </para>
         /// </summary>
         private void StartFlow()
@@ -367,27 +367,25 @@ namespace NiceDockCad.Core.Services
 
             StopFlowLayers();
             canvas.Visibility = Visibility.Visible;
+            // ★ XAML 里这层的基值是兜底的 Opacity=0（停帧回落时不能闪），
+            //   所以显示时必须把基值抬到 1，再叠一层很轻的明暗呼吸。
+            canvas.Opacity = 1;
 
-            // ★ 模糊只加在**容器**上，不是每层各加一个：5 层各自模糊 = 每帧 5 次高斯运算；
-            //   容器模糊 = 整块先合成成一张离屏图、只算一次。而且整块模糊顺带把层与层的
-            //   交界一起化开，正好满足"不能有明显分界"。
+            // ★ 模糊加在**容器**上，不是每层各加一个：整块合成一张离屏图只算一次高斯，
+            //   顺带把两层之间的交界化开。（比每层各加一次省一半以上 CPU）
             canvas.Effect = new BlurEffect
             {
-                Radius = Math.Max(8.0, h * 0.19),
+                Radius = Math.Max(6.0, h * 0.13),
                 KernelType = KernelType.Gaussian,
                 RenderingBias = RenderingBias.Performance,
             };
 
-            // Seed 固定 ⇒ 每次启动的形状一致；Thick/Alpha/Tint/曲线各不相同 ⇒ 错落。
-            // ★ 所有层用**同一个速度**，相位按层号均分 —— 否则速度不同会周期性挤成一堆、
-            //   留下空档（看着像水流断了一截）。错落感靠形状与厚度差，不靠速度差。
+            // 两层：同一套色板，厚度都盖满整个面板（边缘全在屏外 ⇒ 看不到任何形状边界），
+            // 只有速度与透明度不同。
             var specs = new[]
             {
-                new FlowSpec(Seed: 7331, Thick: 0.36, Alpha: 0.22, Speed: 6.0, Drift: -0.10, Tint: Color.FromRgb(0x9F, 0xD8, 0xFF), wobble: 0.55),
-                new FlowSpec(Seed: 5150, Thick: 0.28, Alpha: 0.30, Speed: 6.0, Drift:  0.04, Tint: Color.FromRgb(0xBF, 0xEF, 0xFF), wobble: 0.90),
-                new FlowSpec(Seed: 9091, Thick: 0.20, Alpha: 0.40, Speed: 6.0, Drift: -0.03, Tint: Color.FromRgb(0xD6, 0xF4, 0xFF), wobble: 1.05),
-                new FlowSpec(Seed: 3377, Thick: 0.15, Alpha: 0.50, Speed: 6.0, Drift:  0.09, Tint: Color.FromRgb(0xEC, 0xFB, 0xFF), wobble: 0.75),
-                new FlowSpec(Seed: 6188, Thick: 0.12, Alpha: 0.58, Speed: 6.0, Drift: -0.07, Tint: Color.FromRgb(0xFF, 0xFF, 0xFF), wobble: 0.65),
+                new FlowSpec(Seed: 7331, Thick: 1.60, Alpha: 0.46, Speed: 7.0, Drift: -0.08, wobble: 0.55),
+                new FlowSpec(Seed: 5150, Thick: 1.40, Alpha: 0.22, Speed: 10.5, Drift: 0.06, wobble: 0.85),
             };
 
             for (int index = 0; index < specs.Length; index++)
@@ -404,14 +402,14 @@ namespace NiceDockCad.Core.Services
                         IsHitTestVisible = false,
                     },
                     FillShift = new TranslateTransform(),
-                    Sway = new TranslateTransform(),
                 };
 
-                // 横向彩色渐变：蓝 → 紫 → 玫红 → 青 → 蓝，首尾同色 + Repeat ⇒ 平移一个周期无缝。
+                // 竖向彩色渐变：蓝 → 紫 → 玫红 → 青 → 亮蓝 → 靛 → 蓝，首尾同色 + Repeat。
+                // 沿 Y 平移一个周期（= 一个渐变周期）即无缝循环，颜色就是连续往下滚的。
                 var fill = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
-                    EndPoint = new Point(1, 0),
+                    EndPoint = new Point(0, 1),
                     SpreadMethod = GradientSpreadMethod.Repeat,
                     RelativeTransform = layer.FillShift,
                 };
@@ -420,50 +418,22 @@ namespace NiceDockCad.Core.Services
                     fill.GradientStops.Add(new GradientStop(
                         Color.FromArgb(A(1.0), color.R, color.G, color.B), offset));
 
-                // 竖向柔边：上下两端完全透明，带子不存在硬边（模糊之外的第二重保险）。
-                var mask = new LinearGradientBrush
-                {
-                    StartPoint = new Point(0, 0),
-                    EndPoint = new Point(0, 1),
-                };
-                mask.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.00));
-                mask.GradientStops.Add(new GradientStop(Color.FromArgb(140, 255, 255, 255), 0.24));
-                mask.GradientStops.Add(new GradientStop(Color.FromArgb(255, 255, 255, 255), 0.50));
-                mask.GradientStops.Add(new GradientStop(Color.FromArgb(140, 255, 255, 255), 0.76));
-                mask.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.00));
-
                 layer.Shape.Fill = fill;
-                layer.Shape.OpacityMask = mask;
-                layer.Shape.RenderTransform = layer.Sway;
                 canvas.Children.Add(layer.Shape);
                 _flowLayers.Add(layer);
 
-                // 颜色沿带子横向缓慢漂移（首尾同色，循环无缝）；每层起始相位不同 ⇒ 颜色互相渗透、不会同时变色。
-                var hue = AnimationFrameRate.Apply(
-                    new DoubleAnimation(0, -1, TimeSpan.FromSeconds(18 + index * 3.5))
+                var roll = AnimationFrameRate.Apply(
+                    new DoubleAnimation(0, 1, TimeSpan.FromSeconds(spec.Speed))
                     {
                         RepeatBehavior = RepeatBehavior.Forever,
-                        BeginTime = TimeSpan.FromSeconds(-index * 4.2),
+                        BeginTime = TimeSpan.FromSeconds(-index * 3.0),
                     });
-                BeginTracked(layer.FillShift, TranslateTransform.XProperty, hue);
-
-                // 从面板上方之外 → 下方之外，linear，回跳时整条带子在屏幕外，看不见接缝。
-                double start = -thick * 1.6;
-                double end = h + thick * 1.2;
-                var drop = AnimationFrameRate.Apply(
-                    new DoubleAnimation(start, end, TimeSpan.FromSeconds(spec.Speed))
-                    {
-                        RepeatBehavior = RepeatBehavior.Forever,
-                        // 负 BeginTime 把该层推进到周期内的不同位置：均分相位，任何时刻都有一两条在画面中间。
-                        BeginTime = TimeSpan.FromSeconds(-spec.Speed * index / specs.Length),
-                        EasingFunction = null,
-                    });
-                BeginTracked(layer.Sway, TranslateTransform.YProperty, drop);
+                BeginTracked(layer.FillShift, TranslateTransform.YProperty, roll);
             }
 
-            // 整层轻微明暗呼吸，让水面有活气（不改变流动方向）
+            // 很轻的整层明暗呼吸（0.88~1.0），只让水流有活气，不改变颜色本身。
             var breathe = AnimationFrameRate.Apply(
-                new DoubleAnimation(0.82, 1.0, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
+                new DoubleAnimation(0.88, 1.0, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
                 {
                     AutoReverse = true,
                     RepeatBehavior = RepeatBehavior.Forever,
@@ -474,31 +444,34 @@ namespace NiceDockCad.Core.Services
 
         private readonly record struct FlowSpec(
             int Seed, double Thick, double Alpha, double Speed,
-            double Drift, Color Tint, double wobble);
+            double Drift, double wobble);
 
-        /// <summary>水流的彩色循环：首尾同色，配合 SpreadMethod=Repeat 平移一个周期即无缝。</summary>
+        /// <summary>
+        /// 水幕的彩色循环：首尾同色（蓝），配合 SpreadMethod=Repeat 平移一个周期即无缝。
+        /// 全部是中高饱和、中低亮度的色，避免叠在深色底上被推成白。
+        /// </summary>
         private static readonly (double Offset, Color Color)[] FlowPalette =
         {
             (0.00, Color.FromRgb(0x2E, 0x6B, 0xE6)),   // 蓝
             (0.18, Color.FromRgb(0x7A, 0x3F, 0xE0)),   // 紫
             (0.36, Color.FromRgb(0xD6, 0x33, 0x7A)),   // 玫红
-            (0.56, Color.FromRgb(0x0D, 0x9E, 0x9E)),   // 青
-            (0.74, Color.FromRgb(0x3F, 0xC8, 0xFF)),   // 亮蓝
-            (0.88, Color.FromRgb(0x6E, 0x5C, 0xFF)),   // 靛
+            (0.54, Color.FromRgb(0x0D, 0x9E, 0x9E)),   // 青
+            (0.72, Color.FromRgb(0x2F, 0x8F, 0xD8)),   // 湖蓝（不用过亮的 #3FC8FF，容易过曝）
+            (0.88, Color.FromRgb(0x5B, 0x4A, 0xD6)),   // 靛
             (1.00, Color.FromRgb(0x2E, 0x6B, 0xE6)),   // 回到蓝，闭环
         };
 
         /// <summary>
-        /// 一条水流带：上边缘是一条随机控制点的平滑曲线，下边缘是另一条相位不同的平滑曲线，
-        /// 所以带宽沿横向有粗有细（像水流散开合拢），左右各溢出面板，横向漂移也不会露边。
+        /// 一块水幕：上下边缘都是随机控制点的平滑曲线，厚度盖满整个面板，
+        /// 所以可见区域里看不到任何形状边界，只有连续的颜色在流动。
         /// </summary>
         private static Geometry BuildFlowRibbon(double width, double height, double thick, FlowSpec spec, Random rng)
         {
             double x0 = -width * 0.12 + width * spec.Drift;
             double x1 = width * 1.12 + width * spec.Drift;
 
-            // 带子上边缘的基准高度：让它在 [0, h] 里分布，四条各自不同。
-            double baseY = -thick * 0.5;
+            // 曲线基准放在面板上方一点，厚度覆盖到屏幕下方之外。
+            double baseY = -thick * 0.42;
             double amp = Math.Max(4.0, height * 0.17 * spec.wobble);
 
             int segments = 4;
@@ -506,7 +479,6 @@ namespace NiceDockCad.Core.Services
             var top = new double[segments + 1];
             var bottom = new double[segments + 1];
 
-            // 段宽随机，避免等间距的机器感。
             var weights = new double[segments];
             double weight = 0;
             for (int i = 0; i < segments; i++) { weights[i] = 0.55 + rng.NextDouble() * 0.9; weight += weights[i]; }
@@ -519,7 +491,6 @@ namespace NiceDockCad.Core.Services
             }
             xs[segments] = x1;
 
-            // 上边缘：随机游走（相邻点差值受限，曲线平缓但起伏明显）。
             double yTop = baseY + (rng.NextDouble() - 0.5) * amp;
             top[0] = yTop;
             for (int i = 1; i <= segments; i++)
@@ -529,12 +500,11 @@ namespace NiceDockCad.Core.Services
                 top[i] = yTop;
             }
 
-            // 下边缘：以 top + thick 为基线，再叠一条自己的随机曲线 ⇒ 带子粗细不一。
             double yBot = thick + (rng.NextDouble() - 0.5) * amp;
             for (int i = 0; i <= segments; i++)
             {
                 yBot += (rng.NextDouble() - 0.5) * amp * 0.9;
-                yBot = Math.Clamp(yBot, thick * 0.55, thick * 1.45);
+                yBot = Math.Clamp(yBot, thick * 0.85, thick * 1.15);
                 bottom[i] = top[i] + yBot;
             }
 
@@ -545,7 +515,6 @@ namespace NiceDockCad.Core.Services
                 for (int i = 0; i < segments; i++)
                     CatmullRomTo(ctx, xs, top, i, segments, 0);
 
-                // 转到下边缘（竖直连一下，横向在面板之外，看不见）
                 ctx.LineTo(new Point(xs[segments], bottom[segments]), isStroked: false, isSmoothJoin: true);
                 for (int i = segments - 1; i >= 0; i--)
                     CatmullRomTo(ctx, xs, bottom, i, segments, 0, reverse: true);
@@ -571,24 +540,21 @@ namespace NiceDockCad.Core.Services
             else ctx.BezierTo(c1, c2, p2, isStroked: false, isSmoothJoin: true);
         }
 
-        /// <summary>停掉并移除全部水流带（切走动画 / 尺寸变化重建 / 关闭时调用）。</summary>
+        /// <summary>停掉并移除水幕（切走动画 / 尺寸变化重建 / 关闭时调用）。</summary>
         private void StopFlowLayers()
         {
             foreach (var layer in _flowLayers)
             {
                 layer.Shape.BeginAnimation(UIElement.OpacityProperty, null);
-                layer.FillShift.BeginAnimation(TranslateTransform.XProperty, null);
-                layer.FillShift.X = 0;
-                layer.Sway.BeginAnimation(TranslateTransform.YProperty, null);
-                layer.Sway.Y = 0;
-                layer.Shape.Fill = null;   // 断开画刷，别让时钟拖着整棵 Brush 树
-                layer.Shape.OpacityMask = null;
+                layer.FillShift.BeginAnimation(TranslateTransform.YProperty, null);
+                layer.FillShift.Y = 0;
+                layer.Shape.Fill = null;     // 断开画刷，别让时钟拖着整棵 Brush 树
             }
             _flowLayers.Clear();
 
             if (_flow is Canvas canvas)
             {
-                canvas.Effect = null;   // 撤掉容器级模糊，别让离屏位图挂在树上
+                canvas.Effect = null;        // 撤掉容器级模糊，别让离屏位图挂在树上
                 canvas.Children.Clear();
             }
         }
