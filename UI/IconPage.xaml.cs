@@ -214,7 +214,7 @@ namespace NiceDockCad.UI
                 try
                 {
                     EmptyTip.Visibility = Visibility.Collapsed;
-                    LoadingTip.Visibility = Visibility.Visible;
+                    ShowLoadingIndeterminate();
                     _iconsLoaded = false;
                     await RefreshIconsAsync();
                 }
@@ -298,7 +298,9 @@ namespace NiceDockCad.UI
                 // 2. 加载/刷新图标
                 if (!_iconsLoaded)
                 {
-                    // 首次打开：显示加载中骨架屏
+                    // 首次打开：立刻显示加载卡（总数未知 → 不确定进度），
+                    // 拿到列表后由 LoadIconsAsync 切成确定进度。
+                    ShowLoadingIndeterminate();
                     _ = LoadIconsAsync();
                 }
                 else
@@ -751,7 +753,7 @@ namespace NiceDockCad.UI
         {
             EmptyTip.Text = message;
             EmptyTip.Visibility = Visibility.Visible;
-            LoadingTip.Visibility = Visibility.Collapsed;
+            ClearLoadingVisuals();
             UpdateIconSize();
         }
 
@@ -844,6 +846,9 @@ namespace NiceDockCad.UI
             // 终止 QuickLook 持有监视循环（代数自增使后台轮询自行退出）
             _qlHoldOpen = false;
             _qlHoldGeneration++;
+
+            // ★ 停掉加载骨架/进度动画：页面被销毁后骨架层的呼吸动画若还在跑，会一直占渲染线程。
+            SafeCleanup("清理加载中视觉", ClearLoadingVisuals);
 
             // #9：让仍在后台 ThreadPool 上跑的目录扫描尽快停下，不再回写缓存 / 触碰已释放的 UI。
             // 不 Dispose CTS —— 后台任务可能稍后才读 Token.IsCancellationRequested。

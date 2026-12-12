@@ -63,6 +63,16 @@
                         Style="{StaticResource ND.Button.Secondary}"/>
             </Grid>
 
+            <!-- 骨架占位层：图标加载期间在真实网格位置铺占位方块（呼吸动画），
+                 必须排在 ScrollViewer 之前，图标渲染出来后才能盖住占位。
+                 逻辑见 UI/IconPage.Loading.cs。 -->
+            <Canvas x:Name="LoadingSkeleton"
+                    Grid.Row="1"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Top"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed"/>
+
             <!-- 图标区域：Canvas 绝对定位，支持自由拖动 + 槽位吸附重排 -->
             <ScrollViewer Grid.Row="1"
                           x:Name="IconScrollViewer"
@@ -77,17 +87,58 @@
                         Background="Transparent"/>
             </ScrollViewer>
 
-            <!-- 加载中提示（骨架屏：空框弹出后、图标加载前显示） -->
-            <TextBlock x:Name="LoadingTip"
-                       Grid.Row="1"
-                       Text="加载中..."
-                       Style="{StaticResource ND.Text.Subtitle}"
-                       Foreground="{DynamicResource Text.Primary}"
-                       Background="{DynamicResource Tip.Backplate}"
-                       Padding="16,8"
-                       HorizontalAlignment="Center"
-                       VerticalAlignment="Center"
-                       Visibility="Visible"/>
+            <!-- 加载中提示（骨架屏：空框弹出后、图标加载前显示）
+                 文字 + 进度条 + 计数，进度来源是图标位图预提取的真实完成数；
+                 总数未知时退化为不确定模式（跑马灯 + "正在加载…"）。
+                 底板 Tip.Backplate 的来历见下方空状态提示的注释。 -->
+            <Border x:Name="LoadingTip"
+                    Grid.Row="1"
+                    Background="{DynamicResource Tip.Backplate}"
+                    CornerRadius="12"
+                    Padding="18,12"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Visibility="Visible">
+                <StackPanel Width="176">
+                    <TextBlock x:Name="LoadingTipText"
+                               Text="正在加载…"
+                               Style="{StaticResource ND.Text.Subtitle}"
+                               Foreground="{DynamicResource Text.Primary}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center"/>
+                    <Border Height="4"
+                            Margin="0,10,0,0"
+                            CornerRadius="2"
+                            Background="{DynamicResource Surface.Pressed}"
+                            ClipToBounds="True">
+                        <Grid>
+                            <!-- 确定进度：ScaleX 0→1 推进（不动布局，只走合成路径） -->
+                            <Border x:Name="LoadingProgressFill"
+                                    Width="176"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="2"
+                                    RenderTransformOrigin="0,0.5"
+                                    Background="{DynamicResource Accent.Default}">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="LoadingProgressScale" ScaleX="0" ScaleY="1"/>
+                                </Border.RenderTransform>
+                            </Border>
+                            <!-- 不确定进度：跑马灯，总数未知时显示 -->
+                            <Border x:Name="LoadingMarquee"
+                                    Width="48"
+                                    HorizontalAlignment="Left"
+                                    CornerRadius="2"
+                                    Opacity="0.75"
+                                    Background="{DynamicResource Accent.Default}"
+                                    Visibility="Collapsed">
+                                <Border.RenderTransform>
+                                    <TranslateTransform x:Name="LoadingMarqueeTransform"/>
+                                </Border.RenderTransform>
+                            </Border>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </Border>
 
             <!-- 空状态提示（仅当无图标时显示）
                  可读性方案（#17）：PopupOpacity 默认已从 0.20 提到 0.88，底色本身足够实；

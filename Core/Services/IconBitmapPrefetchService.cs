@@ -44,12 +44,17 @@ namespace NiceDockCad.Core.Services
         /// <param name="iconSize">图标像素尺寸。</param>
         /// <param name="extract">提取委托；注入以便单测替换 Shell 调用，生产传 ShellItemService.GetIconForBackground。</param>
         /// <param name="cancellationToken">取消令牌。</param>
+        /// <param name="onProgress">
+        /// 进度回调（已完成数, 总数）：**在 STA 工作线程上调用**，调用方自己做线程切换与节流。
+        /// 传 null 表示不关心进度（单测 / 后台静默刷新）。
+        /// </param>
         /// <returns>实际新提取的位图数量。</returns>
         public static async Task<int> PrefetchAsync(
             IReadOnlyList<CachedIcon> icons,
             int iconSize,
             System.Func<string, int, BitmapSource?> extract,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            Action<int, int>? onProgress = null)
         {
             if (icons == null || icons.Count == 0) return 0;
 
@@ -96,7 +101,14 @@ namespace NiceDockCad.Core.Services
                     }
                     finally
                     {
-                        if (Interlocked.Decrement(ref remaining[0]) == 0)
+                        int left = Interlocked.Decrement(ref remaining[0]);
+                        // 进度用「总数 - 剩余」算，取消/跳过也计入，进度条不会卡在半路
+                        if (onProgress != null)
+                        {
+                            try { onProgress(pending.Count - left, pending.Count); }
+                            catch (Exception ex) { Debug.WriteLine($"[IconBitmapPrefetch] 进度回调异常：{ex.Message}"); }
+                        }
+                        if (left == 0)
                             completion.TrySetResult(true);
                     }
                 });

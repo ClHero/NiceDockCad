@@ -33,7 +33,8 @@ namespace NiceDockCad.UI
         private void UpdateIconSize()
         {
             EmptyTip.FontSize = 12 * _scale;
-            LoadingTip.FontSize = 14 * _scale;
+            // 加载卡里的提示文字（LoadingTip 本身已是卡片容器，FontSize 要落在文字上）
+            LoadingTipText.FontSize = 14 * _scale;
         }
 
         /// <summary>

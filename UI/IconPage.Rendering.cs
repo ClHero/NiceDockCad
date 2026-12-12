@@ -81,6 +81,9 @@ namespace NiceDockCad.UI
                     }
                 }
 
+                // ★ 图标总数此刻已知：切到确定进度（骨架延迟 120ms 才出现，避免快路径闪灰块）。
+                PrepareLoadingProgress(icons.Count);
+
                 // ★ 后台并行预提取图标位图并冻结：把原本要占住 UI 线程的 N 次 Shell 图标提取
                 //   移到后台完成。冷加载（磁盘缓存 / 首次扫描）时这里并行提取；内存缓存命中时
                 //   IconBitmap 已在位、PrefetchAsync 会跳过，二次打开近乎零成本。
@@ -89,7 +92,8 @@ namespace NiceDockCad.UI
                     icons,
                     (int)(DefaultIconSize * _scale),
                     ShellItemService.Instance.GetIconForBackground,
-                    _scanCts.Token);
+                    _scanCts.Token,
+                    OnIconPrefetchProgress);
 
                 // 预提取期间弹窗可能已关闭；回 UI 前再确认一次
                 if (_disposed || _scanCts.IsCancellationRequested) return;
@@ -113,7 +117,7 @@ namespace NiceDockCad.UI
                 await Dispatcher.InvokeAsync(() =>
                 {
                     if (_disposed) return;
-                    LoadingTip.Visibility = Visibility.Collapsed;
+                    ClearLoadingVisuals();
                     ShowEmptyTip("加载失败，请点击刷新");
                 });
             }
@@ -473,7 +477,7 @@ namespace NiceDockCad.UI
 
             if (icons.Count == 0)
             {
-                LoadingTip.Visibility = Visibility.Collapsed;
+                ClearLoadingVisuals();
                 EmptyTip.Visibility = Visibility.Visible;
                 // ★ 保持最小高度，确保空页面也能接收拖放
                 IconContainer.Height = GridRows * _itemSize;
@@ -600,7 +604,9 @@ namespace NiceDockCad.UI
             // ★ 为 Canvas 附加拖入目标行为（允许从桌面/资源管理器拖入文件）
             AttachDropTargetIfNeeded();
 
-            LoadingTip.Visibility = Visibility.Collapsed;
+            // ★ 图标已就位：加载卡淡出，骨架留到入场动画结束再撤
+            //   （直接一起收掉会出现一整帧空面板，见 CompleteLoadingAfterRender 注释）
+            CompleteLoadingAfterRender(ordered.Count, hideForEntrance);
             EmptyTip.Visibility = Visibility.Collapsed;
 
             // ★ 重新渲染后恢复「剪切」虚化视觉（按钮已重建，需重新应用）
