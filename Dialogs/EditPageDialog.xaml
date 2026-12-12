@@ -1,15 +1,24 @@
 ﻿<!-- Dialogs/EditPageDialog.xaml -->
 <!--
-    迁移说明（NDDS）：与 AddPageDialog 结构一致，按同一套令牌与组件样式迁移。
-    删除两处内联 <Button.Style>（禁用态由 ND.Button.* / ND.IconTile 内置处理）。
-    按钮高度 25 → 28（ControlHeight.MD 由样式提供），窗口 SizeToContent="Height" 自适应。
+    与 AddPageDialog 完全同一套骨架（v1.2 · 行式卡片）：
+      标题 + 说明 → 三张 ND.SettingCard（预览 / 标题与文件夹 / 图标选择）→ 固定底栏。
+
+    三条硬约束（与新建页一致，别破坏）：
+      1. 所有 x:Name 与事件处理器不改名 —— EditPageDialog.xaml.cs 全靠名字取控件
+         （PreviewTitle / PreviewIcon / PreviewFolder / BtnReCrop / InputTitle / TitleError /
+          BuiltinIconsPanel / BtnExternal / BtnDeleteExternal / InputFolder / FolderError /
+          BtnBrowseFolder / BtnConfirm / BtnCancel），
+         且 PreviewTitle / PreviewFolder 会被写成「标题无效 / 路径无效」，宽度要够、不能截成一个字。
+      2. BuiltinIconsPanel 必须仍是 WrapPanel，且仍在可滚动的 ScrollViewer 内。
+      3. 按钮顺序与新建页 / 设置页一致：取消在左、保存在右。
 -->
 <Window x:Class="NiceDockCad.Dialogs.EditPageDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:help="clr-namespace:NiceDockCad.Help"
+        xmlns:nd="clr-namespace:NiceDockCad.UI"
         Title="修改页面属性"
-        Width="520"
+        Width="620"
         SizeToContent="Height"
         WindowStartupLocation="Manual"
         ResizeMode="NoResize"
@@ -17,145 +26,183 @@
         UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display"
         Background="{DynamicResource Surface.Dialog}">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource Text.Primary}"/>
+        </Style>
+        <Style TargetType="Button" BasedOn="{StaticResource ND.Button.Secondary}"/>
+    </Window.Resources>
+
     <Grid Margin="16">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="160"/>
-            <ColumnDefinition Width="*"/>
-        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
 
-        <!-- 左侧预览区 -->
-        <Border Grid.Column="0"
-                BorderBrush="{DynamicResource Border.Default}"
-                BorderThickness="1"
-                CornerRadius="{StaticResource CornerRadius.MD}"
-                Padding="12"
-                Margin="0,0,12,0">
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="标题预览："
-                           Style="{StaticResource ND.Text.BodySecondary}"/>
-                <TextBlock x:Name="PreviewTitle"
-                           Style="{StaticResource ND.Text.Subtitle}"
-                           Margin="0,4,0,16"
-                           TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="图标预览："
-                           Style="{StaticResource ND.Text.BodySecondary}"/>
-                <Image x:Name="PreviewIcon"
-                       Width="48" Height="48"
-                       Margin="0,4,0,4"
-                       Stretch="Uniform"/>
+        <StackPanel Grid.Row="0">
+            <TextBlock Text="修改页面属性" Style="{StaticResource ND.Text.Title}" Margin="0,0,0,2"/>
+            <TextBlock Text="改完点保存；下方预览随输入实时更新"
+                       Style="{StaticResource ND.Text.Body}"
+                       Foreground="{DynamicResource Text.Tertiary}"
+                       Margin="0,0,0,14"/>
 
-                <!-- 重新裁剪按钮（仅外部图片裁剪后可用） -->
-                <Button x:Name="BtnReCrop"
-                        Content="重新裁剪"
-                        MinWidth="80"
-                        MinHeight="{StaticResource ControlHeight.SM}"
-                        Margin="0,0,0,16"
-                        IsEnabled="False"
-                        Click="BtnReCrop_Click"
-                        ToolTip="{x:Static help:HelpContent+PageDialog.ReCrop}"
-                        HorizontalAlignment="Left"
-                        Style="{StaticResource ND.Button.Secondary}"/>
+            <!-- 卡 1：预览（一行装完：图标 + 标题 + 文件夹） -->
+            <Border Style="{StaticResource ND.SettingCard}">
+                <ContentControl Style="{StaticResource ND.SettingRow}"
+                                nd:SettingRow.Icon="&#xE7B3;"
+                                nd:SettingRow.Title="预览"
+                                nd:SettingRow.Description="Dock 上实际显示的样子。">
+                    <!-- 右侧预览：图标 40 + 标题 / 路径两行，宽度固定，避免长路径把卡片撑开 -->
+                    <Grid Width="300" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Width="40" Height="40"
+                                CornerRadius="{StaticResource CornerRadius.SM}"
+                                Background="{DynamicResource Surface.Sunken}"
+                                BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="1">
+                            <Image x:Name="PreviewIcon" Width="28" Height="28" Stretch="Uniform"/>
+                        </Border>
+                        <StackPanel Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                            <TextBlock x:Name="PreviewTitle"
+                                       Style="{StaticResource ND.Text.BodyStrong}"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock x:Name="PreviewFolder"
+                                       Style="{StaticResource ND.Text.Caption}"
+                                       Foreground="{DynamicResource Text.Tertiary}"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                        </StackPanel>
+                    </Grid>
+                </ContentControl>
+            </Border>
 
-                <TextBlock Text="文件夹预览："
-                           Style="{StaticResource ND.Text.BodySecondary}"/>
-                <TextBlock x:Name="PreviewFolder"
-                           Style="{StaticResource ND.Text.Caption}"
-                           Margin="0,4,0,0"
-                           TextWrapping="Wrap"
-                           TextTrimming="CharacterEllipsis"/>
-            </StackPanel>
-        </Border>
+            <!-- 卡 2：标题与图标来源 -->
+            <Border Style="{StaticResource ND.SettingCard}">
+                <StackPanel>
+                    <ContentControl Style="{StaticResource ND.SettingRow}"
+                                    nd:SettingRow.Icon="&#xE8AC;"
+                                    nd:SettingRow.Title="页面标题"
+                                    nd:SettingRow.Description="Dock 上显示的文字，最多 4 个汉字；可留空只显示图标。">
+                        <TextBox x:Name="InputTitle"
+                                 Width="200"
+                                 Style="{StaticResource ND.TextBox}"
+                                 ToolTip="{x:Static help:HelpContent+PageDialog.Title}"
+                                 TextChanged="InputTitle_TextChanged"/>
+                    </ContentControl>
+                    <!-- 校验提示：缩进 44 与行内文字起始对齐 -->
+                    <TextBlock x:Name="TitleError"
+                               Margin="44,0,16,10"
+                               Style="{StaticResource ND.Text.Caption}"
+                               Foreground="{DynamicResource Danger.Text}"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed"/>
 
-        <!-- 右侧选项区 -->
-        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-            <TextBlock Text="页面标题（最多4个汉字）："
-                       Style="{StaticResource ND.Text.BodySecondary}"/>
-            <TextBox x:Name="InputTitle"
-                     Margin="0,4,0,4"
-                     Style="{StaticResource ND.TextBox}"
-                     ToolTip="{x:Static help:HelpContent+PageDialog.Title}"
-                     TextChanged="InputTitle_TextChanged"/>
-            <TextBlock x:Name="TitleError"
-                       Style="{StaticResource ND.Text.Caption}"
-                       Foreground="{DynamicResource Danger.Text}"
-                       Margin="0,0,0,8"
-                       Visibility="Collapsed"/>
+                    <Border Style="{StaticResource ND.SettingDivider}"/>
 
-            <TextBlock Text="页面图标："
-                       Style="{StaticResource ND.Text.BodySecondary}"/>
-            <ScrollViewer MaxHeight="120"
-                          VerticalScrollBarVisibility="Auto"
-                          HorizontalScrollBarVisibility="Disabled"
-                          Margin="0,4,0,12">
-                <!-- 内置图标：全部由 IconDialogHelper.LoadBuiltinIcons 动态生成 -->
-                <WrapPanel x:Name="BuiltinIconsPanel" Orientation="Horizontal" HorizontalAlignment="Left"/>
-            </ScrollViewer>
-            <WrapPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="0,0,0,12">
-                <Button x:Name="BtnExternal"
-                        Width="40" Height="40"
-                        Click="ExternalIcon_Click"
-                        ToolTip="{x:Static help:HelpContent+PageDialog.AddExternal}"
-                        Style="{StaticResource ND.IconTile}">
-                    <TextBlock Text="+"
-                               FontSize="20"
-                               Foreground="{DynamicResource Text.Secondary}"/>
-                </Button>
-                <Button x:Name="BtnDeleteExternal"
-                        Content="✕"
-                        Width="40" Height="40"
-                        Margin="8,0,0,0"
-                        Click="BtnDeleteExternal_Click"
-                        IsEnabled="False"
-                        ToolTip="{x:Static help:HelpContent+PageDialog.DeleteExternal}"
-                        FontSize="16"
-                        Foreground="{DynamicResource Danger.Text}"
-                        Style="{StaticResource ND.IconTile}"/>
-            </WrapPanel>
+                    <ContentControl Style="{StaticResource ND.SettingRow}"
+                                    nd:SettingRow.Icon="&#xE91B;"
+                                    nd:SettingRow.Title="图标文件夹"
+                                    nd:SettingRow.Description="可为空。指定后从该目录读取图标，追加在下方图标列表里。">
+                        <Grid Width="300">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="InputFolder"
+                                     Grid.Column="0"
+                                     Style="{StaticResource ND.TextBox}"
+                                     ToolTip="{x:Static help:HelpContent+PageDialog.Folder}"
+                                     TextChanged="InputFolder_TextChanged"/>
+                            <Button x:Name="BtnBrowseFolder"
+                                    Grid.Column="1"
+                                    MinWidth="40"
+                                    Margin="8,0,0,0"
+                                    Content="浏览"
+                                    Click="BtnBrowseFolder_Click"
+                                    ToolTip="{x:Static help:HelpContent+PageDialog.BrowseFolder}"
+                                    Style="{StaticResource ND.Button.Secondary}"/>
+                        </Grid>
+                    </ContentControl>
 
-            <TextBlock Text="图标文件夹路径（可为空）："
-                       Style="{StaticResource ND.Text.BodySecondary}"/>
-            <Grid Margin="0,4,0,4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="InputFolder"
-                         Grid.Column="0"
-                         Style="{StaticResource ND.TextBox}"
-                         ToolTip="{x:Static help:HelpContent+PageDialog.Folder}"
-                         TextChanged="InputFolder_TextChanged"/>
-                <Button x:Name="BtnBrowseFolder"
-                        Grid.Column="1"
-                        MinWidth="32"
-                        Margin="8,0,0,0"
-                        Content="..."
-                        Click="BtnBrowseFolder_Click"
-                        ToolTip="{x:Static help:HelpContent+PageDialog.BrowseFolder}"
-                        Style="{StaticResource ND.Button.Secondary}"/>
-            </Grid>
-            <TextBlock x:Name="FolderError"
-                       Style="{StaticResource ND.Text.Caption}"
-                       Foreground="{DynamicResource Danger.Text}"
-                       Margin="0,0,0,16"
-                       Visibility="Collapsed"/>
+                    <TextBlock x:Name="FolderError"
+                               Margin="44,0,16,10"
+                               Style="{StaticResource ND.Text.Caption}"
+                               Foreground="{DynamicResource Danger.Text}"
+                               TextWrapping="Wrap"
+                               Visibility="Collapsed"/>
+                </StackPanel>
+            </Border>
 
-            <!-- 操作按钮：Windows 惯例，确认在左、取消在右 -->
+            <!-- 卡 3：图标选择（行头放操作按钮，整宽图标墙放在卡片内滚动） -->
+            <Border Style="{StaticResource ND.SettingCard}">
+                <StackPanel>
+                    <ContentControl Style="{StaticResource ND.SettingRow}"
+                                    nd:SettingRow.Icon="&#xE790;"
+                                    nd:SettingRow.Title="页面图标"
+                                    nd:SettingRow.Description="点选内置图标，或用右侧按钮添加 / 删除外部图片。">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button x:Name="BtnReCrop"
+                                    Content="重新裁剪"
+                                    MinHeight="{StaticResource ControlHeight.SM}"
+                                    Margin="0,0,8,0"
+                                    IsEnabled="False"
+                                    Click="BtnReCrop_Click"
+                                    ToolTip="{x:Static help:HelpContent+PageDialog.ReCrop}"
+                                    Style="{StaticResource ND.Button.Secondary}"/>
+                            <Button x:Name="BtnExternal"
+                                    Width="32" Height="32"
+                                    Click="ExternalIcon_Click"
+                                    ToolTip="{x:Static help:HelpContent+PageDialog.AddExternal}"
+                                    Style="{StaticResource ND.IconTile}">
+                                <TextBlock Text="+"
+                                           FontSize="18"
+                                           Foreground="{DynamicResource Text.Secondary}"/>
+                            </Button>
+                            <Button x:Name="BtnDeleteExternal"
+                                    Content="✕"
+                                    Width="32" Height="32"
+                                    Margin="8,0,0,0"
+                                    Click="BtnDeleteExternal_Click"
+                                    IsEnabled="False"
+                                    ToolTip="{x:Static help:HelpContent+PageDialog.DeleteExternal}"
+                                    FontSize="14"
+                                    Foreground="{DynamicResource Danger.Text}"
+                                    Style="{StaticResource ND.IconTile}"/>
+                        </StackPanel>
+                    </ContentControl>
+
+                    <!-- 内置图标：由 IconDialogHelper.LoadBuiltinIcons 按目录 + BuiltInIconCatalog 动态生成 -->
+                    <ScrollViewer MaxHeight="132"
+                                  Margin="44,0,16,12"
+                                  VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled">
+                        <WrapPanel x:Name="BuiltinIconsPanel" Orientation="Horizontal" HorizontalAlignment="Left"/>
+                    </ScrollViewer>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- 底部固定操作栏：与新建页 / 设置页同款（上边框细分隔线 + 右对齐按钮组，取消在左） -->
+        <Border Grid.Row="1"
+                BorderBrush="{DynamicResource Border.Subtle}" BorderThickness="0,1,0,0"
+                Margin="0,2,0,0" Padding="0,12,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="BtnConfirm"
-                        MinWidth="72"
-                        Margin="0,0,8,0"
-                        Content="保存"
-                        Click="BtnConfirm_Click"
-                        ToolTip="{x:Static help:HelpContent+PageDialog.Confirm}"
-                        Style="{StaticResource ND.Button.Primary}"/>
                 <Button x:Name="BtnCancel"
-                        MinWidth="72"
+                        Width="80"
                         Content="取消"
                         IsCancel="True"
                         Click="BtnCancel_Click"
                         ToolTip="{x:Static help:HelpContent+PageDialog.Cancel}"
                         Style="{StaticResource ND.Button.Secondary}"/>
+                <Button x:Name="BtnConfirm"
+                        Width="80" Margin="8,0,0,0"
+                        Content="保存"
+                        Click="BtnConfirm_Click"
+                        ToolTip="{x:Static help:HelpContent+PageDialog.Confirm}"
+                        Style="{StaticResource ND.Button.Primary}"/>
             </StackPanel>
-        </StackPanel>
+        </Border>
     </Grid>
 </Window>

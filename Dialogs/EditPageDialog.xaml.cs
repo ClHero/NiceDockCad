@@ -79,7 +79,7 @@ namespace NiceDockCad.Dialogs
             if (PageValidator.ValidateTitle(InputTitle.Text, out string error))
             {
                 TitleError.Visibility = Visibility.Collapsed;
-                PreviewTitle.Text = InputTitle.Text;
+                PreviewTitle.Text = TitlePreviewText(InputTitle.Text);
             }
             else
             {
@@ -94,7 +94,7 @@ namespace NiceDockCad.Dialogs
             if (PageValidator.ValidateFolderPath(InputFolder.Text, out string error))
             {
                 FolderError.Visibility = Visibility.Collapsed;
-                PreviewFolder.Text = InputFolder.Text;
+                PreviewFolder.Text = FolderPreviewText(InputFolder.Text);
             }
             else
             {
@@ -125,9 +125,19 @@ namespace NiceDockCad.Dialogs
                     PreviewIcon.Source = null;
                 }
             }
-            PreviewTitle.Text = InputTitle.Text;
-            PreviewFolder.Text = InputFolder.Text;
+            PreviewTitle.Text = TitlePreviewText(InputTitle.Text);
+            PreviewFolder.Text = FolderPreviewText(InputFolder.Text);
         }
+
+        /// <summary>
+        /// 预览文本占位：与「新建页面」用同一套文案。
+        /// 标题为空是常态（很多页面只挑了图标），空着会让预览卡第一行整条空白，看着像没渲染出来。
+        /// </summary>
+        private static string TitlePreviewText(string? title)
+            => string.IsNullOrEmpty(title) ? "（空标题）" : title;
+
+        private static string FolderPreviewText(string? folder)
+            => string.IsNullOrEmpty(folder) ? "（空文件夹）" : folder;
         #endregion
 
         private async void BtnConfirm_Click(object sender, RoutedEventArgs e)
