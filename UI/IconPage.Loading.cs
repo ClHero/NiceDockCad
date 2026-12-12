@@ -168,6 +168,14 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>按真实网格位置铺占位方块，并让整层呼吸。</summary>
+        /// <remarks>
+        /// ★ 占位块必须与「图标底板」（IconPage.Visuals.CreateIconItem 里的 Border tile）
+        ///   **同位置、同尺寸、同圆角、同画刷** —— 它是被图标逐个"接替"的，不是另画一套。
+        ///   历史版本用的是 0.86 × itemSize 的大方块：比 30px 的底板大一倍，
+        ///   图标出现后大灰块还在四周露着，直到入场动画结束才消失，观感就是
+        ///   「加载时一大片灰块 → 加载完还多出一块 → 突然没了」。
+        ///   几何对齐后，图标淡入等于盖在自己的占位上，收尾时整层淡出也看不出边界。
+        /// </remarks>
         private void BuildLoadingSkeleton(int total)
         {
             if (_disposed || GridColumns <= 0 || _itemSize <= 0) return;
@@ -175,10 +183,16 @@ namespace NiceDockCad.UI
             LoadingSkeleton.Children.Clear();
 
             int shown = Math.Min(total, LoadingSkeletonMaxTiles);
-            double tile = _itemSize * 0.86;
-            double inset = (_itemSize - tile) / 2;
-            var radius = new CornerRadius(DockMetrics.TileCornerRadius(_itemSize));
-            var fill = ResolvePlaceholderBrush();
+
+            // 与 CreateIconItem 完全同一套度量：底板边长 / 顶部边距 / 圆角 / 画刷
+            double tile = IconPageMetrics.IconTileHeight(_scale);
+            if (tile <= 0) return;
+            double labelH = (12 * _scale) * 2 + 6;               // 与未选中标签两行高度一致
+            double iconTop = IconPageMetrics.IconTopMargin(_itemSize, _scale, labelH);
+            double inset = Math.Max(0, (_itemSize - tile) / 2);
+            var radius = new CornerRadius(IconPageMetrics.IconTileRadius * _scale);
+            var fill = IconTileBackgroundBrush;
+            var border = IconTileBorderBrush;
 
             for (int i = 0; i < shown; i++)
             {
@@ -188,11 +202,13 @@ namespace NiceDockCad.UI
                     Height = tile,
                     CornerRadius = radius,
                     Background = fill,
+                    BorderBrush = border,
+                    BorderThickness = new Thickness(1),
                     SnapsToDevicePixels = true,
                     IsHitTestVisible = false
                 };
                 Canvas.SetLeft(block, (i % GridColumns) * _itemSize + inset);
-                Canvas.SetTop(block, (i / GridColumns) * _itemSize + inset);
+                Canvas.SetTop(block, (i / GridColumns) * _itemSize + iconTop);
                 LoadingSkeleton.Children.Add(block);
             }
 
@@ -201,16 +217,6 @@ namespace NiceDockCad.UI
             LoadingSkeleton.Height = rows * _itemSize;
             LoadingSkeleton.Visibility = Visibility.Visible;
             StartSkeletonPulse();
-        }
-
-        /// <summary>占位块底色：优先用主题派生的浅前景（深浅皮肤都可读），资源缺失时退化为半透明灰。</summary>
-        private Brush ResolvePlaceholderBrush()
-        {
-            if (TryFindResource("Surface.Hover") is Brush themed) return themed;
-
-            var fallback = new SolidColorBrush(Color.FromArgb(0x1A, 0x80, 0x80, 0x80));
-            fallback.Freeze();
-            return fallback;
         }
 
         /// <summary>骨架整体呼吸：一个 timeline 驱动整层 Opacity，不逐块动画。</summary>
@@ -284,6 +290,11 @@ namespace NiceDockCad.UI
             _loadingSkeletonTimer?.Stop();
             FadeOutLoadingCard();
 
+            // ★ 只保留真的会有图标落进来的槽位：占位块是按"预取总数"铺的，
+            //   若有个别图标提取失败 / 数量对不上，末尾会剩下一块永远等不到图标的方块，
+            //   它会一直挂到入场动画结束才消失 —— 用户看到的就是"图标下方多出一个空方块"。
+            PruneSkeletonTo(iconCount);
+
             if (!entranceWillPlay || iconCount <= 0)
             {
                 HideSkeletonNow();
@@ -324,6 +335,24 @@ namespace NiceDockCad.UI
             LoadingTip.BeginAnimation(UIElement.OpacityProperty, fade);
         }
 
+        /// <summary>
+        /// 只保留前 <paramref name="iconCount"/> 个占位块（对应真实图标占用的槽位）。
+        /// <para>骨架块按顺序铺格子，索引与图标落位一一对应，所以按数量裁剪就是精确裁剪。</para>
+        /// </summary>
+        private void PruneSkeletonTo(int iconCount)
+        {
+            if (LoadingSkeleton.Visibility != Visibility.Visible) return;
+
+            var children = LoadingSkeleton.Children;
+            if (children.Count <= iconCount) return;
+
+            for (int i = children.Count - 1; i >= iconCount; i--)
+                children.RemoveAt(i);
+
+            // 一个都不剩（图标数为 0）就别让空层继续呼吸
+            if (children.Count == 0) HideSkeletonNow();
+        }
+
         private void ScheduleSkeletonHide(double seconds)
         {
             _skeletonHideTimer ??= CreateSkeletonHideTimer();
@@ -339,11 +368,51 @@ namespace NiceDockCad.UI
             {
                 timer.Stop();
                 if (_disposed) return;
-                HideSkeletonNow();
+                FadeOutSkeletonAndClear();
                 _loadingTotal = 0;
                 _loadingDone = 0;
             };
             return timer;
+        }
+
+        /// <summary>
+        /// 收尾时让骨架**淡出**而不是瞬间消失。
+        /// <para>
+        /// 占位块与图标底板几何完全一致，图标淡入后两者重叠；
+        /// 这时如果直接 Remove 掉占位块，半透明底板会突然少掉一层叠加，出现一次轻微的整页"变浅"。
+        /// 0.18s 淡出把这个台阶抹平。
+        /// </para>
+        /// </summary>
+        private void FadeOutSkeletonAndClear()
+        {
+            if (LoadingSkeleton.Visibility != Visibility.Visible)
+            {
+                HideSkeletonNow();
+                return;
+            }
+
+            // 呼吸动画跑在 Opacity 上，取当前生效值再接管，避免从基值跳变
+            double from = Math.Clamp(LoadingSkeleton.Opacity, 0, 1);
+            LoadingSkeleton.BeginAnimation(UIElement.OpacityProperty, null);
+            LoadingSkeleton.Opacity = 1;
+
+            if (!AnimationGate.ShouldAnimate || from <= 0.01)
+            {
+                HideSkeletonNow();
+                return;
+            }
+
+            var fade = AnimationFrameRate.Apply(
+                new DoubleAnimation(from, 0, TimeSpan.FromSeconds(0.18))
+                {
+                    FillBehavior = FillBehavior.Stop
+                });
+            fade.Completed += (_, _) =>
+            {
+                if (_disposed) return;
+                HideSkeletonNow();
+            };
+            LoadingSkeleton.BeginAnimation(UIElement.OpacityProperty, fade);
         }
 
         private void HideSkeletonNow()
