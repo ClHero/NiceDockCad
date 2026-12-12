@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using NiceDockCad.Config;
@@ -37,11 +38,11 @@ namespace NiceDockCad.Core.Services
         private Canvas? _stardust;                   // 星尘容器
         private readonly List<FlowLayer> _flowLayers = new();
 
-        /// <summary>瀑布的一层水帘：形状 + 控制"水纹向下滚"的画刷平移 + 轻微上下摆动。</summary>
+        /// <summary>瀑布的一层水流带：形状 + 颜色横向漂移 + 整条向下流动。</summary>
         private sealed class FlowLayer
         {
             public Path Shape = null!;
-            public LinearGradientBrush Fill = null!;
+            public TranslateTransform FillShift = null!;
             public TranslateTransform Sway = null!;
         }
 
@@ -367,6 +368,16 @@ namespace NiceDockCad.Core.Services
             StopFlowLayers();
             canvas.Visibility = Visibility.Visible;
 
+            // ★ 模糊只加在**容器**上，不是每层各加一个：5 层各自模糊 = 每帧 5 次高斯运算；
+            //   容器模糊 = 整块先合成成一张离屏图、只算一次。而且整块模糊顺带把层与层的
+            //   交界一起化开，正好满足"不能有明显分界"。
+            canvas.Effect = new BlurEffect
+            {
+                Radius = Math.Max(8.0, h * 0.19),
+                KernelType = KernelType.Gaussian,
+                RenderingBias = RenderingBias.Performance,
+            };
+
             // Seed 固定 ⇒ 每次启动的形状一致；Thick/Alpha/Tint/曲线各不相同 ⇒ 错落。
             // ★ 所有层用**同一个速度**，相位按层号均分 —— 否则速度不同会周期性挤成一堆、
             //   留下空档（看着像水流断了一截）。错落感靠形状与厚度差，不靠速度差。
@@ -392,28 +403,49 @@ namespace NiceDockCad.Core.Services
                         Data = BuildFlowRibbon(w, h, thick, spec, rng),
                         IsHitTestVisible = false,
                     },
+                    FillShift = new TranslateTransform(),
                     Sway = new TranslateTransform(),
                 };
 
+                // 横向彩色渐变：蓝 → 紫 → 玫红 → 青 → 蓝，首尾同色 + Repeat ⇒ 平移一个周期无缝。
                 var fill = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 0),
+                    SpreadMethod = GradientSpreadMethod.Repeat,
+                    RelativeTransform = layer.FillShift,
+                };
+                byte A(double k) => (byte)Math.Round(255 * spec.Alpha * k);
+                foreach (var (offset, color) in FlowPalette)
+                    fill.GradientStops.Add(new GradientStop(
+                        Color.FromArgb(A(1.0), color.R, color.G, color.B), offset));
+
+                // 竖向柔边：上下两端完全透明，带子不存在硬边（模糊之外的第二重保险）。
+                var mask = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
                     EndPoint = new Point(0, 1),
                 };
-                byte A(double k) => (byte)Math.Round(255 * spec.Alpha * k);
-                var c = spec.Tint;
-                // 两端透明 ⇒ 带子的上下边缘是渐隐的，看不到硬边。
-                fill.GradientStops.Add(new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 0.00));
-                fill.GradientStops.Add(new GradientStop(Color.FromArgb(A(0.45), c.R, c.G, c.B), 0.18));
-                fill.GradientStops.Add(new GradientStop(Color.FromArgb(A(0.92), c.R, c.G, c.B), 0.42));
-                fill.GradientStops.Add(new GradientStop(Color.FromArgb(A(1.00), c.R, c.G, c.B), 0.58));
-                fill.GradientStops.Add(new GradientStop(Color.FromArgb(A(0.30), c.R, c.G, c.B), 0.86));
-                fill.GradientStops.Add(new GradientStop(Color.FromArgb(0, c.R, c.G, c.B), 1.00));
-                layer.Fill = fill;
+                mask.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 0.00));
+                mask.GradientStops.Add(new GradientStop(Color.FromArgb(140, 255, 255, 255), 0.24));
+                mask.GradientStops.Add(new GradientStop(Color.FromArgb(255, 255, 255, 255), 0.50));
+                mask.GradientStops.Add(new GradientStop(Color.FromArgb(140, 255, 255, 255), 0.76));
+                mask.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.00));
+
                 layer.Shape.Fill = fill;
+                layer.Shape.OpacityMask = mask;
                 layer.Shape.RenderTransform = layer.Sway;
                 canvas.Children.Add(layer.Shape);
                 _flowLayers.Add(layer);
+
+                // 颜色沿带子横向缓慢漂移（首尾同色，循环无缝）；每层起始相位不同 ⇒ 颜色互相渗透、不会同时变色。
+                var hue = AnimationFrameRate.Apply(
+                    new DoubleAnimation(0, -1, TimeSpan.FromSeconds(18 + index * 3.5))
+                    {
+                        RepeatBehavior = RepeatBehavior.Forever,
+                        BeginTime = TimeSpan.FromSeconds(-index * 4.2),
+                    });
+                BeginTracked(layer.FillShift, TranslateTransform.XProperty, hue);
 
                 // 从面板上方之外 → 下方之外，linear，回跳时整条带子在屏幕外，看不见接缝。
                 double start = -thick * 1.6;
@@ -443,6 +475,18 @@ namespace NiceDockCad.Core.Services
         private readonly record struct FlowSpec(
             int Seed, double Thick, double Alpha, double Speed,
             double Drift, Color Tint, double wobble);
+
+        /// <summary>水流的彩色循环：首尾同色，配合 SpreadMethod=Repeat 平移一个周期即无缝。</summary>
+        private static readonly (double Offset, Color Color)[] FlowPalette =
+        {
+            (0.00, Color.FromRgb(0x2E, 0x6B, 0xE6)),   // 蓝
+            (0.18, Color.FromRgb(0x7A, 0x3F, 0xE0)),   // 紫
+            (0.36, Color.FromRgb(0xD6, 0x33, 0x7A)),   // 玫红
+            (0.56, Color.FromRgb(0x0D, 0x9E, 0x9E)),   // 青
+            (0.74, Color.FromRgb(0x3F, 0xC8, 0xFF)),   // 亮蓝
+            (0.88, Color.FromRgb(0x6E, 0x5C, 0xFF)),   // 靛
+            (1.00, Color.FromRgb(0x2E, 0x6B, 0xE6)),   // 回到蓝，闭环
+        };
 
         /// <summary>
         /// 一条水流带：上边缘是一条随机控制点的平滑曲线，下边缘是另一条相位不同的平滑曲线，
@@ -533,13 +577,20 @@ namespace NiceDockCad.Core.Services
             foreach (var layer in _flowLayers)
             {
                 layer.Shape.BeginAnimation(UIElement.OpacityProperty, null);
+                layer.FillShift.BeginAnimation(TranslateTransform.XProperty, null);
+                layer.FillShift.X = 0;
                 layer.Sway.BeginAnimation(TranslateTransform.YProperty, null);
                 layer.Sway.Y = 0;
                 layer.Shape.Fill = null;   // 断开画刷，别让时钟拖着整棵 Brush 树
+                layer.Shape.OpacityMask = null;
             }
             _flowLayers.Clear();
 
-            if (_flow is Canvas canvas) canvas.Children.Clear();
+            if (_flow is Canvas canvas)
+            {
+                canvas.Effect = null;   // 撤掉容器级模糊，别让离屏位图挂在树上
+                canvas.Children.Clear();
+            }
         }
         #endregion
         #region 星尘闪烁
