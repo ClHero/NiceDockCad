@@ -1,20 +1,24 @@
 # NiceDockCad
 
-> 当前版本 **v1.1.0** ｜ .NET 8 / WPF ｜ Windows 10 1803+ 或 Windows 11（x64）
+> 当前版本 **v1.2.0** ｜ .NET 8 / WPF ｜ Windows 10 1803+ 或 Windows 11（x64）
 > 下载：[Releases 页面](https://github.com/ClHero/NiceDockCad/releases/latest) ｜ 个人开源项目，未做代码签名，SmartScreen 提示时选「仍要运行」。
 
 一款 Windows 桌面停靠栏：屏幕四边吸附、按「页面」组织图标、文件夹扫描成页、拖拽重排、**系统原生右键菜单**、多屏吸附、皮肤/主题/亚克力、全局热键与系统托盘。图标页定位为「桌面/文件夹的切片」，图标的菜单与文件操作全部交给 Windows Shell。配置与日志写在 `%LOCALAPPDATA%\NiceDockCad\`。
 
 ---
 
-## 一、v1.1.0 更新
+## 一、v1.2.0 更新
 
-- **经典 Shell 右键菜单**：`ShellContextMenuService` 支持单图标、多选、页面空白区背景菜单，打开/属性/删除/重命名等动词全部由系统提供；`HwndSource.AddHook` 转发 `IContextMenu2/3` 消息并挂最小 `IServiceProvider` 站点；`TrackPopupMenuEx` 只用 `TPM_LEFTBUTTON`（右键点菜单项不会误执行）。菜单里的 `rename` 由服务拦截后交给页内 F2 内联编辑（Shell 在第三方宿主索取 `IShellBrowser` 会返回 `E_NOINTERFACE`），动词识别走 `GetCommandString` + 菜单文本双通道（`ShellMenuVerbResolver`）。设置里可关掉，回退内置 WPF 菜单。
-- **重命名与实时同步**：以 `IShellFolder.SetNameOf` 解析出的磁盘真实新路径为唯一真相，`IconLayoutStore.RenameKey` 迁移布局键；`FileSystemWatcher` 增量同步外部 Explorer 的增删改名（删除/改名零扫描，新增 250ms 节流静默刷新）。
-- **页面切换动画：单框架纯滑入**。旧页在新页起滑的同一帧立即隐藏（不再交叉淡出，彻底消除残影），新页 100% 不透明、200ms `CubicEase EaseOut` 从旧位置滑到目标位置；方向翻转/跨工作区/位移超 1400 DIP 自动降级为淡入。设置里可关闭。
-- **交互修复**：删除抢焦点的 hover 气泡提示；黑色过渡走廊纳入感应且保持实时隐藏；超过 36 个图标时右键不再让页面滚动归零；「整理」并入「刷新」。
-- **稳定性**：写盘经 static `SemaphoreSlim` 写锁 + 独立临时名、单步 `File.Move(overwrite:true)`；`async void` 全量 try-catch；P/Invoke 统一收拢到 `Core/Helpers/NativeMethods.cs`。
-- **测试**：183 个 xunit 用例，0 失败。
+- **设置界面重构**：右侧内容统一为「行式卡片」语言（`ND.SettingCard` / `ND.SettingRow` / `ND.SettingDivider`），左侧导航固定栏；新增「动画」分页；下方新增「运行模式」（精简 / 全开 / 自定义）。
+- **皮肤对比度自适应**：选中项的前景与背景同色时自动反色，修复默认皮肤下左侧导航「白底白字」看不见的问题。
+- **动画与性能**：动画帧率三档（30 / 60 / 144）统一控制全部动画；基本动画设总闸，其余逐项可关；入场动画并发上限 14 → 6 且分批启动，削掉打开页面的 CPU 峰值；背景动画空闲停帧、按 `Background` 优先级调度，低配机不再被动画拖住。
+- **软件渲染兜底**：检测到 `RenderCapability.Tier == 0` 自动进精简模式（关动画、关亚克力），低端机/远程桌面下不卡。
+- **停帧闪烁根治**：背景动画暂停从「Pause 时钟」改为「保留相位 + 移除动画层」，修掉 dock 上偶发闪一帧、「鼠标离开按钮 5 秒就停」的错乱。
+- **图标页加载**：加载提示改为真实进度卡（`正在加载 x / y` + 进度条，总数未知走马灯），删除与图标几何不一致的骨架空方块。
+- **图标性能**：常驻 STA 提取线程池（替代每批新建线程）、按显示尺寸解码、增量渲染（新建 / 删除页面不再让其它页面重载图标）、修复 `.url` 图标首次显示变白。
+- **背景特效重做**：「星尘」三层径向渐变 + 随机直径 + 光晕模糊；「渐变流动」改为整幅彩色渐变自上而下连续流动。
+- **对话框与菜单**：新建 / 修改页面 / 管理页面统一为设置页的行式卡片布局（620 宽、分段卡片、固定底栏），空标题自动折叠；主界面与托盘右键菜单统一为 WPF 设计系统菜单（Segoe MDL2 字形），主菜单新增「隐藏界面」。
+- **测试**：412 个 xunit 用例，0 失败。
 
 ---
 
@@ -24,8 +28,8 @@
 
 | 文件 | 体积 | 运行条件 |
 | --- | --- | --- |
-| `NiceDockCad_v1.1.0_win-x64-self-contained.exe` | 约 160 MB | 自带 .NET 8 运行时，**无需安装任何框架**，拷到任意目录双击即用 |
-| `NiceDockCad_v1.1.0_win-x64-framework-dependent.exe` | 约 3.5 MB | 需系统已装 [.NET 8 桌面运行时 x64](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows Desktop Runtime） |
+| `NiceDockCad_v1.2.0_win-x64-self-contained.exe` | 约 160 MB | 自带 .NET 8 运行时，**无需安装任何框架**，拷到任意目录双击即用 |
+| `NiceDockCad_v1.2.0_win-x64-framework-dependent.exe` | 约 3.5 MB | 需系统已装 [.NET 8 桌面运行时 x64](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows Desktop Runtime） |
 
 - **系统要求**：Windows 10 1803（build ≥ 17134，亚克力模糊所需）/ Windows 11，x64，普通用户权限即可。
 - **首次启动**：在 `%LOCALAPPDATA%\NiceDockCad\` 生成配置与日志；停靠栏出现在屏幕一边，托盘图标双击显隐、右键出菜单。
@@ -44,7 +48,7 @@
 | 图标操作 | 右键图标 = Windows 经典系统菜单（**左键**点选执行）；`F2` 内联重命名；空格调 QuickLook 预览 |
 | 图标重排 | 页内拖动按中线槽位吸附，拖到别的页面按钮 = 跨页移动，拖到桌面 = 生成快捷方式；`ESC` 取消回弹 |
 | 页面按钮排序 | 长按约 1 秒进入拖拽态，邻居按钮实时补位让槽（页面数 > 3 且主界面未锁定时） |
-| 外观 | 「设置 → 皮肤」7 套皮肤；浅色 / 深色 / 跟随系统与皮肤互斥单选；亚克力毛玻璃 |
+| 外观 | 「设置 → 皮肤」4 套皮肤（默认 / 奶油蜜糖 / 薄荷黑巧 / 薰衣草日出）；浅色 / 深色 / 跟随系统与皮肤互斥单选；亚克力毛玻璃 |
 | 多显示器 | 设置里开启后跨屏拖拽吸附；关闭时用下拉框选定单一显示器 |
 | 其它 | 设置 → 热键（改键即时重注册）/ 常规（开机自启）/ 关于（检查更新、反馈） |
 
@@ -64,12 +68,12 @@ NiceDockCad/
 │                    #   IconPageMetrics（网格与尺寸公式）、ShellContextMenuService（原生菜单）、
 │                    #   ShellItemService / ShellFolderWatcher、IconPageTransitionService（切换动画）、
 │                    #   SkinThemeManager、AppLog / LoggerService…
-├─ UI/IconPage.xaml(.cs) + 13 个分部文件   # Rendering / Rename / ContextMenu / KeyboardHook /
+├─ UI/IconPage.xaml(.cs) + 15 个分部文件   # Rendering / Rename / ContextMenu / KeyboardHook /
 │                                            #   Positioning / Visuals / Hover / Transition / QuickLook…
 ├─ Dialogs/          # 新建·编辑·管理页面、设置、图片裁剪、确认框（xaml + xaml.cs 成对）
 ├─ Help/             # HelpContent.cs（ToolTip 文案单一源）+ ToolTipHelper.cs
 ├─ Resources/        # logo.ico、皮肤 Logo、页面按钮图标、打赏二维码（全部 EmbeddedResource）
-├─ NiceDockCad.Tests/# xunit 183 例
+├─ NiceDockCad.Tests/# xunit 412 例
 └─ tools/            # Logo / 图标生成脚本
 ```
 
@@ -106,7 +110,7 @@ dotnet publish NiceDockCad.csproj -c Release -r win-x64 -p:NuGetAudit=false \
 - `Resources/**/*.png` 以 `EmbeddedResource` 嵌入程序集；`Config/` 下的数据文件只是开发期种子，运行时数据全部在 `%LOCALAPPDATA%\NiceDockCad\`，**单文件 exe 无外部文件依赖**。
 - `DefaultItemExcludes` 已排除 `obj_*` / `bin_*` / `publish_*` / `NiceDockCad.Tests`，临时输出目录用这些前缀即可，标准 `dotnet build` 不需要新建目录。
 - 生成 / 覆盖产物前先关闭正在运行的 `NiceDockCad.exe`；`dotnet test` 冷启动约 4.5 分钟，超时需 ≥ 300s。
-- 回归标准：build **0 警告 / 0 错误**，test **183 通过 / 0 失败**。改 `IconPageMetrics` / `HotkeyHelper` / `UniqueNameHelper` / `PathHelper` / `PageValidator` 等纯函数前先跑测试。
+- 回归标准：build **0 警告 / 0 错误**，test **412 通过 / 0 失败**。改 `IconPageMetrics` / `HotkeyHelper` / `UniqueNameHelper` / `PathHelper` / `PageValidator` 等纯函数前先跑测试。
 
 ---
 
@@ -114,7 +118,8 @@ dotnet publish NiceDockCad.csproj -c Release -r win-x64 -p:NuGetAudit=false \
 
 | 版本 | 要点 |
 | --- | --- |
-| **v1.1.0** | 经典 Shell 原生右键菜单、重命名/外部文件实时同步、单框架页面切换动画、交互与稳定性修复、183 用例 |
+| **v1.2.0** | 设置界面重构、皮肤对比度自适应、动画帧率/总闸/运行模式与软件渲染兜底、入场削峰、图标增量渲染与常驻提取池、背景特效重做、对话框与菜单统一、412 用例 |
+| v1.1.0 | 经典 Shell 原生右键菜单、重命名/外部文件实时同步、单框架页面切换动画、交互与稳定性修复、183 用例 |
 | v1.0.5 | 页面按钮拖拽改为邻居实时补位（1 秒长按、无插入线、原地重排） |
 | v1.0.4 | IconPage 拆分为 10 个 partial、静态全局状态收敛、IconPageMetrics 尺寸单点、P/Invoke 收拢、配置 IO 原子化、新增测试项目与版本单点管理 |
 | v1.0.3 / v1.0.2 | 页面按钮长按排序；图标选中/长文件名重命名视觉、打赏选项卡隐藏 |
