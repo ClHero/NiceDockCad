@@ -499,8 +499,9 @@ namespace NiceDockCad
                 // 帧率上限要先于 Attach 应用，服务建 timeline 时才会读到用户设定。
                 ApplyAnimationFrameRate();
                 _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
-                _ambientService.Attach(AmbientHost, GlowRect, GlowBrush, AuroraRect, FlowRect,
-                    StardustCanvas, AuroraBrushTransform, FlowBrushTransform);
+                _ambientService.Attach(AmbientHost, GlowRect, GlowBrush, AuroraRect, FlowCanvas,
+                    StardustCanvas, AuroraBrushTransform, FlowBrushTransform,
+                    FlowPath, FlowWaveTransform, FlowDropTransform);
                 ApplyDockBackgroundAnimation();
 
                 // 显隐滑入滑出 / 启动入场受「基本动画」开关控制（仍尊重系统「减少动态效果」）。

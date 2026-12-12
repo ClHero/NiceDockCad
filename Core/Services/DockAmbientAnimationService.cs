@@ -35,6 +35,9 @@ namespace NiceDockCad.Core.Services
         private UIElement? _aurora;                  // 极光流带
         private UIElement? _flow;                    // 渐变流动
         private Canvas? _stardust;                   // 星尘容器
+        private Path? _flowPath;                     // 渐变流动：正弦色带几何
+        private TranslateTransform? _flowWaveTransform;  // 波形横向漂移（相位）
+        private TranslateTransform? _flowDropTransform;  // 整条色带向下流动
         // ★ 动的是画刷的相对平移，不是元素的 RenderTransform：
         //   平移一个相对单位 = 一个渐变周期，配合 SpreadMethod=Repeat 首尾同色实现无缝循环。
         private TranslateTransform? _auroraBrushTransform;
@@ -75,7 +78,10 @@ namespace NiceDockCad.Core.Services
             UIElement flow,
             Canvas stardust,
             TranslateTransform auroraBrushTransform,
-            TranslateTransform flowBrushTransform)
+            TranslateTransform flowBrushTransform,
+            Path flowPath,
+            TranslateTransform flowWaveTransform,
+            TranslateTransform flowDropTransform)
         {
             _host = host;
             _glow = glow;
@@ -85,6 +91,9 @@ namespace NiceDockCad.Core.Services
             _stardust = stardust;
             _auroraBrushTransform = auroraBrushTransform;
             _flowBrushTransform = flowBrushTransform;
+            _flowPath = flowPath;
+            _flowWaveTransform = flowWaveTransform;
+            _flowDropTransform = flowDropTransform;
             _host.SizeChanged += OnHostSizeChanged;
             // 帧率上限变化时重启（已在跑的 timeline 不会自动变速）
             AnimationFrameRate.Changed += OnFrameRateChanged;
@@ -215,6 +224,13 @@ namespace NiceDockCad.Core.Services
                 StartStardust(_host.ActualWidth, _host.ActualHeight);
                 SyncClockState();
             }
+            // 正弦色带的几何按宿主尺寸生成，尺寸变了必须重建（含启动时首次完成布局）。
+            else if (_applied && _enabled && _kind == DockAnimationKind.FlowingGradient && AnimationGate.ShouldAnimate)
+            {
+                StopAll();
+                StartFlow();
+                SyncClockState();
+            }
         }
 
         private void UpdateHostClip()
@@ -332,28 +348,110 @@ namespace NiceDockCad.Core.Services
         #region 渐变流动
         private void StartFlow()
         {
-            if (_flow == null || _flowBrushTransform == null) return;
+            if (_flow == null || _flowPath == null
+                || _flowWaveTransform == null || _flowDropTransform == null) return;
+
+            double w = _host?.ActualWidth ?? 0;
+            double h = _host?.ActualHeight ?? 0;
+            if (w <= 0 || h <= 0) return;
+
             _flow.Visibility = Visibility.Visible;
 
-            // ★ 与极光流带区分：极光横向平移 X，渐变流动只平移 Y —— 色带自上而下流动。
-            //   XAML 里 Fill 的渐变轴已改为垂直(0,0→0,1)、遮罩改为横向淡出，
-            //   否则上下淡出遮罩会把纵向流动的色带吃掉。
-            // 旧实现把矩形 Width 设为 hostWidth*2 是撑宽根因，已彻底移除。
-            var moveY = AnimationFrameRate.Apply(
-                new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
+            // ★ 形态：若干条**平行正弦带**从上往下流。
+            //   几何按宿主尺寸一次生成：横向多画一个波长（供相位漂移循环），
+            //   纵向按 spacing 排满并多画一条（供整条下移一个 spacing 后无缝跳回）。
+            double thickness = Math.Clamp(h * 0.15, 7, 20);
+            double amplitude = Math.Clamp(h * 0.085, 3, 12);
+            double wavelength = Math.Clamp(w * 0.42, 180, 420);
+            double spacing = thickness + amplitude * 2 + Math.Clamp(h * 0.17, 8, 22);
+
+            _flowPath.Data = BuildFlowRibbons(w, h, thickness, amplitude, wavelength, spacing);
+
+            // 1) 整条向下流动：起点 0 → 一个 spacing，循环回跳时图案完全重合，看不到接缝。
+            var drop = AnimationFrameRate.Apply(
+                new DoubleAnimation(0, spacing, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds))
                 {
                     RepeatBehavior = RepeatBehavior.Forever
                 });
-            BeginTracked(_flowBrushTransform, TranslateTransform.YProperty, moveY);
+            BeginTracked(_flowDropTransform, TranslateTransform.YProperty, drop);
+
+            // 2) 波形横向漂移：正弦以 wavelength 为周期，位移一个波长即无缝 → 波峰看起来在原地起伏。
+            var wave = AnimationFrameRate.Apply(
+                new DoubleAnimation(0, -wavelength, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds * 2.2))
+                {
+                    RepeatBehavior = RepeatBehavior.Forever
+                });
+            BeginTracked(_flowWaveTransform, TranslateTransform.XProperty, wave);
+
+            // 3) 色相沿色带流动（横向平移画刷一个相对周期）
+            if (_flowBrushTransform != null)
+            {
+                var hue = AnimationFrameRate.Apply(
+                    new DoubleAnimation(0, -1, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds * 3))
+                    {
+                        RepeatBehavior = RepeatBehavior.Forever
+                    });
+                BeginTracked(_flowBrushTransform, TranslateTransform.XProperty, hue);
+            }
 
             var breathe = AnimationFrameRate.Apply(
-                new DoubleAnimation(0.36, 0.64, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
+                new DoubleAnimation(0.30, 0.56, TimeSpan.FromSeconds(DockMetrics.AmbientSlowSeconds / 2))
                 {
                     AutoReverse = true,
                     RepeatBehavior = RepeatBehavior.Forever,
                     EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
                 });
             BeginTracked(_flow, UIElement.OpacityProperty, breathe);
+        }
+
+        /// <summary>
+        /// 生成「多条平行正弦带」几何：横向覆盖 [-wavelength, w + wavelength]，
+        /// 纵向从 -spacing 排到 h + spacing，每条带宽 thickness、以 amplitude 起伏。
+        /// </summary>
+        private static Geometry BuildFlowRibbons(
+            double width, double height,
+            double thickness, double amplitude, double wavelength, double spacing)
+        {
+            var geometry = new StreamGeometry();
+
+            using (var ctx = geometry.Open())
+            {
+                // 横向只多画一个波长：波形最多横向左移一个波长，够覆盖整块面板，面积尽量小。
+                double x0 = 0;
+                double x1 = width + wavelength;
+                int bands = (int)Math.Ceiling((height + spacing * 2) / spacing) + 1;
+
+                for (int band = 0; band < bands; band++)
+                {
+                    double centerY = -spacing + band * spacing;
+
+                    // 上沿：左 → 右
+                    bool started = false;
+                    for (double x = x0; x <= x1; x += 6)
+                    {
+                        double y = centerY + amplitude * Math.Sin(2 * Math.PI * (x - x0) / wavelength) - thickness / 2;
+                        if (!started)
+                        {
+                            ctx.BeginFigure(new Point(x, y), isFilled: true, isClosed: true);
+                            started = true;
+                        }
+                        else
+                        {
+                            ctx.LineTo(new Point(x, y), isStroked: false, isSmoothJoin: true);
+                        }
+                    }
+
+                    // 下沿：右 → 左，闭合出一条带
+                    for (double x = x1; x >= x0; x -= 6)
+                    {
+                        double y = centerY + amplitude * Math.Sin(2 * Math.PI * (x - x0) / wavelength) + thickness / 2;
+                        ctx.LineTo(new Point(x, y), isStroked: false, isSmoothJoin: true);
+                    }
+                }
+            }
+
+            geometry.Freeze();
+            return geometry;
         }
         #endregion
 
@@ -568,6 +666,16 @@ namespace NiceDockCad.Core.Services
                 _flowBrushTransform.X = 0;
                 _flowBrushTransform.Y = 0;
             }
+            if (_flowWaveTransform != null)
+            {
+                _flowWaveTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                _flowWaveTransform.X = 0;
+            }
+            if (_flowDropTransform != null)
+            {
+                _flowDropTransform.BeginAnimation(TranslateTransform.YProperty, null);
+                _flowDropTransform.Y = 0;
+            }
 
             // 先清空点集合：让已排队的 Completed 回调自检失败、不会重启闪烁。
             _stardustDots.Clear();
@@ -604,6 +712,9 @@ namespace NiceDockCad.Core.Services
             _stardustRng = null;
             _auroraBrushTransform = null;
             _flowBrushTransform = null;
+            _flowPath = null;
+            _flowWaveTransform = null;
+            _flowDropTransform = null;
         }
     }
 }
