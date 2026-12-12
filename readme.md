@@ -19,6 +19,7 @@
 - **背景特效重做**：「星尘」三层径向渐变 + 随机直径 + 光晕模糊；「渐变流动」改为整幅彩色渐变自上而下连续流动。
 - **对话框与菜单**：新建 / 修改页面 / 管理页面统一为设置页的行式卡片布局（620 宽、分段卡片、固定底栏），空标题自动折叠；主界面与托盘右键菜单统一为 WPF 设计系统菜单（Segoe MDL2 字形），主菜单新增「隐藏界面」。
 - **测试**：412 个 xunit 用例，0 失败。
+- **修复**：框架依赖版单文件 exe 双击闪退（`0xC0000602`）—— 该形态下禁用 R2R。
 
 ---
 
@@ -107,6 +108,7 @@ dotnet publish NiceDockCad.csproj -c Release -r win-x64 -p:NuGetAudit=false \
 ```
 
 - `csproj` 已预置 `PublishSingleFile=true` / `RuntimeIdentifier=win-x64` / `IncludeNativeLibrariesForSelfExtract=true`，命令行 `-p:SelfContained=` 覆盖项目里的默认值即可切换两种形态。
+- **`SelfContained=false` 时 `PublishReadyToRun` 会自动关掉**：框架依赖 + 单文件 + R2R 的组合会让进程在 `coreclr` 里 fail-fast（退出码 `0xC0000602`，秒退、无日志）。csproj 里已按 `SelfContained` 条件禁用，自包含单文件仍保留 R2R。
 - `Resources/**/*.png` 以 `EmbeddedResource` 嵌入程序集；`Config/` 下的数据文件只是开发期种子，运行时数据全部在 `%LOCALAPPDATA%\NiceDockCad\`，**单文件 exe 无外部文件依赖**。
 - `DefaultItemExcludes` 已排除 `obj_*` / `bin_*` / `publish_*` / `NiceDockCad.Tests`，临时输出目录用这些前缀即可，标准 `dotnet build` 不需要新建目录。
 - 生成 / 覆盖产物前先关闭正在运行的 `NiceDockCad.exe`；`dotnet test` 冷启动约 4.5 分钟，超时需 ≥ 300s。

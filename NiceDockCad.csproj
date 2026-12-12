@@ -16,6 +16,10 @@
 	       ReadyToRun = 预编译为原生代码，省掉启动时的大段 JIT，冷启动更快；体积增大约 30~40%。
 	       卫星资源只保留中文：.NET/WPF 默认带十几种语言的资源 Dll，本项目只用简体中文界面。 -->
 	  <PublishReadyToRun>true</PublishReadyToRun>
+	  <!-- ★ 框架依赖 + 单文件时强制关掉 R2R：这个组合下 R2R 映像装进 bundle 后，
+	       运行时在 coreclr 里直接 fail-fast（退出码 0xC0000602，秒退且不打任何日志）。
+	       自包含单文件不受影响，仍保留 R2R。 -->
+	  <PublishReadyToRun Condition="'$(SelfContained)' == 'false'">false</PublishReadyToRun>
 	  <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <TargetPlatformMinVersion>6.1</TargetPlatformMinVersion>
     <Nullable>enable</Nullable>
