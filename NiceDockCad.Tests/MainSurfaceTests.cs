@@ -280,6 +280,90 @@ namespace NiceDockCad.Tests
             }
         }
 
+        // ───────────────────────── 3D 桌面配色 ─────────────────────────
+
+        [Fact]
+        public void Resolve_3DDesktopPalette_FollowsThemeLightDark()
+        {
+            var light = MakeConfig(enable3D: true);
+            light.SkinThemeEnabled = false;
+            light.CurrentTheme = AppTheme.Light;
+
+            var dark = MakeConfig(enable3D: true);
+            dark.SkinThemeEnabled = false;
+            dark.CurrentTheme = AppTheme.Dark;
+
+            var lightPlan = MainSurfaceResolver.Resolve(light, true);
+            var darkPlan = MainSurfaceResolver.Resolve(dark, true);
+
+            // 浅色：台面顶接近白，瓦片底色为深色半透明（在浅桌面上可见）
+            Assert.True(SkinThemeManager.Luminance(lightPlan.Desktop.SurfaceTop) > 0.85);
+            Assert.True(SkinThemeManager.Luminance(lightPlan.Desktop.TileBackground) < 0.35);
+
+            // 深色：台面压暗（仍比底色略亮以体现台面受光），瓦片底色为白色半透明（延续 2D 深色图标底板）
+            Assert.True(SkinThemeManager.Luminance(darkPlan.Desktop.SurfaceTop) < 0.45);
+            Assert.True(SkinThemeManager.Luminance(darkPlan.Desktop.TileBackground) > 0.85);
+
+            // 深浅模式必须让 3D 桌面真的不同
+            Assert.NotEqual(lightPlan.Desktop.SurfaceTop, darkPlan.Desktop.SurfaceTop);
+        }
+
+        [Fact]
+        public void Resolve_3DDesktopPalette_FollowsSkinAndCustomColor()
+        {
+            var defaultSkin = MakeConfig(enable3D: true);
+            defaultSkin.SkinThemeEnabled = true;
+            defaultSkin.ActiveSkinId = "default";
+
+            var honey = MakeConfig(enable3D: true);
+            honey.SkinThemeEnabled = true;
+            honey.ActiveSkinId = "cream_honey";
+
+            var purple = MakeConfig(enable3D: true);
+            purple.SkinThemeEnabled = true;
+            purple.ActiveSkinId = "logo_lavender";
+
+            var defaultPlan = MainSurfaceResolver.Resolve(defaultSkin, true);
+            var honeyPlan = MainSurfaceResolver.Resolve(honey, true);
+            var purplePlan = MainSurfaceResolver.Resolve(purple, true);
+
+            Assert.Equal(SkinCatalog.FindById("default").BackgroundColor, defaultPlan.Tint);
+            Assert.Equal(defaultPlan.Desktop, DesktopSurfacePalette.Resolve(defaultPlan.Tint));
+            Assert.NotEqual(defaultPlan.Desktop.SurfaceTop, honeyPlan.Desktop.SurfaceTop);
+            Assert.NotEqual(honeyPlan.Desktop.SurfaceTop, purplePlan.Desktop.SurfaceTop);
+
+            // 自定义主题色同样驱动 3D 桌面
+            var custom = MakeConfig(enable3D: true);
+            custom.SkinThemeEnabled = true;
+            custom.CustomBackgroundColor = "#123456";
+            var customPlan = MainSurfaceResolver.Resolve(custom, true);
+            Assert.Equal(Color.FromRgb(0x12, 0x34, 0x56), customPlan.Tint);
+            Assert.Equal(DesktopSurfacePalette.Resolve(Color.FromRgb(0x12, 0x34, 0x56)), customPlan.Desktop);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void DesktopPalette_HasDepthFromTopToBottom_AndVisibleTileOnAnyBase(bool light)
+        {
+            Color tint = light ? Color.FromRgb(0xF1, 0xF2, 0xF4) : Color.FromRgb(0x24, 0x2F, 0x3D);
+            var p = DesktopSurfacePalette.Resolve(tint);
+
+            double top = SkinThemeManager.Luminance(p.SurfaceTop);
+            double mid = SkinThemeManager.Luminance(p.SurfaceMid);
+            double bottom = SkinThemeManager.Luminance(p.SurfaceBottom);
+            double frontTop = SkinThemeManager.Luminance(p.FrontTop);
+            double frontBottom = SkinThemeManager.Luminance(p.FrontBottom);
+
+            Assert.True(top > mid && mid > bottom && bottom > frontTop && frontTop > frontBottom,
+                $"台面到前沿应逐级变暗：{top:F2}/{mid:F2}/{bottom:F2}/{frontTop:F2}/{frontBottom:F2}");
+
+            // 瓦片底板必须与台面形成明暗差，不能白底叠白片
+            double tile = SkinThemeManager.Luminance(p.TileBackground);
+            if (light) Assert.True(tile < bottom - 0.3);
+            else Assert.True(tile > bottom + 0.2);
+        }
+
         // ───────────────────────── Applier ─────────────────────────
 
         /// <summary>假目标：只记录调用顺序与最终状态，不碰任何真实窗口。</summary>

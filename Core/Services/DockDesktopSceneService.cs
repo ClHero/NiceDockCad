@@ -42,6 +42,16 @@ namespace NiceDockCad.Core.Services
         private readonly Dictionary<FrameworkElement, ButtonChromeState> _chromeStates = new();
         private readonly Brush _shadowBrush;
 
+        // 由 MainSurfacePlan.Desktop 派生的场景画刷（深浅模式 / 皮肤 / 自定义色统一来源）
+        private DesktopSurfacePalette _palette;
+        private Brush _frontBrush = Brushes.Transparent;
+        private Brush _surfaceBrush = Brushes.Transparent;
+        private SolidColorBrush _farEdgeBrush = Brushes.Transparent;
+        private SolidColorBrush _nearHighlightBrush = Brushes.Transparent;
+        private SolidColorBrush _tileBackgroundBrush = Brushes.Transparent;
+        private SolidColorBrush _tileBorderBrush = Brushes.Transparent;
+        private double _shadowOpacity = 0.78;
+
         private Panel? _panel;
         private Panel? _renderedPanel;
         private bool _horizontalEnabled;
@@ -76,6 +86,54 @@ namespace NiceDockCad.Core.Services
             _nearHighlightPath = nearHighlightPath ?? throw new ArgumentNullException(nameof(nearHighlightPath));
 
             _shadowBrush = CreateShadowBrush();
+            ApplyPalette(DesktopSurfacePalette.Resolve(SkinThemeManager.SystemDarkBase), force: true);
+        }
+
+        /// <summary>
+        /// 把配色落到桌面路径与瓦片画刷上。幂等：同一份配色重复调用不重建画刷，
+        /// 避免 LayoutUpdated 高频触发时反复失效渲染。
+        /// </summary>
+        private void ApplyPalette(DesktopSurfacePalette palette, bool force = false)
+        {
+            if (!force && _palette.Equals(palette)) return;
+            _palette = palette;
+
+            var front = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            front.GradientStops.Add(new GradientStop(palette.FrontTop, 0));
+            front.GradientStops.Add(new GradientStop(palette.FrontBottom, 1));
+            _frontBrush = Freeze(front);
+            var surface = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+            surface.GradientStops.Add(new GradientStop(palette.SurfaceTop, 0));
+            surface.GradientStops.Add(new GradientStop(palette.SurfaceMid, 0.58));
+            surface.GradientStops.Add(new GradientStop(palette.SurfaceBottom, 1));
+            _surfaceBrush = Freeze(surface);
+
+            _farEdgeBrush = FreezeSolid(palette.FarEdge);
+            _nearHighlightBrush = FreezeSolid(palette.NearHighlight);
+            _tileBackgroundBrush = FreezeSolid(palette.TileBackground);
+            _tileBorderBrush = FreezeSolid(palette.TileBorder);
+            _shadowOpacity = palette.ShadowOpacity;
+
+            _frontPath.Fill = _frontBrush;
+            _surfacePath.Fill = _surfaceBrush;
+            _farEdgePath.Stroke = _farEdgeBrush;
+            _nearHighlightPath.Stroke = _nearHighlightBrush;
+
+            foreach (var shadow in _shadows.Values)
+                shadow.Opacity = _shadowOpacity;
+        }
+
+        private static Brush Freeze(Brush brush)
+        {
+            brush.Freeze();
+            return brush;
+        }
+
+        private static SolidColorBrush FreezeSolid(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
         }
 
         /// <summary>挂载尺寸与布局监听。事件只做重绘调度，不订阅按钮业务事件。</summary>
@@ -97,6 +155,9 @@ namespace NiceDockCad.Core.Services
         {
             if (plan == null) throw new ArgumentNullException(nameof(plan));
             _horizontalEnabled = plan.Is3DDesktop;
+
+            // 配色始终来自 plan（深浅模式 / 皮肤 / 自定义色），3D 激活时立即落到桌面与瓦片
+            ApplyPalette(plan.Desktop);
 
             // 场景层铺满整个外壳（抵消外壳 Padding），3D / 2D 的留白都由 plan 给出
             Thickness inset = plan.DockPadding;
@@ -141,9 +202,9 @@ namespace NiceDockCad.Core.Services
 
             if (!ReferenceEquals(_renderedPanel, panel))
             {
-                // 无感刷新换面板后，旧按钮和旧投影都已离屏；不要尝试恢复旧可视化树。
+                // 无感刷新换面板后，先还原旧面板按钮底板再释放记录；新面板按钮保持自身 2D 底板。
+                RestoreButtonChrome();
                 ClearShadows();
-                ClearChromeState();
                 ResetGeometryCache();
                 _renderedPanel = panel;
             }
@@ -233,7 +294,7 @@ namespace NiceDockCad.Core.Services
             }
 
             RenderShadows(panel);
-            HideButtonChrome(panel);
+            ApplyButtonChrome(panel);
         }
 
         private Panel? FindPanel()
@@ -373,7 +434,7 @@ namespace NiceDockCad.Core.Services
                     {
                         Fill = _shadowBrush,
                         IsHitTestVisible = false,
-                        Opacity = 0.78
+                        Opacity = _shadowOpacity
                     };
                     _sceneHost.Children.Add(shadow);
                     _shadows[element] = shadow;
@@ -419,33 +480,55 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 3D 桌面模式下去掉按钮自带的玻璃底板和描边，避免原 2D 图标卡片继续叠在桌面上。
+        /// 3D 桌面模式下让图标延续 2D 的圆角半透明底板（圆角来自按钮模板，这里只换配色）：
+        /// 瓦片底色 / 描边取自 <see cref="DesktopSurfacePalette"/>，随深浅模式与皮肤自适应
+        /// （深色底为白色半透明，浅色底为深色半透明），保证两种桌面上底板都清晰可见。
         /// 悬停层和选中环属于交互反馈，保留不动。
         /// </summary>
-        private void HideButtonChrome(Panel? panel)
+        private void ApplyButtonChrome(Panel? panel)
         {
             if (panel == null) return;
 
             foreach (var child in panel.Children)
             {
-                if (child is not FrameworkElement element || _chromeStates.ContainsKey(element))
+                if (child is not FrameworkElement element)
                     continue;
+
+                if (!_chromeStates.ContainsKey(element))
+                {
+                    if (element is Control existingControl)
+                    {
+                        _chromeStates[element] = new ButtonChromeState(
+                            existingControl.Background, existingControl.BorderBrush, existingControl.BorderThickness, true);
+                    }
+                    else if (element is Border existingBorder)
+                    {
+                        _chromeStates[element] = new ButtonChromeState(
+                            existingBorder.Background, existingBorder.BorderBrush, existingBorder.BorderThickness, false);
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
 
                 if (element is Control control)
                 {
-                    _chromeStates[element] = new ButtonChromeState(
-                        control.Background, control.BorderBrush, control.BorderThickness, true);
-                    control.Background = Brushes.Transparent;
-                    control.BorderBrush = Brushes.Transparent;
-                    control.BorderThickness = new Thickness(0);
+                    if (!ReferenceEquals(control.Background, _tileBackgroundBrush))
+                        control.Background = _tileBackgroundBrush;
+                    if (!ReferenceEquals(control.BorderBrush, _tileBorderBrush))
+                        control.BorderBrush = _tileBorderBrush;
+                    if (control.BorderThickness != new Thickness(1))
+                        control.BorderThickness = new Thickness(1);
                 }
                 else if (element is Border border)
                 {
-                    _chromeStates[element] = new ButtonChromeState(
-                        border.Background, border.BorderBrush, border.BorderThickness, false);
-                    border.Background = Brushes.Transparent;
-                    border.BorderBrush = Brushes.Transparent;
-                    border.BorderThickness = new Thickness(0);
+                    if (!ReferenceEquals(border.Background, _tileBackgroundBrush))
+                        border.Background = _tileBackgroundBrush;
+                    if (!ReferenceEquals(border.BorderBrush, _tileBorderBrush))
+                        border.BorderBrush = _tileBorderBrush;
+                    if (border.BorderThickness != new Thickness(1))
+                        border.BorderThickness = new Thickness(1);
                 }
             }
         }
@@ -473,8 +556,6 @@ namespace NiceDockCad.Core.Services
 
             _chromeStates.Clear();
         }
-
-        private void ClearChromeState() => _chromeStates.Clear();
 
         private void ResetGeometryCache() => _hasGeometryCache = false;
 

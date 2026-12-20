@@ -51,6 +51,7 @@ namespace NiceDockCad.Core.Services
             if (config == null) throw new ArgumentNullException(nameof(config));
 
             Color tint = SkinThemeManager.ResolveDockBase(config);
+            DesktopSurfacePalette desktop = DesktopSurfacePalette.Resolve(tint);
 
             // ── 3D 桌面：整窗透明，彻底停用 2D 表面 / 亚克力 / 旧光效 / 背景动画 ──
             if (Is3DDesktopActive(config))
@@ -59,6 +60,7 @@ namespace NiceDockCad.Core.Services
                 {
                     Surface = MainSurfaceKind.Transparent3D,
                     Tint = tint,
+                    Desktop = desktop,
                     Opacity = 0,
                     DockPadding = new Thickness(
                         DesktopHorizontalPadding, DesktopTopPadding,
@@ -80,6 +82,7 @@ namespace NiceDockCad.Core.Services
             {
                 Surface = acrylic ? MainSurfaceKind.Acrylic : MainSurfaceKind.Solid,
                 Tint = tint,
+                Desktop = desktop,
                 Opacity = opacity,
                 DockPadding = new Thickness(DefaultPadding),
                 DockBorderThickness = new Thickness(DefaultBorderThickness),

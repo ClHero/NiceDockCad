@@ -67,6 +67,12 @@ namespace NiceDockCad.Core.Services
         /// <summary>皮肤装饰底色（2D 玻璃着色 / 实色降级 / 亚克力 DWM 着色共用）。</summary>
         public required Color Tint { get; init; }
 
+        /// <summary>
+        /// 3D 桌面场景配色：由 <see cref="Tint"/> 经 <see cref="DesktopSurfacePalette.Resolve"/> 派生，
+        /// 保证深浅模式 / 皮肤 / 自定义色同样作用在 3D 桌面上。2D 模式下不消费，但始终填好终态。
+        /// </summary>
+        public required DesktopSurfacePalette Desktop { get; init; }
+
         /// <summary>界面不透明度（已钳制到 0..1）。3D 桌面不使用该值。</summary>
         public required double Opacity { get; init; }
 
