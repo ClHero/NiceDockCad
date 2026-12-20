@@ -85,7 +85,6 @@ namespace NiceDockCad
                 GlassBorder,
                 MainContainer,
                 DesktopSceneHost,
-                DesktopBackdrop,
                 DesktopFront,
                 DesktopSurface,
                 DesktopFarEdge,

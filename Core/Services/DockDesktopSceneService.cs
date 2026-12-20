@@ -8,31 +8,33 @@ using ConfigOrientation = NiceDockCad.Config.Orientation;
 namespace NiceDockCad.Core.Services
 {
     /// <summary>
-    /// 主停靠栏的伪 3D 桌面装饰层。
+    /// 主停靠栏的伪 3D 桌面：一块位于图标下方的透视桌面（梯形台面 + 前沿厚度 + 图标接触阴影）。
     /// <para>
-    /// 只负责绘制透视桌面、前沿厚度和图标接触阴影；不接管按钮布局、命中测试、拖拽或菜单。
-    /// 桌面几何根据主面板实际尺寸生成，避免固定图片在图标数量变化时拉伸失真。
+    /// 窗口其余区域保持完全透明，不再铺任何背景板；3D 开启时由 MainWindow 停用 2D 皮肤 / 亚克力 / 光效，
+    /// 与 2D 停靠栏互斥。本服务不接管按钮布局、命中测试、拖拽或菜单。
     /// </para>
     /// </summary>
     public sealed class DockDesktopSceneService
     {
         private const double DefaultPadding = 8;
         private const double DefaultBorderThickness = 1;
+
+        // 3D 模式下的窗口内边距：上留白放图标顶部呼吸区，下留白放桌面纵深与前沿厚度。
         private const double HorizontalPaddingX = 24;
-        // 上下留白近似相等：透视桌面的远边/近边分别贴近上下留白，
-        // 这样图标行中心会落在桌面区域的水平中线上，而不是挂在远边。
-        private const double TopPadding = 44;
-        private const double BottomPadding = 46;
-        private const double FarEdgeTopInset = 12;
-        private const double SideOverhang = 20;
-        private const double FarEdgeInset = 13;
+        private const double TopPadding = 8;
+        private const double BottomPadding = 48;
+
+        // 桌面远边落在图标高度 56% 处（与参考图一致：略低于图标中线），
+        // 图标底部正好落在桌面透视区域的垂直中线上。
+        private const double FarEdgeRatio = 0.56;
         private const double FrontHeight = 10;
-        private const double CornerRadius = 16;
+        private const double BottomGap = 6;
+        private const double FarEdgeInset = 14;   // 远边相对图标行左右外扩
+        private const double NearEdgeExtra = 24;  // 近边相对远边再外扩，形成近宽远窄的透视
 
         private readonly Border _surfaceBorder;
         private readonly FrameworkElement _iconHost;
         private readonly Canvas _sceneHost;
-        private readonly Path _backdropPath;
         private readonly Path _frontPath;
         private readonly Path _surfacePath;
         private readonly Path _farEdgePath;
@@ -66,7 +68,6 @@ namespace NiceDockCad.Core.Services
             Border surfaceBorder,
             FrameworkElement iconHost,
             Canvas sceneHost,
-            Path backdropPath,
             Path frontPath,
             Path surfacePath,
             Path farEdgePath,
@@ -75,7 +76,6 @@ namespace NiceDockCad.Core.Services
             _surfaceBorder = surfaceBorder ?? throw new ArgumentNullException(nameof(surfaceBorder));
             _iconHost = iconHost ?? throw new ArgumentNullException(nameof(iconHost));
             _sceneHost = sceneHost ?? throw new ArgumentNullException(nameof(sceneHost));
-            _backdropPath = backdropPath ?? throw new ArgumentNullException(nameof(backdropPath));
             _frontPath = frontPath ?? throw new ArgumentNullException(nameof(frontPath));
             _surfacePath = surfacePath ?? throw new ArgumentNullException(nameof(surfacePath));
             _farEdgePath = farEdgePath ?? throw new ArgumentNullException(nameof(farEdgePath));
@@ -95,7 +95,7 @@ namespace NiceDockCad.Core.Services
             };
         }
 
-        /// <summary>按最新配置切换桌面层，并立即把窗口内边距切换到对应状态。</summary>
+        /// <summary>按最新配置切换桌面层，并把窗口内边距切换到 3D / 2D 对应状态。</summary>
         public void Update(AppConfig config)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
@@ -109,6 +109,7 @@ namespace NiceDockCad.Core.Services
                     HorizontalPaddingX, TopPadding, HorizontalPaddingX, BottomPadding);
                 _sceneHost.Margin = new Thickness(
                     -HorizontalPaddingX, -TopPadding, -HorizontalPaddingX, -BottomPadding);
+                _sceneHost.Clip = null;
                 _sceneHost.Visibility = Visibility.Visible;
                 AlignPanelChildrenToBottom();
                 QueueRender();
@@ -163,16 +164,16 @@ namespace NiceDockCad.Core.Services
             double width = _sceneHost.ActualWidth;
             double height = _sceneHost.ActualHeight;
 
-            double farY = Math.Max(FarEdgeTopInset, icons.Top - (TopPadding - FarEdgeTopInset));
-            double nearY = Math.Max(icons.Bottom + 24, height - FrontHeight - 3);
-            double bottomY = Math.Min(height - 2, nearY + FrontHeight);
+            double farY = icons.Top + icons.Height * FarEdgeRatio;
+            double bottomY = height - BottomGap;
+            double nearY = bottomY - FrontHeight;
 
-            double farLeft = Clamp(icons.Left - FarEdgeInset, 2, width - 3);
-            double farRight = Clamp(icons.Right + FarEdgeInset, 3, width - 2);
-            double nearLeft = Clamp(icons.Left - SideOverhang, 1, width - 4);
-            double nearRight = Clamp(icons.Right + SideOverhang, 4, width - 1);
+            double farLeft = Math.Max(2, icons.Left - FarEdgeInset);
+            double farRight = Math.Min(width - 2, icons.Right + FarEdgeInset);
+            double nearLeft = Math.Max(1, farLeft - NearEdgeExtra);
+            double nearRight = Math.Min(width - 1, farRight + NearEdgeExtra);
 
-            if (farRight <= farLeft || nearRight <= nearLeft || nearY <= farY)
+            if (farRight <= farLeft || nearRight <= nearLeft || nearY <= farY + 8)
                 return;
 
             bool geometryChanged = !_hasGeometryCache ||
@@ -186,12 +187,10 @@ namespace NiceDockCad.Core.Services
                 !NearlyEqual(_lastNearLeft, nearLeft) ||
                 !NearlyEqual(_lastNearRight, nearRight);
 
-            // LayoutUpdated 会因悬停/动画等布局外因素频繁触发；几何未变时绝不能重新赋 Data，
-            // 否则 Shape 持续失效并反过来唤醒布局，形成开启 3D 后高占用/卡顿。
+            // LayoutUpdated 会因悬停/动画等布局外因素频繁触发；几何未变时绝不重新赋 Data，
+            // 否则 Shape 持续失效并反过来唤醒布局，形成高占用 / 卡顿。
             if (geometryChanged)
             {
-                _backdropPath.Data = CreateRectangleGeometry(0, 0, width, height);
-
                 _surfacePath.Data = CreatePolygonGeometry(
                     new Point(farLeft, farY),
                     new Point(farRight, farY),
@@ -206,9 +205,6 @@ namespace NiceDockCad.Core.Services
 
                 _farEdgePath.Data = CreateLineGeometry(farLeft, farY, farRight, farY);
                 _nearHighlightPath.Data = CreateLineGeometry(nearLeft, nearY + 0.5, nearRight, nearY + 0.5);
-
-                _sceneHost.Clip = new RectangleGeometry(
-                    new Rect(0, 0, width, height), CornerRadius, CornerRadius);
 
                 _lastWidth = width;
                 _lastHeight = height;
@@ -252,6 +248,35 @@ namespace NiceDockCad.Core.Services
             return _iconHost as Panel;
         }
 
+        /// <summary>
+        /// 取单个图标在场景坐标系里的布局矩形。只取布局偏移与 RenderSize，
+        /// 不含悬停放大等 RenderTransform，避免悬停时桌面几何来回抖动。
+        /// </summary>
+        private bool TryGetLayoutBounds(FrameworkElement element, out Rect bounds)
+        {
+            bounds = Rect.Empty;
+            if (element.ActualWidth <= 0 || element.ActualHeight <= 0)
+                return false;
+
+            try
+            {
+                // 父级面板的坐标换算 + 布局偏移：不含元素自身的 RenderTransform（悬停缩放）。
+                Vector offset = VisualTreeHelper.GetOffset(element);
+                Visual? parent = VisualTreeHelper.GetParent(element) as Visual;
+                Point origin = parent != null
+                    ? parent.TransformToVisual(_sceneHost).Transform(new Point(offset.X, offset.Y))
+                    : element.TransformToVisual(_sceneHost).Transform(new Point(0, 0));
+
+                bounds = new Rect(origin.X, origin.Y, element.RenderSize.Width, element.RenderSize.Height);
+                return bounds.Width > 0 && bounds.Height > 0;
+            }
+            catch (InvalidOperationException)
+            {
+                // 视觉树正在切换时 TransformToVisual 可能暂时不可用，下一帧 LayoutUpdated 会重试。
+                return false;
+            }
+        }
+
         private bool TryGetContentBounds(Panel? panel, out Rect bounds)
         {
             bounds = Rect.Empty;
@@ -262,20 +287,10 @@ namespace NiceDockCad.Core.Services
                 {
                     if (child is not FrameworkElement element ||
                         element.Visibility != Visibility.Visible ||
-                        element.ActualWidth <= 0 ||
-                        element.ActualHeight <= 0)
+                        !TryGetLayoutBounds(element, out var childBounds))
                         continue;
 
-                    try
-                    {
-                        var childBounds = element.TransformToVisual(_sceneHost)
-                            .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
-                        bounds = bounds.IsEmpty ? childBounds : Rect.Union(bounds, childBounds);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        // 视觉树正在切换时 TransformToVisual 可能暂时不可用，下一帧 LayoutUpdated 会重试。
-                    }
+                    bounds = bounds.IsEmpty ? childBounds : Rect.Union(bounds, childBounds);
                 }
 
                 if (!bounds.IsEmpty && bounds.Width > 0 && bounds.Height > 0)
@@ -333,8 +348,7 @@ namespace NiceDockCad.Core.Services
             {
                 if (child is not FrameworkElement element ||
                     element.Visibility != Visibility.Visible ||
-                    element.ActualWidth <= 0 ||
-                    element.ActualHeight <= 0)
+                    !TryGetLayoutBounds(element, out var itemBounds))
                     continue;
 
                 alive.Add(element);
@@ -345,21 +359,10 @@ namespace NiceDockCad.Core.Services
                     {
                         Fill = _shadowBrush,
                         IsHitTestVisible = false,
-                        Opacity = 0.82
+                        Opacity = 0.78
                     };
                     _sceneHost.Children.Add(shadow);
                     _shadows[element] = shadow;
-                }
-
-                Rect itemBounds;
-                try
-                {
-                    itemBounds = element.TransformToVisual(_sceneHost)
-                        .TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
-                }
-                catch (InvalidOperationException)
-                {
-                    continue;
                 }
 
                 if (_shadowBounds.TryGetValue(element, out var lastBounds) &&
@@ -371,13 +374,13 @@ namespace NiceDockCad.Core.Services
                     continue;
                 }
 
-                double shadowWidth = Math.Max(16, itemBounds.Width * 0.88);
+                double shadowWidth = Math.Max(18, itemBounds.Width * 0.90);
                 double shadowHeight = Clamp(itemBounds.Width * 0.24, 10, 18);
 
                 shadow.Width = shadowWidth;
                 shadow.Height = shadowHeight;
                 Canvas.SetLeft(shadow, itemBounds.Left + itemBounds.Width / 2 - shadowWidth / 2);
-                Canvas.SetTop(shadow, itemBounds.Bottom - shadowHeight * 0.35);
+                Canvas.SetTop(shadow, itemBounds.Bottom - shadowHeight * 0.42);
                 _shadowBounds[element] = itemBounds;
             }
 
@@ -402,7 +405,7 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
-        /// 3D 桌面模式下去掉按钮自带的玻璃底板和描边，避免“原 2D 图标卡片”继续叠在桌面上。
+        /// 3D 桌面模式下去掉按钮自带的玻璃底板和描边，避免原 2D 图标卡片继续叠在桌面上。
         /// 悬停层和选中环属于交互反馈，保留不动。
         /// </summary>
         private void HideButtonChrome(Panel? panel)
@@ -487,13 +490,6 @@ namespace NiceDockCad.Core.Services
             return geometry;
         }
 
-        private static Geometry CreateRectangleGeometry(double x, double y, double width, double height)
-        {
-            var geometry = new RectangleGeometry(new Rect(x, y, width, height));
-            geometry.Freeze();
-            return geometry;
-        }
-
         private static double Clamp(double value, double min, double max)
             => Math.Max(min, Math.Min(max, value));
 
@@ -506,8 +502,8 @@ namespace NiceDockCad.Core.Services
                 RadiusX = 0.5,
                 RadiusY = 0.5
             };
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xB8, 0x00, 0x00, 0x00), 0));
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x5C, 0x00, 0x00, 0x00), 0.58));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xC0, 0x00, 0x00, 0x00), 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x5A, 0x00, 0x00, 0x00), 0.58));
             brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 1));
             brush.Freeze();
             return brush;

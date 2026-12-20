@@ -128,21 +128,12 @@
             </Grid>
 
             <!-- 3D 桌面装饰层：Canvas 自身测量尺寸为 0，不会把动态几何反馈给 SizeToContent 窗口；
-                 不参与命中测试，几何与图标投影由 DockDesktopSceneService 生成。
-                 必须位于 AmbientHost 之上、MainContainer 之下，避免遮挡按钮输入。 -->
+                 不参与命中测试，只含透视桌面（梯形台面 + 前沿厚度），其余区域保持透明。
+                 几何与图标投影由 DockDesktopSceneService 生成，必须位于 MainContainer 之下。 -->
             <Canvas x:Name="DesktopSceneHost"
                     Margin="-8"
                     IsHitTestVisible="False"
                     Visibility="Collapsed">
-                <Path x:Name="DesktopBackdrop" IsHitTestVisible="False">
-                    <Path.Fill>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#2B211B" Offset="0"/>
-                            <GradientStop Color="#17100D" Offset="0.62"/>
-                            <GradientStop Color="#0E0907" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Path.Fill>
-                </Path>
                 <Path x:Name="DesktopFront" IsHitTestVisible="False">
                     <Path.Fill>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
