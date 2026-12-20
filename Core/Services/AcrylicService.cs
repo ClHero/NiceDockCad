@@ -285,6 +285,14 @@ namespace NiceDockCad.Core.Services
                 {
                     Marshal.FreeHGlobal(buffer);
                 }
+
+                // ★ 必须同时撤销 DWM 圆角偏好：2D 亚克力开启时 TryRoundCorners 把窗口设为
+                //   DWMWCP_ROUND，切回 3D 桌面（或关闭亚克力）时仅禁用 accent 不够——DWM 仍会
+                //   按圆角矩形给分层窗口留一圈外框（实测：启动即 3D 正常，设置里关→开 3D 后
+                //   多出一层圆角边框）。恢复 DWMWCP_DONOTROUND，让窗口完全透明、轮廓交给 WPF。
+                int cornerPreference = 1;   // DWMWCP_DONOTROUND
+                NativeMethods.DwmSetWindowAttribute(
+                    hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPreference, sizeof(int));
             }
             catch (Exception ex)
             {

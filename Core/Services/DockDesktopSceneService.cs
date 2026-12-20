@@ -27,7 +27,7 @@ namespace NiceDockCad.Core.Services
         // 桌面远边落在图标高度 56% 处（与参考图一致：略低于图标中线），
         // 图标底部正好落在桌面透视区域的垂直中线上。
         private const double FarEdgeRatio = 0.56;
-        private const double FrontHeight = 10;
+        private const double FrontHeight = 5;
         private const double BottomGap = 6;
         private const double FarEdgeInset = 14;   // 远边相对图标行左右外扩
         private const double NearEdgeExtra = 24;  // 近边相对远边再外扩，形成近宽远窄的透视
