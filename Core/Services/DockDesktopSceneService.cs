@@ -24,6 +24,12 @@ namespace NiceDockCad.Core.Services
         private const double FarEdgeInset = 14;   // 远边相对图标行左右外扩
         private const double NearEdgeExtra = 24;  // 近边相对远边再外扩，形成近宽远窄的透视
 
+        // 桌面圆角：远边两角、侧面拐角、前沿底边两角的切角量（沿边向内收的距离）。
+        private const double FarCornerTrim = 5;
+        private const double BendCornerTrim = 3;
+        private const double BottomCornerTrim = 6;
+        private const double NearHighlightInset = 4;   // 近边高光线两端避让圆角的收进量
+
         private readonly FrameworkElement _iconHost;
         private readonly Canvas _sceneHost;
         private readonly Path _frontPath;
@@ -177,20 +183,42 @@ namespace NiceDockCad.Core.Services
             // 否则 Shape 持续失效并反过来唤醒布局，形成高占用 / 卡顿。
             if (geometryChanged)
             {
-                _surfacePath.Data = CreatePolygonGeometry(
-                    new Point(farLeft, farY),
-                    new Point(farRight, farY),
-                    new Point(nearRight, nearY),
-                    new Point(nearLeft, nearY));
+                // 台面：远边两角 + 近边两角带圆弧的梯形
+                _surfacePath.Data = CreateRoundedPolygonGeometry(
+                    new[]
+                    {
+                        new Point(farLeft, farY),
+                        new Point(farRight, farY),
+                        new Point(nearRight, nearY),
+                        new Point(nearLeft, nearY)
+                    },
+                    new[] { FarCornerTrim, FarCornerTrim, BendCornerTrim, BendCornerTrim });
 
-                _frontPath.Data = CreatePolygonGeometry(
-                    new Point(nearLeft, nearY),
-                    new Point(nearRight, nearY),
-                    new Point(nearRight, bottomY),
-                    new Point(nearLeft, bottomY));
+                // 整块桌面的外轮廓（远边两角 → 侧面拐角 → 前沿底边两角）：
+                // 先铺一层完整圆角轮廓作前沿 / 侧边底色，台面再叠在上方。
+                // 这样圆角处不会露出背景缝，前沿与台面共用同一条外轮廓。
+                _frontPath.Data = CreateRoundedPolygonGeometry(
+                    new[]
+                    {
+                        new Point(farLeft, farY),
+                        new Point(farRight, farY),
+                        new Point(nearRight, nearY),
+                        new Point(nearRight, bottomY),
+                        new Point(nearLeft, bottomY),
+                        new Point(nearLeft, nearY)
+                    },
+                    new[]
+                    {
+                        FarCornerTrim, FarCornerTrim,
+                        BendCornerTrim, BottomCornerTrim, BottomCornerTrim, BendCornerTrim
+                    });
 
-                _farEdgePath.Data = CreateLineGeometry(farLeft, farY, farRight, farY);
-                _nearHighlightPath.Data = CreateLineGeometry(nearLeft, nearY + 0.5, nearRight, nearY + 0.5);
+                // 高光线两端各收进一点，贴着圆角内侧收尾，不戳出弧线
+                _farEdgePath.Data = CreateLineGeometry(
+                    farLeft + FarCornerTrim, farY, farRight - FarCornerTrim, farY);
+                _nearHighlightPath.Data = CreateLineGeometry(
+                    nearLeft + NearHighlightInset, nearY + 0.5,
+                    nearRight - NearHighlightInset, nearY + 0.5);
 
                 _lastWidth = width;
                 _lastHeight = height;
@@ -452,16 +480,51 @@ namespace NiceDockCad.Core.Services
 
         private static bool NearlyEqual(double a, double b) => Math.Abs(a - b) < 0.25;
 
-        private static Geometry CreatePolygonGeometry(params Point[] points)
+        /// <summary>
+        /// 生成带圆角的闭合多边形：每个顶点按 <paramref name="trims"/> 沿两条邻边向内收，
+        /// 用二次贝塞尔在切点之间做圆滑过渡。切角量会自动钳制到邻边长度的一半，避免短边自交。
+        /// </summary>
+        private static Geometry CreateRoundedPolygonGeometry(IReadOnlyList<Point> vertices, IReadOnlyList<double> trims)
         {
+            int count = vertices.Count;
+            var entry = new Point[count];
+            var exit = new Point[count];
+
+            for (int i = 0; i < count; i++)
+            {
+                Point v = vertices[i];
+                Vector toPrev = vertices[(i - 1 + count) % count] - v;
+                Vector toNext = vertices[(i + 1) % count] - v;
+                double lenPrev = toPrev.Length;
+                double lenNext = toNext.Length;
+                double trim = Math.Min(Math.Max(0, trims[i]), Math.Min(lenPrev, lenNext) / 2);
+
+                if (trim <= 0.01 || lenPrev < 1e-6 || lenNext < 1e-6)
+                {
+                    entry[i] = v;
+                    exit[i] = v;
+                    continue;
+                }
+
+                toPrev.Normalize();
+                toNext.Normalize();
+                entry[i] = v + toPrev * trim;
+                exit[i] = v + toNext * trim;
+            }
+
             var figure = new PathFigure
             {
-                StartPoint = points[0],
+                StartPoint = entry[0],
                 IsClosed = true
             };
 
-            for (int i = 1; i < points.Length; i++)
-                figure.Segments.Add(new LineSegment(points[i], true));
+            for (int i = 0; i < count; i++)
+            {
+                if (entry[i] != exit[i])
+                    figure.Segments.Add(new QuadraticBezierSegment(vertices[i], exit[i], true));
+                if (i < count - 1)
+                    figure.Segments.Add(new LineSegment(entry[i + 1], true));
+            }
 
             var geometry = new PathGeometry();
             geometry.Figures.Add(figure);

@@ -1009,7 +1009,7 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ContentControl">
-                    <Grid SnapsToDevicePixels="True" Margin="{TemplateBinding Padding}">
+                    <Grid x:Name="Root" SnapsToDevicePixels="True" Margin="{TemplateBinding Padding}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="28"/>
                             <ColumnDefinition Width="*"/>
@@ -1052,6 +1052,11 @@
                                           SnapsToDevicePixels="True"/>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <!-- 整行禁用时（如 3D 桌面下不生效的 2D 专属设置）整体变灰，
+                             含图标 / 标题 / 说明 / 右侧控件；子控件同时继承 IsEnabled=False 不可交互 -->
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.42"/>
+                        </Trigger>
                         <!-- 说明为空 → 折叠，避免留下一段空白行高 -->
                         <DataTrigger Binding="{Binding Path=(nd:SettingRow.Description), RelativeSource={RelativeSource TemplatedParent}}"
                                      Value="">

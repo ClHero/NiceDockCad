@@ -326,7 +326,6 @@ namespace NiceDockCad.Dialogs
                 SetAnimationKindRadio(_config.ActiveDockAnimation);
                 SetFrameRateRadio(_config.AnimationFrameRate);
                 SetRunModeRadio(_config.RunMode);
-                UpdateAnimationSubControls();
                 UpdateRunModeHint();
 
                 // 全局热键：按钮初始显示当前组合
@@ -347,20 +346,13 @@ namespace NiceDockCad.Dialogs
                 ThemeSystemRadio.IsChecked = !skinMode && _config.CurrentTheme == AppTheme.System;
                 UpdateThemeModeHint();
 
-                // 亚克力：说明文字只在系统不支持时出现（正常情况一行勾选框，不占空间）
+                // 亚克力勾选状态；可用性 / 变灰与提示文字由 UpdateSurfaceSettingAvailability 统一处理
                 AcrylicCheck.IsChecked = _config.AcrylicEnabled;
-                AcrylicCheck.IsEnabled = AcrylicService.IsSupported;
-                if (!AcrylicService.IsSupported)
-                {
-                    AcrylicHint.Text = $"{AcrylicService.SupportSummary}。已自动退回实色背景。";
-                    AcrylicHint.Visibility = Visibility.Visible;
-                }
-                else
-                {
-                    AcrylicHint.Visibility = Visibility.Collapsed;
-                }
 
                 Desktop3DCheck.IsChecked = _config.Enable3DDesktop;
+                // 3D 桌面下 2D 主界面专属设置（背景光效 / 亚克力 / 主界面不透明度）变灰禁用，
+                // 其余仍生效的设置保持可用（规则见 MainSurfaceResolver.ResolveSettingAvailability）
+                UpdateSurfaceSettingAvailability();
 
                 // 多显示器
                 MultiMonitorCheck.IsChecked = _config.MultiMonitorEnabled;
@@ -490,7 +482,7 @@ namespace NiceDockCad.Dialogs
             if (_suppressEvents) return;
             _config.EnableAnimations = value;
             MarkCustomMode();
-            UpdateAnimationSubControls();
+            UpdateSurfaceSettingAvailability();
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"主界面背景动画：{(value ? "开" : "关")}");
         }
@@ -532,7 +524,7 @@ namespace NiceDockCad.Dialogs
                 _applyingMode = false;
             }
 
-            UpdateAnimationSubControls();
+            UpdateSurfaceSettingAvailability();
             UpdateRunModeHint();
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"运行模式：{RunModeText(mode)}");
@@ -624,10 +616,53 @@ namespace NiceDockCad.Dialogs
             }
         }
 
-        /// <summary>总开关关闭时禁用互斥单选组，避免"选了却没效果"的错觉。</summary>
-        private void UpdateAnimationSubControls()
+        /// <summary>
+        /// 刷新外观设置的可用性（设置界面变灰联动）。
+        /// <para>
+        /// ★ 规则唯一来源是 <see cref="MainSurfaceResolver.ResolveSettingAvailability"/>：
+        /// 3D 桌面开关打开后，只作用于 2D 主界面的项（启用主界面背景动画 + 5 种背景光效、
+        /// 亚克力毛玻璃、主界面背景不透明度）不生效 → 整行变灰不可点；
+        /// 仍然生效的项（弹出页面背景不透明度、皮肤 / 深浅模式、自定义主题背景色、
+        /// 基本动画、动画帧率）保持可调，切换 3D 后改动继续立即生效。
+        /// </para>
+        /// </summary>
+        private void UpdateSurfaceSettingAvailability()
         {
-            AnimationKindPanel.IsEnabled = AnimationsCheck.IsChecked == true;
+            MainSurfaceSettingAvailability availability =
+                MainSurfaceResolver.ResolveSettingAvailability(_config, AcrylicService.IsSupported);
+            bool is3D = _config.Enable3DDesktop;
+
+            // ① 背景光效（2D 主界面专属）：3D 桌面下全部停用 → 整行 + 5 种互斥单选都变灰
+            AnimationsRow.IsEnabled = availability.BackgroundAnimation;
+            AnimationKindPanel.IsEnabled = availability.BackgroundAnimation && AnimationsCheck.IsChecked == true;
+
+            // ② 亚克力毛玻璃（2D 主界面专属；系统不支持时同样变灰）
+            AcrylicRow.IsEnabled = availability.Acrylic;
+            AcrylicCheck.IsEnabled = AcrylicService.IsSupported;
+            if (!availability.Acrylic)
+            {
+                AcrylicHint.Text = is3D
+                    ? "3D 桌面模式下不适用（3D 桌面不使用亚克力毛玻璃），关闭 3D 桌面后恢复。"
+                    : $"{AcrylicService.SupportSummary}。已自动退回实色背景。";
+                AcrylicHint.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                AcrylicHint.Visibility = Visibility.Collapsed;
+            }
+
+            // ③ 主界面背景不透明度（3D 桌面为固定桌面底色，无透明度可调）
+            MainOpacityRow.IsEnabled = availability.MainOpacity;
+
+            // 其余（弹出页不透明度 / 皮肤 / 深浅模式 / 自定义色 / 基本动画 / 帧率）保持可用，
+            // 与 availability 对应字段无关，故意不做禁用。
+
+            // 变灰行补一句悬浮说明，避免用户以为坏了
+            string? hint = is3D ? "3D 桌面模式下不适用，关闭 3D 桌面后可用。" : null;
+            AnimationsRow.ToolTip = hint;
+            AnimationKindPanel.ToolTip = hint;
+            AcrylicRow.ToolTip = hint;
+            MainOpacityRow.ToolTip = hint;
         }
 
         private void SetMultiMonitor(bool value)
@@ -1019,6 +1054,8 @@ namespace NiceDockCad.Dialogs
             if (_config.Enable3DDesktop == enabled) return;
 
             _config.Enable3DDesktop = enabled;
+            // 开关切换立即联动变灰 / 恢复（2D 专属项变灰，其它可应用项继续可用）
+            UpdateSurfaceSettingAvailability();
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"3D桌面效果：{(enabled ? "开" : "关")}");
         }

@@ -215,6 +215,71 @@ namespace NiceDockCad.Tests
             }
         }
 
+        // ───────────────────────── 设置可用性 ─────────────────────────
+
+        [Fact]
+        public void SettingAvailability_3DDesktop_GreysOutOnlyMainDockSurfaceSettings()
+        {
+            var config = MakeConfig(enable3D: true, acrylicEnabled: true, enableAnimations: true);
+
+            var a = MainSurfaceResolver.ResolveSettingAvailability(config, acrylicSupported: true);
+
+            // 2D 主界面专属项：3D 下不生效 → 禁用变灰
+            Assert.False(a.BackgroundAnimation);
+            Assert.False(a.Acrylic);
+            Assert.False(a.MainOpacity);
+            // 仍然生效的项：保持可用
+            Assert.True(a.PopupOpacity);
+            Assert.True(a.SkinAndTheme);
+            Assert.True(a.BasicAnimations);
+            Assert.True(a.FrameRate);
+        }
+
+        [Fact]
+        public void SettingAvailability_2D_AllApplicableExceptUnsupportedAcrylic()
+        {
+            var config = MakeConfig(enable3D: false);
+
+            var supported = MainSurfaceResolver.ResolveSettingAvailability(config, acrylicSupported: true);
+            Assert.True(supported.BackgroundAnimation);
+            Assert.True(supported.Acrylic);
+            Assert.True(supported.MainOpacity);
+            Assert.True(supported.PopupOpacity);
+            Assert.True(supported.SkinAndTheme);
+            Assert.True(supported.BasicAnimations);
+            Assert.True(supported.FrameRate);
+
+            var unsupported = MainSurfaceResolver.ResolveSettingAvailability(config, acrylicSupported: false);
+            Assert.False(unsupported.Acrylic);          // 系统不支持：亚克力项同样变灰
+            Assert.True(unsupported.BackgroundAnimation);
+            Assert.True(unsupported.MainOpacity);
+        }
+
+        [Fact]
+        public void SettingAvailability_IsMonotonic_3DNeverEnablesWhat2DDisables()
+        {
+            foreach (bool acrylicEnabled in new[] { false, true })
+            foreach (bool supported in new[] { false, true })
+            foreach (var orientation in new[] { ConfigOrientation.Horizontal, ConfigOrientation.Vertical })
+            {
+                var config2D = MakeConfig(enable3D: false, orientation: orientation, acrylicEnabled: acrylicEnabled);
+                var config3D = MakeConfig(enable3D: true, orientation: orientation, acrylicEnabled: acrylicEnabled);
+
+                var a2D = MainSurfaceResolver.ResolveSettingAvailability(config2D, supported);
+                var a3D = MainSurfaceResolver.ResolveSettingAvailability(config3D, supported);
+
+                // 3D 只能让「2D 主界面专属」的三项失效，其余可用性不受影响
+                Assert.Equal(a2D.PopupOpacity, a3D.PopupOpacity);
+                Assert.Equal(a2D.SkinAndTheme, a3D.SkinAndTheme);
+                Assert.Equal(a2D.BasicAnimations, a3D.BasicAnimations);
+                Assert.Equal(a2D.FrameRate, a3D.FrameRate);
+                Assert.False(a3D.BackgroundAnimation);
+                Assert.False(a3D.Acrylic);
+                Assert.False(a3D.MainOpacity);
+                Assert.True(a2D.BackgroundAnimation);
+            }
+        }
+
         // ───────────────────────── Applier ─────────────────────────
 
         /// <summary>假目标：只记录调用顺序与最终状态，不碰任何真实窗口。</summary>

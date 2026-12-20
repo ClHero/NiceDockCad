@@ -32,8 +32,8 @@ namespace NiceDockCad.Core.Services
         /// <summary>3D 模式下外壳顶部留白：图标顶部呼吸区。</summary>
         public const double DesktopTopPadding = 8;
 
-        /// <summary>3D 模式下外壳底部留白：桌面纵深 + 前沿厚度 + 底部间隙。</summary>
-        public const double DesktopBottomPadding = 48;
+        /// <summary>3D 模式下外壳底部留白：图标下方桌面纵深（约 23px）+ 前沿厚度 + 底部间隙。</summary>
+        public const double DesktopBottomPadding = 34;
 
         /// <summary>3D 桌面是否激活：开关开启且为横排（竖排停靠栏没有“桌面”可站）。</summary>
         public static bool Is3DDesktopActive(AppConfig config)
@@ -88,5 +88,55 @@ namespace NiceDockCad.Core.Services
                 BackgroundAnimation = config.EnableAnimations ? config.ActiveDockAnimation : null
             };
         }
+
+        /// <summary>
+        /// 外观相关设置在「当前模式下」是否可用（设置界面据此变灰禁用）。
+        /// <para>
+        /// ★ 判定与 <see cref="Resolve"/> 同源：3D 桌面开关打开后，凡是只作用于 2D 主界面的
+        ///   项（背景光效、亚克力毛玻璃、主界面背景不透明度）在 3D 下不生效 → 变灰；
+        ///   仍然生效的项（弹出页不透明度、皮肤 / 深浅模式、自定义色、基本动画、帧率）保持可调。
+        /// </para>
+        /// </summary>
+        /// <param name="config">当前配置（设置对话框传入草稿即可即时联动）。</param>
+        /// <param name="acrylicSupported">系统是否支持亚克力（不支持时亚克力项同样变灰）。</param>
+        public static MainSurfaceSettingAvailability ResolveSettingAvailability(AppConfig config, bool acrylicSupported)
+        {
+            if (config == null) throw new ArgumentNullException(nameof(config));
+
+            // 以「3D 开关是否打开」为准：开关一开，2D 专属项就变灰（竖排暂停时规则也保持一致，不来回跳）
+            if (config.Enable3DDesktop)
+            {
+                return new MainSurfaceSettingAvailability(
+                    BackgroundAnimation: false,
+                    Acrylic: false,
+                    MainOpacity: false,
+                    PopupOpacity: true,
+                    SkinAndTheme: true,
+                    BasicAnimations: true,
+                    FrameRate: true);
+            }
+
+            return new MainSurfaceSettingAvailability(
+                BackgroundAnimation: true,
+                Acrylic: acrylicSupported,
+                MainOpacity: true,
+                PopupOpacity: true,
+                SkinAndTheme: true,
+                BasicAnimations: true,
+                FrameRate: true);
+        }
     }
+
+    /// <summary>
+    /// 皮肤 / 动画设置项在当前外观模式下的可用性（用于设置界面变灰）。
+    /// 字段与设置界面的控件组一一对应，由 <see cref="MainSurfaceResolver.ResolveSettingAvailability"/> 纯计算得出。
+    /// </summary>
+    public readonly record struct MainSurfaceSettingAvailability(
+        bool BackgroundAnimation,
+        bool Acrylic,
+        bool MainOpacity,
+        bool PopupOpacity,
+        bool SkinAndTheme,
+        bool BasicAnimations,
+        bool FrameRate);
 }

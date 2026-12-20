@@ -344,7 +344,7 @@
 
                     <Border Style="{StaticResource ND.SettingCard}">
                         <StackPanel>
-                            <ContentControl Style="{StaticResource ND.SettingRow}"
+                            <ContentControl x:Name="AnimationsRow" Style="{StaticResource ND.SettingRow}"
                                             nd:SettingRow.Icon="&#xE9D7;"
                                             nd:SettingRow.Title="启用主界面背景动画"
                                             nd:SettingRow.Description="只控制背景光效；入场、切换、悬停等由下方「基本动画」单独控制。">
@@ -521,7 +521,7 @@
                     <!-- 卡 2：亚克力效果（仅在不支持时显示说明） -->
                     <Border Style="{StaticResource ND.SettingCard}">
                         <StackPanel>
-                            <ContentControl Style="{StaticResource ND.SettingRow}"
+                            <ContentControl x:Name="AcrylicRow" Style="{StaticResource ND.SettingRow}"
                                             nd:SettingRow.Icon="&#xE81E;"
                                             nd:SettingRow.Title="亚克力毛玻璃"
                                             nd:SettingRow.Description="实时背景模糊；系统不支持时自动退回实色背景。">
@@ -547,7 +547,7 @@
                     <!-- 卡 3：透明度设置 -->
                     <Border Style="{StaticResource ND.SettingCard}">
                         <StackPanel>
-                            <ContentControl Style="{StaticResource ND.SettingRow}"
+                            <ContentControl x:Name="MainOpacityRow" Style="{StaticResource ND.SettingRow}"
                                             nd:SettingRow.Icon="&#xE7F0;"
                                             nd:SettingRow.Title="主界面背景不透明度"
                                             nd:SettingRow.Description="拖动即时预览。">
