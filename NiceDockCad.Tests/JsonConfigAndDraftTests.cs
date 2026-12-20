@@ -82,12 +82,18 @@ namespace NiceDockCad.Tests
                 CurrentLayoutMode = LayoutMode.Right,
                 IsLocked = true
             };
-            var snapshot = new AppConfig { PopupOpacity = 0.33, AlwaysOnTop = false };
+            var snapshot = new AppConfig
+            {
+                PopupOpacity = 0.33,
+                AlwaysOnTop = false,
+                Enable3DDesktop = true
+            };
 
             live.ApplySettingsFrom(snapshot);
 
             Assert.Equal(0.33, live.PopupOpacity, 6);
             Assert.False(live.AlwaysOnTop);
+            Assert.True(live.Enable3DDesktop);
             // 「取消」只允许回滚设置项，页面顺序 / 窗口位置 / 布局 / 锁定状态不得被退回
             Assert.Equal(new[] { "p1", "p2" }, live.PagesOrder);
             Assert.Equal(321, live.WindowLeft);

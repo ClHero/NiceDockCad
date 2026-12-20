@@ -44,6 +44,8 @@ namespace NiceDockCad
         private readonly DockEntranceAnimationService _entranceService = new();
         /// <summary>显隐滑入滑出：只动 GlassBorder 变换，不改窗口持久化坐标（基本效果，恒开）。</summary>
         private readonly DockVisibilityAnimationService _visibilityService = new();
+        /// <summary>可选的伪 3D 桌面背景与图标投影层。</summary>
+        private DockDesktopSceneService? _desktopScene;
 
         /// <summary>
         /// 光标探针：每 400ms 用屏幕坐标判断指针是否还在 dock / 图标页范围内。
@@ -78,6 +80,16 @@ namespace NiceDockCad
         public MainWindow()
         {
             InitializeComponent();
+
+            _desktopScene = new DockDesktopSceneService(
+                GlassBorder,
+                CurrentContainer,
+                DesktopSceneHost,
+                DesktopFront,
+                DesktopSurface,
+                DesktopFarEdge,
+                DesktopNearHighlight);
+            _desktopScene.Attach();
 
             // 初始化基础服务
             _configService = new JsonConfigService();
@@ -538,6 +550,7 @@ namespace NiceDockCad
                 await _logoService.InitializeAsync();
                 Debug.WriteLine("LogoService初始化完成，开始渲染界面");
                 await RenderToContainer(CurrentContainer);
+                _desktopScene?.QueueRender();
                 ErrorPresenter.ShowIfHasErrors();
 
                 // UI渲染完成后执行定位和菜单绑定
@@ -590,6 +603,9 @@ namespace NiceDockCad
             // ③ 置顶开关（#18）：由配置驱动，取代 XAML 里写死且改不了的 Topmost="True"。
             //    放在统一外观入口，启动、设置变更、跟随系统切换三条路径都会覆盖到。
             Topmost = _appConfig.AlwaysOnTop;
+
+            // 3D 桌面装饰层只改自身内边距与装饰元素，不参与皮肤画刷派生。
+            _desktopScene?.Update(_appConfig);
 
             if (rebuildContextMenu)
             {
@@ -738,6 +754,7 @@ namespace NiceDockCad
                 _appConfig.CurrentLayoutMode = newMode;
                 _appConfig.IconOrientation = newOrientation;
                 _appConfig.IconPagePlacement = newPlacement;
+                _desktopScene?.Update(_appConfig);
 
                 // 手动拖拽结束时执行边缘吸附（仅拖拽时触发，增删按钮等操作不吸附）
                 _positionService.SnapToEdgeIfNeeded(this, newMode, screen, _monitorService, _appConfig.MultiMonitorEnabled);
@@ -783,6 +800,7 @@ namespace NiceDockCad
                     _isLayoutUpdating = true;
                     await RefreshMainContainerSeamlessAsync();
                     _isLayoutUpdating = false;
+                    _desktopScene?.QueueRender();
 
                     // 重排后位置由锚点还原，与上面那条日志的坐标不同，单独记录便于排查漂移问题
                     _appConfig.WindowLeft = Left;

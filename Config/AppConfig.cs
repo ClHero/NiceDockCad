@@ -161,6 +161,12 @@ namespace NiceDockCad.Config
         public bool AcrylicEnabled { get; set; } = true;
 
         /// <summary>
+        /// 是否启用主界面 3D 桌面装饰（默认关闭）。
+        /// 仅在横向排列时显示透视桌面与图标接触阴影；纵向停靠时自动暂时停用。
+        /// </summary>
+        public bool Enable3DDesktop { get; set; }
+
+        /// <summary>
         /// 主界面是否始终置顶（默认 true，与历史行为一致）。
         /// <para>#18：原为 MainWindow.xaml 里写死的 <c>Topmost="True"</c>，用户无法关闭。
         /// 关闭后退化为普通窗口，会被其它应用遮挡，但仍可通过托盘菜单 / 全局热键唤出。</para>
@@ -259,6 +265,7 @@ namespace NiceDockCad.Config
             MainWindowOpacity = source.MainWindowOpacity;
             PopupOpacity = source.PopupOpacity;
             AcrylicEnabled = source.AcrylicEnabled;
+            Enable3DDesktop = source.Enable3DDesktop;
             MultiMonitorEnabled = source.MultiMonitorEnabled;
             PreferredScreenDeviceName = source.PreferredScreenDeviceName;
             AlwaysOnTop = source.AlwaysOnTop;

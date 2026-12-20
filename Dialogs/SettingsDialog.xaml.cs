@@ -360,6 +360,8 @@ namespace NiceDockCad.Dialogs
                     AcrylicHint.Visibility = Visibility.Collapsed;
                 }
 
+                Desktop3DCheck.IsChecked = _config.Enable3DDesktop;
+
                 // 多显示器
                 MultiMonitorCheck.IsChecked = _config.MultiMonitorEnabled;
                 _suppressScreenChange = true;
@@ -403,6 +405,9 @@ namespace NiceDockCad.Dialogs
 
             AcrylicCheck.Checked += (_, _) => SaveAcrylic(true);
             AcrylicCheck.Unchecked += (_, _) => SaveAcrylic(false);
+
+            Desktop3DCheck.Checked += (_, _) => SetDesktop3D(true);
+            Desktop3DCheck.Unchecked += (_, _) => SetDesktop3D(false);
 
             Scale1.Checked += (_, _) => SaveScale(1.0);
             Scale15.Checked += (_, _) => SaveScale(1.5);
@@ -1005,6 +1010,17 @@ namespace NiceDockCad.Dialogs
             MarkCustomMode();
             SaveAndNotify();
             _logger.Action(LogCategory.Settings, $"亚克力毛玻璃：{(enabled ? "开" : "关")}");
+        }
+
+        /// <summary>保存 3D 桌面开关并通知主界面立即刷新。</summary>
+        private void SetDesktop3D(bool enabled)
+        {
+            if (_suppressEvents) return;
+            if (_config.Enable3DDesktop == enabled) return;
+
+            _config.Enable3DDesktop = enabled;
+            SaveAndNotify();
+            _logger.Action(LogCategory.Settings, $"3D桌面效果：{(enabled ? "开" : "关")}");
         }
 
         /// <summary>

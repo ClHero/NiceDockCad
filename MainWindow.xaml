@@ -127,6 +127,44 @@
                 <Canvas x:Name="StardustCanvas" Visibility="Collapsed"/>
             </Grid>
 
+            <!-- 3D 桌面装饰层：Canvas 自身测量尺寸为 0，不会把动态几何反馈给 SizeToContent 窗口；
+                 不参与命中测试，几何与图标投影由 DockDesktopSceneService 生成。
+                 必须位于 AmbientHost 之上、MainContainer 之下，避免遮挡按钮输入。 -->
+            <Canvas x:Name="DesktopSceneHost"
+                    Margin="-8"
+                    IsHitTestVisible="False"
+                    Visibility="Collapsed">
+                <Path x:Name="DesktopFront" IsHitTestVisible="False">
+                    <Path.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#241A15" Offset="0"/>
+                            <GradientStop Color="#0F0A08" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Path.Fill>
+                </Path>
+                <Path x:Name="DesktopSurface" IsHitTestVisible="False">
+                    <Path.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#4B3C31" Offset="0"/>
+                            <GradientStop Color="#2A211B" Offset="0.58"/>
+                            <GradientStop Color="#1B1411" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Path.Fill>
+                </Path>
+                <Path x:Name="DesktopFarEdge"
+                      IsHitTestVisible="False"
+                      Stroke="#0B0807"
+                      StrokeThickness="1.4"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"/>
+                <Path x:Name="DesktopNearHighlight"
+                      IsHitTestVisible="False"
+                      Stroke="#478A715F"
+                      StrokeThickness="1"
+                      StrokeStartLineCap="Round"
+                      StrokeEndLineCap="Round"/>
+            </Canvas>
+
             <Grid x:Name="MainContainer" HorizontalAlignment="Left" VerticalAlignment="Top">
                 <Decorator x:Name="CurrentContainer" 
                            HorizontalAlignment="Left" 
