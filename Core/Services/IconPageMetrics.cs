@@ -287,6 +287,31 @@ namespace NiceDockCad.Core.Services
         /// 用户若把后缀又敲了一遍，只保留一次。其它类型：输入即所得（带不带后缀由用户决定）。</para>
         /// <para>纯字符串规则，不碰磁盘 / COM，供单测覆盖。</para>
         /// </summary>
+        /// <summary>
+        /// 根据图标当前显示名判断「系统是否隐藏了扩展名」：.lnk/.url/.exe 等 Shell 显示名不含后缀，
+        /// 重命名时必须只改主名并自动补回后缀；.txt/.webp 等显示名带后缀，用户可自行决定后缀。
+        /// </summary>
+        public static bool IsExtensionHidden(string? displayName, string? originalExtension)
+        {
+            if (string.IsNullOrEmpty(originalExtension)) return false;
+            if (string.IsNullOrEmpty(displayName)) return true;
+            return !displayName.EndsWith(originalExtension, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// 重命名时是否隐藏并保护原后缀：Shell 标签已隐藏后缀的类型，以及 .lnk/.url/.exe 这三种
+        /// 始终保护（避免用户全选输入时把快捷方式 / 网址文件变成无后缀普通文件）。
+        /// </summary>
+        public static bool ShouldHideRenameExtension(string? displayName, string? originalExtension)
+        {
+            if (string.IsNullOrEmpty(originalExtension)) return false;
+            if (originalExtension.Equals(".lnk", StringComparison.OrdinalIgnoreCase)
+                || originalExtension.Equals(".url", StringComparison.OrdinalIgnoreCase)
+                || originalExtension.Equals(".exe", StringComparison.OrdinalIgnoreCase))
+                return true;
+            return IsExtensionHidden(displayName, originalExtension);
+        }
+
         public static (string FileName, string DisplayName) BuildRenameName(
             string rawInput, string originalExtension, bool hideExtension)
         {

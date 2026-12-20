@@ -88,6 +88,7 @@ namespace NiceDockCad.UI
             if (_selectedIcon == icons[index]) _selectedIcon = null;
             if (_cutIcon == icons[index]) _cutIcon = null;
             icons.RemoveAt(index);
+            _dataRevision++;
 
             ReindexIcons(icons);
             if (IsOpen) RenderIcons(icons);
@@ -106,6 +107,9 @@ namespace NiceDockCad.UI
             if (pageId.Length == 0 || string.IsNullOrEmpty(oldPath)
                 || !_iconData.TryGetValue(pageId, out var icons)) return;
 
+            // 宿主正在提交自己的重命名：由 CommitRename 统一更新内存与界面，不重复处理
+            if (_isCommittingRename) return;
+
             // 宿主已同步：新路径已存在，无需重复处理
             if (icons.Exists(i => string.Equals(i.FilePath, newPath, StringComparison.OrdinalIgnoreCase)))
                 return;
@@ -123,8 +127,10 @@ namespace NiceDockCad.UI
             //   否则下面 RenderIcons 用新键查不到槽位，图标会被重新分配到别的格子。
             Config.IconLayoutStore.RenameKey(pageId, oldPath, newPath);
 
+            bool oldWasLnk = string.Equals(Path.GetExtension(oldPath), ".lnk", StringComparison.OrdinalIgnoreCase);
             icon.FilePath = newPath;
-            icon.ExePath = newPath;
+            // 快捷方式的 ExePath 保存的是目标程序，不能跟着 .lnk 文件名走
+            if (!oldWasLnk) icon.ExePath = newPath;
             icon.Name = Path.GetFileNameWithoutExtension(newPath);
 
             IntPtr shellItem = ShellItemService.Instance.CreateShellItem(newPath);
@@ -144,6 +150,7 @@ namespace NiceDockCad.UI
 
             icons.Sort((a, b) => string.Compare(a.SortKey, b.SortKey, StringComparison.OrdinalIgnoreCase));
             ReindexIcons(icons);
+            _dataRevision++;
             if (IsOpen) RenderIcons(icons);
             SaveLayout();
             _ = SaveIconCacheAsync(icons);

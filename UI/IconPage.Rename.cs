@@ -34,6 +34,9 @@ namespace NiceDockCad.UI
         /// <summary>当前正在编辑的 TextBox（重命名时非 null）</summary>
         private TextBox? _renameBox;
 
+        /// <summary>宿主正在提交重命名：期间文件夹监听事件不重复改列表。</summary>
+        private bool _isCommittingRename;
+
         /// <summary>
         /// 选中/编辑时，承载图标网格的 ScrollViewer 原高度。
         /// 选中图标框需要加高以完整显示多行文件名时临时调高 ScrollViewer，
@@ -189,17 +192,18 @@ namespace NiceDockCad.UI
             if (panel.Children.Count < 2 || panel.Children[1] is not TextBlock label) return;
 
             bool isDirectory = Directory.Exists(icon.FilePath);
-            bool isLnk = string.Equals(Path.GetExtension(icon.FilePath), ".lnk", StringComparison.OrdinalIgnoreCase);
-            bool isExe = string.Equals(Path.GetExtension(icon.FilePath), ".exe", StringComparison.OrdinalIgnoreCase);
+            string originalExt = isDirectory ? string.Empty : (Path.GetExtension(icon.FilePath) ?? string.Empty);
 
-            // ★ .lnk / .exe：隐藏后缀，编辑框只显示主名；提交时自动补回原后缀（不改变文件类型）
-            //    其他类型：编辑框显示完整文件名（含原后缀），由用户输入决定是否保留 / 修改后缀
-            bool hideExtension = isLnk || isExe;
+            // ★ 后缀是否隐藏由「当前标签是否带后缀」决定（.lnk / .url / .exe 等都一致）：
+            //    隐藏后缀时编辑框只显示主名，提交时自动补回原后缀，不改变文件类型；
+            //    标签本身带后缀的类型则显示完整文件名，由用户输入决定是否保留 / 修改后缀。
+            bool hideExtension = !isDirectory
+                && IconPageMetrics.ShouldHideRenameExtension(icon.Name, originalExt);
             string initialText = hideExtension
                 ? Path.GetFileNameWithoutExtension(icon.FilePath ?? icon.Name)
                 : Path.GetFileName(icon.FilePath ?? icon.Name);
 
-            // 选中范围：.lnk/.exe 与文件夹全选主名/全名；其他文件只选「点之前」的主名（保护后缀）
+            // 选中范围：隐藏后缀与文件夹全选；显式带后缀的文件只选「最后一个点之前」的主名（保护后缀）
             int selectLen = initialText.Length;
             if (!hideExtension && !isDirectory)
             {
@@ -327,15 +331,27 @@ namespace NiceDockCad.UI
                 return;
             }
 
+            string oldPath = icon.FilePath ?? string.Empty;
+            bool moved = false;
             try
             {
-                string oldPath = icon.FilePath!;
-                string originalExt = Path.GetExtension(oldPath) ?? string.Empty;
-                bool isLnk = string.Equals(originalExt, ".lnk", StringComparison.OrdinalIgnoreCase);
-                bool isExe = string.Equals(originalExt, ".exe", StringComparison.OrdinalIgnoreCase);
-                bool hideExtension = isLnk || isExe;
+                bool isDir = Directory.Exists(oldPath);
+                bool isFile = File.Exists(oldPath);
+                if (!isFile && !isDir)
+                {
+                    // 外部已删除 / 改名：还原标签，不凭空报错，交给静默刷新校正列表
+                    RestoreTextLabel(icon, box, icon.Name);
+                    AppLog.Warn(LogCategory.Icon,
+                        $"重命名跳过：源文件已不存在「{Path.GetFileName(oldPath)}」｜页面(ID={_pageMeta.Id})");
+                    ScheduleRescan();
+                    return;
+                }
 
-                // 命名规则抽成纯函数：.lnk/.exe 只改主名并补回原后缀；其它类型输入即所得。
+                string originalExt = isFile ? (Path.GetExtension(oldPath) ?? string.Empty) : string.Empty;
+                bool hideExtension = isFile
+                    && IconPageMetrics.ShouldHideRenameExtension(icon.Name, originalExt);
+
+                // 命名规则抽成纯函数：隐藏后缀的类型只改主名并补回原后缀；其它类型输入即所得。
                 var (newFileName, displayName) =
                     IconPageMetrics.BuildRenameName(rawInput, originalExt, hideExtension);
 
@@ -352,48 +368,30 @@ namespace NiceDockCad.UI
                 // 防止覆盖已有文件
                 if (File.Exists(desiredPath) || Directory.Exists(desiredPath))
                 {
+                    AppLog.Warn(LogCategory.Icon,
+                        $"重命名被拒绝：目标名称已存在「{newFileName}」（源「{Path.GetFileName(oldPath)}」）｜页面(ID={_pageMeta.Id})");
                     ConfirmDialog.Show("重命名", $"目标名称已存在：\n{newFileName}", showCancel: false);
                     return;
                 }
 
-                bool isFile = File.Exists(oldPath);
-                bool isDir = Directory.Exists(oldPath);
-                if (!isFile && !isDir) return; // 外部已删除 / 改名，不再凭空报错
-
-                // 默认走 Shell 级重命名（IShellFolder.SetNameOf）：由系统发通知、更新快捷方式目标、
-                // 执行命名规则。返回磁盘上的实际新路径；null 表示 Shell 未完成或路径未解析。
-                string? actualPath = null;
-                bool shellAttempted = false;
-                if (_appConfig.UseNativeContextMenu)
+                string? actualPath;
+                _isCommittingRename = true;
+                _dataRevision++; // 让在途的后台扫描丢弃旧快照，避免覆盖本次提交
+                try
                 {
-                    shellAttempted = true;
-                    actualPath = ShellContextMenuService.RenameViaShell(GetPopupHwnd(), oldPath, newFileName);
+                    // ★ 直接走文件系统改名（原子操作 + 重试瞬时占用）：
+                    //   不再经过 IShellFolder.SetNameOf —— 它失败时 HRESULT 易被忽略、
+                    //   目标冲突时会自动改成「name (2).ext」、且与资源管理器/外壳扩展互相占用时
+                    //   容易出现“已占用”假象。File.Move / Directory.Move 结果确定，失败原因清晰。
+                    MovePathWithRetry(oldPath, desiredPath, isDir);
+                    moved = true;
+                }
+                finally
+                {
+                    _isCommittingRename = false;
                 }
 
-                if (actualPath == null)
-                {
-                    // ★ 只有「旧路径仍然存在」时才允许文件级回退：Shell 可能已经改名成功、
-                    //   只是没解析出新路径，此时再 File.Move 必然抛 FileNotFoundException
-                    //   —— 旧实现「找不到原文件」误报的根因。
-                    isFile = File.Exists(oldPath);
-                    isDir = Directory.Exists(oldPath);
-                    if (isFile || isDir)
-                    {
-                        if (isFile) File.Move(oldPath, desiredPath);
-                        else Directory.Move(oldPath, desiredPath);
-                        actualPath = desiredPath;
-                    }
-                    else if (shellAttempted)
-                    {
-                        // 改名其实已生效，只是拿不到新名字 → 交给一次静默重扫，不弹错误框。
-                        AppLog.Warn(LogCategory.Icon, "Shell 重命名已生效但路径未解析，安排静默刷新");
-                        ScheduleRescan();
-                        return;
-                    }
-                }
-
-                if (string.IsNullOrEmpty(actualPath)) return;
-
+                actualPath = desiredPath;
                 string finalFileName = Path.GetFileName(actualPath);
                 string finalDisplayName = hideExtension
                     ? Path.GetFileNameWithoutExtension(finalFileName)
@@ -402,19 +400,31 @@ namespace NiceDockCad.UI
                 // ★ 布局以 FilePath 为稳定键：先迁移再重绘，否则新键查不到布局、图标会跳格。
                 IconLayoutStore.RenameKey(_pageMeta.Id, oldPath, actualPath);
 
-                icon.Name = finalDisplayName;
-                icon.FilePath = actualPath;
+                // ★ 防止操作对象与当前列表脱节：若 _iconData 里已换了新列表，按旧路径找到真实项更新。
+                List<CachedIcon>? currentIcons = null;
+                _iconData.TryGetValue(_pageMeta.Id, out currentIcons);
+                CachedIcon liveIcon = icon;
+                if (currentIcons != null && !currentIcons.Contains(icon))
+                {
+                    liveIcon = currentIcons.Find(i =>
+                        string.Equals(i.FilePath, oldPath, StringComparison.OrdinalIgnoreCase)) ?? icon;
+                }
+
+                bool isLnk = string.Equals(originalExt, ".lnk", StringComparison.OrdinalIgnoreCase);
+                liveIcon.Name = finalDisplayName;
+                liveIcon.FilePath = actualPath;
                 // 快捷方式：ExePath 保持目标不变；普通文件/目录：ExePath 跟随 FilePath
-                if (!isLnk) icon.ExePath = actualPath;
+                if (!isLnk) liveIcon.ExePath = actualPath;
 
                 // ★ 全量重绘：刷新图标图像 / 标签 / 布局缓存，RenderIcons 内部保留滚动位置。
-                if (_iconData.TryGetValue(_pageMeta.Id, out var currentIcons))
+                if (currentIcons != null)
                 {
+                    _dataRevision++;
                     RenderIcons(currentIcons);
                     // RenderIcons 会清空 _selectedIcon，这里恢复轻量选中并把焦点交回 RootBorder
                     //（PreviewKeyDown 快捷键仍生效，且不会触发 BringIntoView 改动滚动位置）。
-                    _selectedIcon = icon;
-                    var newBtn = FindButtonForIcon(icon);
+                    _selectedIcon = liveIcon;
+                    var newBtn = FindButtonForIcon(liveIcon);
                     if (newBtn != null) ApplySelectedVisual(newBtn);
                     ActivatePopup();
                     Keyboard.Focus(RootBorder);
@@ -427,7 +437,40 @@ namespace NiceDockCad.UI
             catch (Exception ex)
             {
                 Debug.WriteLine($"[IconPage] 重命名失败：{ex.Message}");
-                ConfirmDialog.Show("重命名", $"重命名失败：\n{ex.Message}", showCancel: false);
+                AppLog.Error(LogCategory.Icon,
+                    $"重命名失败「{Path.GetFileName(oldPath)}」→「{rawInput}」｜页面(ID={_pageMeta.Id})", ex);
+                if (moved)
+                {
+                    // 磁盘已改名，仅界面更新环节出错：交给静默刷新确保列表与磁盘一致
+                    ScheduleRescan();
+                }
+                else
+                {
+                    ConfirmDialog.Show("重命名", $"重命名失败：\n{ex.Message}", showCancel: false);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 文件/文件夹改名：对该类瞬时占用（杀毒扫描、缩略图缓存、外壳通知）做短暂重试。
+        /// 目标已存在时立即抛出，不白等。
+        /// </summary>
+        private static void MovePathWithRetry(string oldPath, string desiredPath, bool isDirectory, int attempts = 3)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    if (isDirectory) Directory.Move(oldPath, desiredPath);
+                    else File.Move(oldPath, desiredPath);
+                    return;
+                }
+                catch (Exception ex) when ((ex is IOException || ex is UnauthorizedAccessException)
+                    && attempt < attempts
+                    && !File.Exists(desiredPath) && !Directory.Exists(desiredPath))
+                {
+                    System.Threading.Thread.Sleep(60);
+                }
             }
         }
 

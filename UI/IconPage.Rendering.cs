@@ -37,6 +37,13 @@ namespace NiceDockCad.UI
         /// </summary>
         private int _renderGeneration;
 
+        /// <summary>
+        /// 图标列表数据代数：任何「提交列表变更」（重命名 / 删除 / 刷新 / 静默刷新落盘）时自增。
+        /// 后台扫描在开始时记录代数，回来时代数变了就丢弃旧快照，防止扫描结果覆盖
+        /// 用户在扫描期间完成的改名 / 删除，或让界面按钮持有已不在 _iconData 里的旧对象。
+        /// </summary>
+        private int _dataRevision;
+
         /// <summary>上一次渲染时的图标尺寸：与当前 _itemSize 不一致时禁止复用按钮（尺寸已变，必须重建）。</summary>
         private double _renderedItemSize = -1;
 
@@ -79,6 +86,14 @@ namespace NiceDockCad.UI
                     {
                         icons = await ScanIconsBackgroundAsync();
                     }
+                }
+
+                // ★ 扫描结果统一在这里提交到内存缓存：ScanIconsCoreAsync 只负责扫描，
+                //   不再偷偷替换 _iconData（否则同一批对象与界面按钮会脱节）。
+                if (!_iconData.TryGetValue(_pageMeta.Id, out _) && icons.Count > 0)
+                {
+                    _iconData[_pageMeta.Id] = icons;
+                    _dataRevision++;
                 }
 
                 // ★ 图标总数此刻已知：切到确定进度（几毫秒就完成的命中缓存路径，进度卡只会闪一下，可忽略）。
@@ -136,72 +151,85 @@ namespace NiceDockCad.UI
             if (_isScanning)
                 return;
 
+            int revisionAtStart = _dataRevision;
+            List<CachedIcon>? newIcons = null;
+            bool committed = false;
             try
             {
-                // ★ 在扫描前捕获旧列表引用（ScanIconsBackgroundAsync 可能替换 IconCacheManager 中的列表，
-                // 如果在扫描后读取，currentIcons 和 newIcons 会指向同一列表，hasChanged 永远为 false）
+                // ★ 在扫描前捕获旧列表引用与数据代数；扫描只读磁盘、不碰 _iconData。
                 List<CachedIcon>? oldIcons = null;
                 if (_iconData.TryGetValue(_pageMeta.Id, out var oldCached))
                     oldIcons = oldCached;
 
                 // 后台扫描文件夹
-                var newIcons = await ScanIconsBackgroundAsync();
+                newIcons = await ScanIconsBackgroundAsync();
                 // #9：扫描期间弹窗可能已释放，取消后的空结果不得触发缓存写入 / 渲染
                 if (_disposed || _scanCts.IsCancellationRequested) return;
 
+                // ★ 扫描期间用户做了重命名 / 删除 / 刷新 → 本次扫描是旧快照，丢弃并释放 COM 指针。
+                if (revisionAtStart != _dataRevision) return;
+
                 bool hasChanged = HasIconListChanged(oldIcons, newIcons);
+                if (!hasChanged) return;
 
-                if (hasChanged)
+                // 恢复布局位置（合并已有布局信息）
+                var savedLayout = IconLayoutStore.Load(_pageMeta.Id);
+                foreach (var icon in newIcons)
                 {
-                    // 恢复布局位置（合并已有布局信息）
-                    var savedLayout = IconLayoutStore.Load(_pageMeta.Id);
-                    foreach (var icon in newIcons)
+                    string key = icon.FilePath ?? icon.Name;
+                    if (savedLayout.TryGetValue(key, out var pos))
                     {
-                        string key = icon.FilePath ?? icon.Name;
-                        if (savedLayout.TryGetValue(key, out var pos))
-                        {
-                            icon.GridRow = pos.Row;
-                            icon.GridColumn = pos.Col;
-                            icon.OrderIndex = pos.Order;
-                        }
-                        else
-                        {
-                            icon.GridRow = -1;
-                            icon.GridColumn = -1;
-                        }
+                        icon.GridRow = pos.Row;
+                        icon.GridColumn = pos.Col;
+                        icon.OrderIndex = pos.Order;
                     }
-
-                    // 更新缓存前释放旧列表的 COM 指针（ReleaseIcons 会把指针置零，重复调用安全）
-                    if (_iconData.TryGetValue(_pageMeta.Id, out var replaced)
-                        && !ReferenceEquals(replaced, newIcons))
-                        ReleaseIcons(replaced);
-                    _iconData[_pageMeta.Id] = newIcons;
-
-                    // ★ 后台并行预提取新增图标的位图，避免回 UI 渲染时同步调 Shell 占满消息泵
-                    await IconBitmapPrefetchService.PrefetchAsync(
-                        newIcons,
-                        (int)(DefaultIconSize * _scale),
-                        ShellItemService.Instance.GetIconForBackground,
-                        _scanCts.Token);
-                    if (_disposed || _scanCts.IsCancellationRequested) return;
-
-                    // ★ 只保存图标缓存，不在此处 SaveLayout
-                    //    因为此时部分图标 GridRow=-1（无布局信息），SaveLayout 会把 -1 写入布局文件
-                    //    RenderIcons 内部会完成布局分配并调用 SaveLayout
-                    await SaveIconCacheAsync(newIcons);
-
-                    // 在UI线程重新渲染（RenderIcons 内部会分配布局并 SaveLayout）
-                    await Dispatcher.InvokeAsync(() =>
+                    else
                     {
-                        if (_disposed) return;
-                        RenderIcons(newIcons);
-                        Debug.WriteLine($"[IconPage] 静默刷新：数据已更新，共 {newIcons.Count} 个图标。PageId={_pageMeta.Id}");
-                    }, DispatcherPriority.Background);
+                        icon.GridRow = -1;
+                        icon.GridColumn = -1;
+                    }
                 }
+
+                // ★ 后台并行预提取新增图标的位图；此期间仍不改 _iconData / 不重绘，
+                //   界面继续操作旧列表，避免按钮标签指向已被替换的旧对象。
+                await IconBitmapPrefetchService.PrefetchAsync(
+                    newIcons,
+                    (int)(DefaultIconSize * _scale),
+                    ShellItemService.Instance.GetIconForBackground,
+                    _scanCts.Token);
+                if (_disposed || _scanCts.IsCancellationRequested) return;
+                if (revisionAtStart != _dataRevision) return;
+
+                // ★ 原子提交：同一 UI 时刻完成「释放旧列表 → 换 _iconData → 重绘」。
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (_disposed || revisionAtStart != _dataRevision)
+                        return;
+
+                    List<CachedIcon>? current = null;
+                    _iconData.TryGetValue(_pageMeta.Id, out current);
+                    if (!ReferenceEquals(current, oldIcons))
+                        return; // 期间列表已被其他路径替换，放弃本次旧快照
+
+                    if (oldIcons != null) ReleaseIcons(oldIcons);
+                    _iconData[_pageMeta.Id] = newIcons;
+                    _dataRevision++;
+                    committed = true;
+
+                    // 只保存图标缓存，不在这里 SaveLayout（RenderIcons 内会分配布局并保存）
+                    _ = SaveIconCacheAsync(newIcons);
+                    RenderIcons(newIcons);
+                    Debug.WriteLine($"[IconPage] 静默刷新：数据已更新，共 {newIcons.Count} 个图标。PageId={_pageMeta.Id}");
+                }, DispatcherPriority.Background);
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[IconPage] 静默刷新失败（已忽略，不影响使用）：{ex.Message}");
+            }
+            finally
+            {
+                if (!committed && newIcons != null)
+                    ReleaseIcons(newIcons);
             }
         }
 
@@ -392,17 +420,8 @@ namespace NiceDockCad.UI
                     return new List<CachedIcon>();
                 }
 
-                if (icons.Count > 0)
-                {
-                    // ★ 替换列表前释放旧的 ShellItemPtr（ReleaseIcons 会置零，避免二次释放）
-                    if (_iconData.TryGetValue(_pageMeta.Id, out var oldList)
-                        && !ReferenceEquals(oldList, icons))
-                        ReleaseIcons(oldList);
-
-                    // 更新缓存
-                    _iconData[_pageMeta.Id] = icons;
-                }
-
+                // ★ 扫描只返回结果，不在这里替换 _iconData：由调用方（冷加载 / 静默刷新）在确认数据代数
+                //   未变后统一提交，避免扫描结果覆盖用户在扫描期间完成的改名 / 删除。
                 return icons;
             }
             finally
@@ -910,11 +929,13 @@ namespace NiceDockCad.UI
             {
                 // ★ 清除内存缓存，强制重新加载（先释放旧列表的 COM 指针）
                 if (_iconData.TryRemove(_pageMeta.Id, out var discarded)) ReleaseIcons(discarded);
+                _dataRevision++; // 让在途的静默刷新丢弃旧快照
 
                 // ★ 刷新=重新扫描文件夹（反映实际文件系统状态）
+                //   独立扫描，不与静默刷新共用同一个 List 实例（各自负责释放自己的 COM 指针）
                 if (!string.IsNullOrEmpty(_pageMeta.FolderPath) && Directory.Exists(_pageMeta.FolderPath))
                 {
-                    var icons = await ScanIconsBackgroundAsync();
+                    var icons = await ScanIconsCoreAsync(_scanCts.Token);
                     if (icons.Count > 0)
                     {
                         // ★ 刷新即整理：扫描结果去重 + 紧凑排列后一次性渲染
@@ -924,6 +945,7 @@ namespace NiceDockCad.UI
                     }
                     // 文件夹为空：也清空页面显示
                     _iconData[_pageMeta.Id] = new List<CachedIcon>();
+                    _dataRevision++;
                     await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderIcons(new List<CachedIcon>()); }, DispatcherPriority.Render);
                     AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：文件夹为空");
                     return;
@@ -940,6 +962,7 @@ namespace NiceDockCad.UI
                         if (deserialized?.Count > 0)
                         {
                             _iconData[_pageMeta.Id] = deserialized;
+                            _dataRevision++;
                             // ★ 缓存恢复同样走「刷新并整理」
                             await Dispatcher.InvokeAsync(() => { if (!_disposed) RenderOrganizedIcons(deserialized); }, DispatcherPriority.Render);
                             AppLog.Info(LogCategory.Icon, $"刷新页面(ID={_pageMeta.Id})：从缓存恢复 {deserialized.Count} 个图标");
@@ -1030,6 +1053,7 @@ namespace NiceDockCad.UI
             {
                 var (organized, removed) = CompactIcons(icons);
                 _iconData[_pageMeta.Id] = organized;
+                _dataRevision++;
                 SaveLayout();
                 _ = SaveIconCacheAsync(organized);
                 RenderIcons(organized);

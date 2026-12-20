@@ -97,6 +97,36 @@ namespace NiceDockCad.Tests
             Assert.Equal(string.Empty, displayName);
         }
 
+        [Theory]
+        [InlineData("围攻", ".url", true)]
+        [InlineData("围攻.url", ".url", true)]
+        [InlineData("快捷方式", ".lnk", true)]
+        [InlineData("工具", ".exe", true)]
+        [InlineData("说明.txt", ".txt", false)]
+        [InlineData("图片.webp", ".webp", false)]
+        [InlineData("文件夹", "", false)]
+        public void HiddenExtensionRule_CoversUrlAndShellHiddenTypes(
+            string displayName, string ext, bool expected)
+        {
+            Assert.Equal(expected, IconPageMetrics.ShouldHideRenameExtension(displayName, ext));
+        }
+
+        [Fact]
+        public void Url_SelectAllInput_KeepsOriginalExtension()
+        {
+            var (fileName, displayName) = IconPageMetrics.BuildRenameName("新名字", ".url", true);
+            Assert.Equal("新名字.url", fileName);
+            Assert.Equal("新名字", displayName);
+        }
+
+        [Fact]
+        public void Url_DuplicateExtension_IsRemoved()
+        {
+            var (fileName, displayName) = IconPageMetrics.BuildRenameName("新名字.URL", ".url", true);
+            Assert.Equal("新名字.url", fileName);
+            Assert.Equal("新名字", displayName);
+        }
+
         // ── 实际路径探测（exists 注入，纯逻辑） ─────────────────────
 
         [Fact]
