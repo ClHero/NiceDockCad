@@ -37,12 +37,25 @@ namespace NiceDockCad.Core.Services
         private readonly Path _nearHighlightPath;
 
         private readonly Dictionary<FrameworkElement, Ellipse> _shadows = new();
+        private readonly Dictionary<FrameworkElement, Rect> _shadowBounds = new();
+        private readonly Dictionary<FrameworkElement, ButtonChromeState> _chromeStates = new();
         private readonly Brush _shadowBrush;
 
         private AppConfig? _config;
         private Panel? _panel;
+        private Panel? _renderedPanel;
         private bool _horizontalEnabled;
         private bool _renderQueued;
+        private bool _hasGeometryCache;
+        private double _lastWidth;
+        private double _lastHeight;
+        private double _lastFarY;
+        private double _lastNearY;
+        private double _lastBottomY;
+        private double _lastFarLeft;
+        private double _lastFarRight;
+        private double _lastNearLeft;
+        private double _lastNearRight;
 
         /// <summary>当前是否真正显示 3D 桌面（开关开启且为横排）。</summary>
         public bool IsActive => _horizontalEnabled && _sceneHost.Visibility == Visibility.Visible;
@@ -104,7 +117,9 @@ namespace NiceDockCad.Core.Services
                 _surfaceBorder.Padding = new Thickness(DefaultPadding);
                 _sceneHost.Margin = new Thickness(-DefaultPadding);
                 _sceneHost.Visibility = Visibility.Collapsed;
+                RestoreButtonChrome();
                 ClearShadows();
+                ResetGeometryCache();
             }
         }
 
@@ -129,6 +144,15 @@ namespace NiceDockCad.Core.Services
             var panel = FindPanel();
             _panel = panel;
 
+            if (!ReferenceEquals(_renderedPanel, panel))
+            {
+                // 无感刷新换面板后，旧按钮和旧投影都已离屏；不要尝试恢复旧可视化树。
+                ClearShadows();
+                ClearChromeState();
+                ResetGeometryCache();
+                _renderedPanel = panel;
+            }
+
             AlignPanelChildrenToBottom();
 
             if (!TryGetContentBounds(panel, out var icons))
@@ -149,27 +173,55 @@ namespace NiceDockCad.Core.Services
             if (farRight <= farLeft || nearRight <= nearLeft || nearY <= farY)
                 return;
 
-            _backdropPath.Data = CreateRectangleGeometry(0, 0, width, height);
+            bool geometryChanged = !_hasGeometryCache ||
+                !NearlyEqual(_lastWidth, width) ||
+                !NearlyEqual(_lastHeight, height) ||
+                !NearlyEqual(_lastFarY, farY) ||
+                !NearlyEqual(_lastNearY, nearY) ||
+                !NearlyEqual(_lastBottomY, bottomY) ||
+                !NearlyEqual(_lastFarLeft, farLeft) ||
+                !NearlyEqual(_lastFarRight, farRight) ||
+                !NearlyEqual(_lastNearLeft, nearLeft) ||
+                !NearlyEqual(_lastNearRight, nearRight);
 
-            _surfacePath.Data = CreatePolygonGeometry(
-                new Point(farLeft, farY),
-                new Point(farRight, farY),
-                new Point(nearRight, nearY),
-                new Point(nearLeft, nearY));
+            // LayoutUpdated 会因悬停/动画等布局外因素频繁触发；几何未变时绝不能重新赋 Data，
+            // 否则 Shape 持续失效并反过来唤醒布局，形成开启 3D 后高占用/卡顿。
+            if (geometryChanged)
+            {
+                _backdropPath.Data = CreateRectangleGeometry(0, 0, width, height);
 
-            _frontPath.Data = CreatePolygonGeometry(
-                new Point(nearLeft, nearY),
-                new Point(nearRight, nearY),
-                new Point(nearRight, bottomY),
-                new Point(nearLeft, bottomY));
+                _surfacePath.Data = CreatePolygonGeometry(
+                    new Point(farLeft, farY),
+                    new Point(farRight, farY),
+                    new Point(nearRight, nearY),
+                    new Point(nearLeft, nearY));
 
-            _farEdgePath.Data = CreateLineGeometry(farLeft, farY, farRight, farY);
-            _nearHighlightPath.Data = CreateLineGeometry(nearLeft, nearY + 0.5, nearRight, nearY + 0.5);
+                _frontPath.Data = CreatePolygonGeometry(
+                    new Point(nearLeft, nearY),
+                    new Point(nearRight, nearY),
+                    new Point(nearRight, bottomY),
+                    new Point(nearLeft, bottomY));
 
-            _sceneHost.Clip = new RectangleGeometry(
-                new Rect(0, 0, width, height), CornerRadius, CornerRadius);
+                _farEdgePath.Data = CreateLineGeometry(farLeft, farY, farRight, farY);
+                _nearHighlightPath.Data = CreateLineGeometry(nearLeft, nearY + 0.5, nearRight, nearY + 0.5);
+
+                _sceneHost.Clip = new RectangleGeometry(
+                    new Rect(0, 0, width, height), CornerRadius, CornerRadius);
+
+                _lastWidth = width;
+                _lastHeight = height;
+                _lastFarY = farY;
+                _lastNearY = nearY;
+                _lastBottomY = bottomY;
+                _lastFarLeft = farLeft;
+                _lastFarRight = farRight;
+                _lastNearLeft = nearLeft;
+                _lastNearRight = nearRight;
+                _hasGeometryCache = true;
+            }
 
             RenderShadows(panel);
+            HideButtonChrome(panel);
         }
 
         private Panel? FindPanel()
@@ -308,6 +360,15 @@ namespace NiceDockCad.Core.Services
                     continue;
                 }
 
+                if (_shadowBounds.TryGetValue(element, out var lastBounds) &&
+                    NearlyEqual(lastBounds.Left, itemBounds.Left) &&
+                    NearlyEqual(lastBounds.Top, itemBounds.Top) &&
+                    NearlyEqual(lastBounds.Width, itemBounds.Width) &&
+                    NearlyEqual(lastBounds.Height, itemBounds.Height))
+                {
+                    continue;
+                }
+
                 double shadowWidth = Math.Max(16, itemBounds.Width * 0.88);
                 double shadowHeight = Clamp(itemBounds.Width * 0.24, 10, 18);
 
@@ -315,6 +376,7 @@ namespace NiceDockCad.Core.Services
                 shadow.Height = shadowHeight;
                 Canvas.SetLeft(shadow, itemBounds.Left + itemBounds.Width / 2 - shadowWidth / 2);
                 Canvas.SetTop(shadow, itemBounds.Bottom - shadowHeight * 0.35);
+                _shadowBounds[element] = itemBounds;
             }
 
             if (_shadows.Count == alive.Count) return;
@@ -325,6 +387,7 @@ namespace NiceDockCad.Core.Services
                 if (_shadows.TryGetValue(key, out var shadow))
                     _sceneHost.Children.Remove(shadow);
                 _shadows.Remove(key);
+                _shadowBounds.Remove(key);
             }
         }
 
@@ -333,7 +396,70 @@ namespace NiceDockCad.Core.Services
             foreach (var shadow in _shadows.Values)
                 _sceneHost.Children.Remove(shadow);
             _shadows.Clear();
+            _shadowBounds.Clear();
         }
+
+        /// <summary>
+        /// 3D 桌面模式下去掉按钮自带的玻璃底板和描边，避免“原 2D 图标卡片”继续叠在桌面上。
+        /// 悬停层和选中环属于交互反馈，保留不动。
+        /// </summary>
+        private void HideButtonChrome(Panel? panel)
+        {
+            if (panel == null) return;
+
+            foreach (var child in panel.Children)
+            {
+                if (child is not FrameworkElement element || _chromeStates.ContainsKey(element))
+                    continue;
+
+                if (element is Control control)
+                {
+                    _chromeStates[element] = new ButtonChromeState(
+                        control.Background, control.BorderBrush, control.BorderThickness, true);
+                    control.Background = Brushes.Transparent;
+                    control.BorderBrush = Brushes.Transparent;
+                    control.BorderThickness = new Thickness(0);
+                }
+                else if (element is Border border)
+                {
+                    _chromeStates[element] = new ButtonChromeState(
+                        border.Background, border.BorderBrush, border.BorderThickness, false);
+                    border.Background = Brushes.Transparent;
+                    border.BorderBrush = Brushes.Transparent;
+                    border.BorderThickness = new Thickness(0);
+                }
+            }
+        }
+
+        private void RestoreButtonChrome()
+        {
+            foreach (var pair in _chromeStates)
+            {
+                var element = pair.Key;
+                var state = pair.Value;
+
+                if (state.IsControl && element is Control control)
+                {
+                    control.Background = state.Background as Brush;
+                    control.BorderBrush = state.BorderBrush as Brush;
+                    control.BorderThickness = state.BorderThickness;
+                }
+                else if (!state.IsControl && element is Border border)
+                {
+                    border.Background = state.Background as Brush;
+                    border.BorderBrush = state.BorderBrush as Brush;
+                    border.BorderThickness = state.BorderThickness;
+                }
+            }
+
+            _chromeStates.Clear();
+        }
+
+        private void ClearChromeState() => _chromeStates.Clear();
+
+        private void ResetGeometryCache() => _hasGeometryCache = false;
+
+        private static bool NearlyEqual(double a, double b) => Math.Abs(a - b) < 0.25;
 
         private static Geometry CreatePolygonGeometry(params Point[] points)
         {
@@ -384,5 +510,11 @@ namespace NiceDockCad.Core.Services
             brush.Freeze();
             return brush;
         }
+
+        private sealed record ButtonChromeState(
+            Brush? Background,
+            Brush? BorderBrush,
+            Thickness BorderThickness,
+            bool IsControl);
     }
 }
