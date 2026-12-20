@@ -105,6 +105,8 @@ namespace NiceDockCad.Core.Services
         public event EventHandler<Rect>? DragEnded;
         /// <summary>位置变化事件（拖拽过程中持续触发）</summary>
         public event EventHandler<Rect>? LocationChanged;
+        /// <summary>非交互（可拖拽）区域被左键双击：系统按 HTCAPTION 吞掉鼠标消息，需单独通知</summary>
+        public event EventHandler? CaptionDoubleClicked;
 
         /// <summary>当前是否正在拖拽</summary>
         public bool IsDragging => _isDragging;
@@ -166,8 +168,9 @@ namespace NiceDockCad.Core.Services
                     return HandleNcHitTest(lParam, ref handled);
 
                 case WM_NCLBUTTONDBLCLK:
-                    // 禁止双击标题栏区域最大化
+                    // 禁止双击标题栏区域最大化；改为通知外部（主界面非按钮区域双击隐藏）
                     handled = true;
+                    CaptionDoubleClicked?.Invoke(this, EventArgs.Empty);
                     return IntPtr.Zero;
 
                 case WM_NCRBUTTONDOWN:

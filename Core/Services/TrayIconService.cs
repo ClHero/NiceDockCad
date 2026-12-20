@@ -10,7 +10,7 @@ namespace NiceDockCad.Core.Services
 {
     /// <summary>
     /// 系统托盘服务 - 基于WinForms NotifyIcon（图标/气泡仍走 WinForms，菜单改用 WPF）
-    /// 双击显示/隐藏Dock，右键菜单提供快捷操作
+    /// 左键单击显示/隐藏Dock，右键菜单提供快捷操作
     /// </summary>
     public class TrayIconService : IDisposable
     {
@@ -45,9 +45,8 @@ namespace NiceDockCad.Core.Services
                 Text = "NiceDockCad"
             };
 
-            // 双击切换显示/隐藏
-            _notifyIcon.MouseDoubleClick += OnDoubleClick;
-            // 右键弹出 WPF 菜单（必须等按钮抬起再开，否则右键事件会接着落到刚弹出的菜单上）
+            // 左键单击切换显示/隐藏，右键弹出 WPF 菜单（必须等按钮抬起再处理，
+            // 否则右键事件会接着落到刚弹出的菜单上）
             _notifyIcon.MouseUp += OnMouseUp;
 
             // 默认图标（灰色方块占位，后续可替换为资源图标）
@@ -64,15 +63,11 @@ namespace NiceDockCad.Core.Services
             _notifyIcon.Text = text.Length > 63 ? text.Substring(0, 60) + "..." : text;
         }
 
-        private void OnDoubleClick(object? sender, WinForms.MouseEventArgs e)
+        private void OnMouseUp(object? sender, WinForms.MouseEventArgs e)
         {
             if (e.Button == WinForms.MouseButtons.Left)
                 ToggleDock();
-        }
-
-        private void OnMouseUp(object? sender, WinForms.MouseEventArgs e)
-        {
-            if (e.Button == WinForms.MouseButtons.Right)
+            else if (e.Button == WinForms.MouseButtons.Right)
                 ShowContextMenu();
         }
 
@@ -219,7 +214,6 @@ namespace NiceDockCad.Core.Services
 
             _notifyIcon.Visible = false;
             _notifyIcon.MouseUp -= OnMouseUp;
-            _notifyIcon.MouseDoubleClick -= OnDoubleClick;
             _notifyIcon.Dispose();
         }
     }

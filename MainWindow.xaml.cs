@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -78,6 +79,9 @@ namespace NiceDockCad
         {
             InitializeComponent();
 
+            // 非按钮区域双击主界面 → 直接隐藏（预览隧道事件，按钮上的双击由按钮自身处理）
+            PreviewMouseLeftButtonDown += OnMainSurfacePreviewMouseLeftButtonDown;
+
             _desktopScene = new DockDesktopSceneService(
                 MainContainer,
                 DesktopSceneHost,
@@ -113,6 +117,8 @@ namespace NiceDockCad
             _dragService.Attach(this);
             _dragService.DragStarted += DragService_DragStarted;
             _dragService.DragEnded += DragService_DragEnded;
+            // 非按钮区域（拖拽层返回 HTCAPTION）双击 → 直接隐藏
+            _dragService.CaptionDoubleClicked += (_, _) => HideDock();
             // 拖拽期间的硬边界：多屏支持关闭且系统多屏时，把主界面锁死在所选屏幕内，
             // 使其在拖拽过程中就无法越过屏幕交界（而不是松手后才夹回，避免视觉上的“跳屏”）
             _dragService.DragBoundsProvider = GetDragBoundsPhysical;
@@ -273,6 +279,24 @@ namespace NiceDockCad
 
         /// <summary>统一隐藏入口：托盘与热键共用，带滑出动画；动画播完才真正 Hide()。</summary>
         private void HideDock() => _visibilityService.AnimatedHide(_appConfig.CurrentLayoutMode);
+
+        /// <summary>
+        /// 主界面非按钮区域双击 → 直接隐藏。
+        /// 用 Preview 隧道事件覆盖 2D / 3D 的全部空白区域；命中原点在按钮上时交还按钮处理
+        /// （避免双击图标既打开页面又把 Dock 隐藏）。
+        /// </summary>
+        private void OnMainSurfacePreviewMouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
+        {
+            if (e.ClickCount != 2) return;
+
+            for (var node = e.OriginalSource as DependencyObject; node != null && node != this; node = VisualTreeHelper.GetParent(node) ?? LogicalTreeHelper.GetParent(node))
+            {
+                if (node is ButtonBase) return;
+            }
+
+            e.Handled = true;
+            HideDock();
+        }
 
         /// <summary>
         /// 主界面外观的唯一出口：把当前配置解析成 <see cref="MainSurfacePlan"/> 后整体落盘。
