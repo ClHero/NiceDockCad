@@ -19,11 +19,13 @@ namespace NiceDockCad.Core.Services
         private const double DefaultPadding = 8;
         private const double DefaultBorderThickness = 1;
         private const double HorizontalPaddingX = 24;
-        private const double TopPadding = 12;
+        // 上下留白近似相等：透视桌面的远边/近边分别贴近上下留白，
+        // 这样图标行中心会落在桌面区域的水平中线上，而不是挂在远边。
+        private const double TopPadding = 44;
         private const double BottomPadding = 46;
+        private const double FarEdgeTopInset = 12;
         private const double SideOverhang = 20;
         private const double FarEdgeInset = 13;
-        private const double FarOverlap = 15;
         private const double FrontHeight = 10;
         private const double CornerRadius = 16;
 
@@ -161,8 +163,8 @@ namespace NiceDockCad.Core.Services
             double width = _sceneHost.ActualWidth;
             double height = _sceneHost.ActualHeight;
 
-            double farY = icons.Bottom - FarOverlap;
-            double nearY = Math.Max(farY + 20, height - FrontHeight - 3);
+            double farY = Math.Max(FarEdgeTopInset, icons.Top - (TopPadding - FarEdgeTopInset));
+            double nearY = Math.Max(icons.Bottom + 24, height - FrontHeight - 3);
             double bottomY = Math.Min(height - 2, nearY + FrontHeight);
 
             double farLeft = Clamp(icons.Left - FarEdgeInset, 2, width - 3);
