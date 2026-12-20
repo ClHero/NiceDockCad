@@ -195,10 +195,47 @@ namespace NiceDockCad.Core.Services
         }
 
         /// <summary>
+        /// <b>主界面窗口合成的唯一公开入口</b>：把 DWM 状态（accent 亚克力 + 圆角偏好）
+        /// 一次性设成 <paramref name="plan"/> 描述的样子，幂等，不依赖之前是什么状态。
+        /// <para>
+        /// ★ 为什么 accent 与圆角必须成对设置：2D 亚克力开启时圆角为 Round，切回 3D 只关
+        ///   accent 不还圆角，DWM 会继续按圆角矩形给分层窗口留一圈外框（实测回归）。
+        ///   现在亚克力未真正生效时圆角恒为 DoNotRound，不会再出现“只改一半”。
+        /// </para>
+        /// </summary>
+        /// <returns>亚克力是否<b>真正</b>启用成功（句柄无效、系统不支持或 DWM 失败均为 false，调用方据此退回实色）。</returns>
+        public static bool ApplyComposition(IntPtr hwnd, MainSurfacePlan plan)
+        {
+            if (hwnd == IntPtr.Zero || plan == null) return false;
+
+            try
+            {
+                bool acrylicActive = plan.Composition.Acrylic && TryEnable(hwnd, plan.Tint);
+
+                if (!acrylicActive)
+                    SetAccentDisabled(hwnd);
+
+                DwmCornerPreference corner = acrylicActive
+                    ? plan.Composition.Corner
+                    : DwmCornerPreference.DoNotRound;
+                SetCornerPreference(hwnd, corner);
+
+                return acrylicActive;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine($"[AcrylicService] 应用窗口合成状态异常：{ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
         /// 对指定句柄启用亚克力：实时背景模糊 + 皮肤色着色。
+        /// <para>★ 仅限 <see cref="ApplyComposition"/> 与弹出页（IconPage）表面使用；
+        /// 主界面不要直接调用 —— 走 <see cref="MainSurfaceApplier"/> 统一落盘。</para>
         /// </summary>
         /// <returns>是否真的启用成功（失败时调用方应退回实色底）。</returns>
-        public static bool TryEnable(IntPtr hwnd, Color tint)
+        internal static bool TryEnable(IntPtr hwnd, Color tint)
         {
             if (!IsSupported || hwnd == IntPtr.Zero) return false;
 
@@ -253,50 +290,50 @@ namespace NiceDockCad.Core.Services
             }
         }
 
-        /// <summary>关闭指定句柄的亚克力，恢复普通分层窗口。</summary>
-        public static void Disable(IntPtr hwnd)
+        /// <summary>关闭指定句柄的亚克力并撤销 DWM 圆角偏好，恢复普通分层窗口（弹出页 / 内部使用）。</summary>
+        internal static void Disable(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero) return;
 
             try
             {
-                var accent = new NativeMethods.ACCENT_POLICY
-                {
-                    AccentState = NativeMethods.AccentState.ACCENT_DISABLED,
-                    AccentFlags = 0,
-                    GradientColor = 0,
-                    AnimationId = 0
-                };
-
-                int size = Marshal.SizeOf<NativeMethods.ACCENT_POLICY>();
-                IntPtr buffer = Marshal.AllocHGlobal(size);
-                try
-                {
-                    Marshal.StructureToPtr(accent, buffer, false);
-                    var data = new NativeMethods.WINCOMPATTRDATA
-                    {
-                        Attribute = NativeMethods.WindowCompositionAttribute.WCA_ACCENT_POLICY,
-                        Data = buffer,
-                        SizeOfData = size
-                    };
-                    NativeMethods.SetWindowCompositionAttribute(hwnd, ref data);
-                }
-                finally
-                {
-                    Marshal.FreeHGlobal(buffer);
-                }
-
-                // ★ 必须同时撤销 DWM 圆角偏好：2D 亚克力开启时 TryRoundCorners 把窗口设为
-                //   DWMWCP_ROUND，切回 3D 桌面（或关闭亚克力）时仅禁用 accent 不够——DWM 仍会
-                //   按圆角矩形给分层窗口留一圈外框（实测：启动即 3D 正常，设置里关→开 3D 后
-                //   多出一层圆角边框）。恢复 DWMWCP_DONOTROUND，让窗口完全透明、轮廓交给 WPF。
-                int cornerPreference = 1;   // DWMWCP_DONOTROUND
-                NativeMethods.DwmSetWindowAttribute(
-                    hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPreference, sizeof(int));
+                SetAccentDisabled(hwnd);
+                // ★ 必须同时撤销圆角偏好：只关 accent 会让 DWM 的圆角外框残留在分层窗口上。
+                SetCornerPreference(hwnd, DwmCornerPreference.DoNotRound);
             }
             catch (Exception ex)
             {
                 Debug.WriteLine($"[AcrylicService] 关闭亚克力异常：{ex.Message}");
+            }
+        }
+
+        /// <summary>把 accent 策略设为 DISABLED（撤销 DWM 模糊 / 着色）。</summary>
+        private static void SetAccentDisabled(IntPtr hwnd)
+        {
+            var accent = new NativeMethods.ACCENT_POLICY
+            {
+                AccentState = NativeMethods.AccentState.ACCENT_DISABLED,
+                AccentFlags = 0,
+                GradientColor = 0,
+                AnimationId = 0
+            };
+
+            int size = Marshal.SizeOf<NativeMethods.ACCENT_POLICY>();
+            IntPtr buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.StructureToPtr(accent, buffer, false);
+                var data = new NativeMethods.WINCOMPATTRDATA
+                {
+                    Attribute = NativeMethods.WindowCompositionAttribute.WCA_ACCENT_POLICY,
+                    Data = buffer,
+                    SizeOfData = size
+                };
+                NativeMethods.SetWindowCompositionAttribute(hwnd, ref data);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
             }
         }
 
@@ -357,14 +394,18 @@ namespace NiceDockCad.Core.Services
         /// 只是四角仍是方角（分层窗口无法用 SetWindowRgn 裁剪，这是系统限制，见交付说明）。
         /// </para>
         /// </summary>
-        public static bool TryRoundCorners(IntPtr hwnd)
+        internal static bool TryRoundCorners(IntPtr hwnd)
+            => SetCornerPreference(hwnd, DwmCornerPreference.Round);
+
+        /// <summary>写入 DWM 圆角偏好；失败静默返回 false（系统不支持该属性时属正常降级）。</summary>
+        private static bool SetCornerPreference(IntPtr hwnd, DwmCornerPreference preference)
         {
             if (hwnd == IntPtr.Zero) return false;
             try
             {
-                int preference = 2;   // DWMWCP_ROUND
+                int value = (int)preference;
                 int hr = NativeMethods.DwmSetWindowAttribute(
-                    hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref preference, sizeof(int));
+                    hwnd, NativeMethods.DWMWA_WINDOW_CORNER_PREFERENCE, ref value, sizeof(int));
                 return hr == 0;
             }
             catch

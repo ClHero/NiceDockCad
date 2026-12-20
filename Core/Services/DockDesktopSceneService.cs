@@ -3,27 +3,19 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using ConfigOrientation = NiceDockCad.Config.Orientation;
 
 namespace NiceDockCad.Core.Services
 {
     /// <summary>
     /// 主停靠栏的伪 3D 桌面：一块位于图标下方的透视桌面（梯形台面 + 前沿厚度 + 图标接触阴影）。
     /// <para>
-    /// 窗口其余区域保持完全透明，不再铺任何背景板；3D 开启时由 MainWindow 停用 2D 皮肤 / 亚克力 / 光效，
-    /// 与 2D 停靠栏互斥。本服务不接管按钮布局、命中测试、拖拽或菜单。
+    /// 窗口其余区域保持完全透明，不再铺任何背景板；是否激活由 <see cref="MainSurfacePlan.Is3DDesktop"/>
+    /// 决定（由 <see cref="MainSurfaceResolver"/> 统一解析，本服务不再自己读 <see cref="AppConfig"/>）。
+    /// 本服务只负责场景层自身的几何 / 投影 / 按钮底板，不碰外壳背景与内边距（那归 MainSurfaceApplier）。
     /// </para>
     /// </summary>
     public sealed class DockDesktopSceneService
     {
-        private const double DefaultPadding = 8;
-        private const double DefaultBorderThickness = 1;
-
-        // 3D 模式下的窗口内边距：上留白放图标顶部呼吸区，下留白放桌面纵深与前沿厚度。
-        private const double HorizontalPaddingX = 24;
-        private const double TopPadding = 8;
-        private const double BottomPadding = 48;
-
         // 桌面远边落在图标高度 56% 处（与参考图一致：略低于图标中线），
         // 图标底部正好落在桌面透视区域的垂直中线上。
         private const double FarEdgeRatio = 0.56;
@@ -32,7 +24,6 @@ namespace NiceDockCad.Core.Services
         private const double FarEdgeInset = 14;   // 远边相对图标行左右外扩
         private const double NearEdgeExtra = 24;  // 近边相对远边再外扩，形成近宽远窄的透视
 
-        private readonly Border _surfaceBorder;
         private readonly FrameworkElement _iconHost;
         private readonly Canvas _sceneHost;
         private readonly Path _frontPath;
@@ -45,7 +36,6 @@ namespace NiceDockCad.Core.Services
         private readonly Dictionary<FrameworkElement, ButtonChromeState> _chromeStates = new();
         private readonly Brush _shadowBrush;
 
-        private AppConfig? _config;
         private Panel? _panel;
         private Panel? _renderedPanel;
         private bool _horizontalEnabled;
@@ -65,7 +55,6 @@ namespace NiceDockCad.Core.Services
         public bool IsActive => _horizontalEnabled && _sceneHost.Visibility == Visibility.Visible;
 
         public DockDesktopSceneService(
-            Border surfaceBorder,
             FrameworkElement iconHost,
             Canvas sceneHost,
             Path frontPath,
@@ -73,7 +62,6 @@ namespace NiceDockCad.Core.Services
             Path farEdgePath,
             Path nearHighlightPath)
         {
-            _surfaceBorder = surfaceBorder ?? throw new ArgumentNullException(nameof(surfaceBorder));
             _iconHost = iconHost ?? throw new ArgumentNullException(nameof(iconHost));
             _sceneHost = sceneHost ?? throw new ArgumentNullException(nameof(sceneHost));
             _frontPath = frontPath ?? throw new ArgumentNullException(nameof(frontPath));
@@ -95,20 +83,21 @@ namespace NiceDockCad.Core.Services
             };
         }
 
-        /// <summary>按最新配置切换桌面层，并把窗口内边距切换到 3D / 2D 对应状态。</summary>
-        public void Update(AppConfig config)
+        /// <summary>
+        /// 按解析好的外观方案切换桌面层：只切场景层可见性 / 留白与按钮底板，
+        /// 外壳背景、内边距与 DWM 合成由 <see cref="MainSurfaceApplier"/> 统一落盘。
+        /// </summary>
+        public void Update(MainSurfacePlan plan)
         {
-            _config = config ?? throw new ArgumentNullException(nameof(config));
-            _horizontalEnabled = config.Enable3DDesktop &&
-                                 config.IconOrientation == ConfigOrientation.Horizontal;
+            if (plan == null) throw new ArgumentNullException(nameof(plan));
+            _horizontalEnabled = plan.Is3DDesktop;
+
+            // 场景层铺满整个外壳（抵消外壳 Padding），3D / 2D 的留白都由 plan 给出
+            Thickness inset = plan.DockPadding;
+            _sceneHost.Margin = new Thickness(-inset.Left, -inset.Top, -inset.Right, -inset.Bottom);
 
             if (_horizontalEnabled)
             {
-                _surfaceBorder.BorderThickness = new Thickness(0);
-                _surfaceBorder.Padding = new Thickness(
-                    HorizontalPaddingX, TopPadding, HorizontalPaddingX, BottomPadding);
-                _sceneHost.Margin = new Thickness(
-                    -HorizontalPaddingX, -TopPadding, -HorizontalPaddingX, -BottomPadding);
                 _sceneHost.Clip = null;
                 _sceneHost.Visibility = Visibility.Visible;
                 AlignPanelChildrenToBottom();
@@ -116,9 +105,6 @@ namespace NiceDockCad.Core.Services
             }
             else
             {
-                _surfaceBorder.BorderThickness = new Thickness(DefaultBorderThickness);
-                _surfaceBorder.Padding = new Thickness(DefaultPadding);
-                _sceneHost.Margin = new Thickness(-DefaultPadding);
                 _sceneHost.Visibility = Visibility.Collapsed;
                 RestoreButtonChrome();
                 ClearShadows();

@@ -30,7 +30,7 @@ namespace NiceDockCad
         private readonly LayoutDecisionService _layoutDecision;
 
         // 新增的拆分服务
-        private readonly SkinService _skinService;
+        private readonly MainSurfaceApplier _surfaceApplier;
         private readonly WindowPositionService _positionService;
         private readonly MonitorService _monitorService = new();
         private readonly DockContextMenuService _menuService;
@@ -45,7 +45,7 @@ namespace NiceDockCad
         /// <summary>显隐滑入滑出：只动 GlassBorder 变换，不改窗口持久化坐标（基本效果，恒开）。</summary>
         private readonly DockVisibilityAnimationService _visibilityService = new();
         /// <summary>可选的伪 3D 桌面背景与图标投影层。</summary>
-        private DockDesktopSceneService? _desktopScene;
+        private readonly DockDesktopSceneService _desktopScene;
 
         /// <summary>
         /// 光标探针：每 400ms 用屏幕坐标判断指针是否还在 dock / 图标页范围内。
@@ -55,9 +55,6 @@ namespace NiceDockCad
 
         /// <summary>指针开始"在 dock 之外"的时间；回到范围内即清空。</summary>
         private DateTime? _pointerOutsideSince;
-
-        /// <summary>背景动画开关便捷读取点：仅控制主界面背景动画，其它动画恒开。</summary>
-        private bool AnimationsEnabled => _appConfig.EnableAnimations;
 
         /// <summary>监听 Windows 浅色 / 深色切换，「跟随系统」模式下实时重应用外观。</summary>
         private readonly SystemThemeWatcher _themeWatcher = new();
@@ -82,7 +79,6 @@ namespace NiceDockCad
             InitializeComponent();
 
             _desktopScene = new DockDesktopSceneService(
-                GlassBorder,
                 MainContainer,
                 DesktopSceneHost,
                 DesktopFront,
@@ -90,6 +86,10 @@ namespace NiceDockCad
                 DesktopFarEdge,
                 DesktopNearHighlight);
             _desktopScene.Attach();
+
+            // 主界面外观的唯一应用出口：解析配置 → 一次性落盘到窗口（GlassBorder / DWM 合成 / 3D 场景 / 背景动画）
+            _surfaceApplier = new MainSurfaceApplier(new WpfMainSurfaceTarget(
+                this, GlassBorder, SweepHost, AmbientHost, _sweepService, _ambientService, _desktopScene));
 
             // 初始化基础服务
             _configService = new JsonConfigService();
@@ -104,7 +104,6 @@ namespace NiceDockCad
             _trayService = new TrayIconService();
 
             // 初始化新增的拆分服务
-            _skinService = new SkinService();
             _positionService = new WindowPositionService();
             _menuService = InitializeMenuService();
             _uiBuilder = InitializeUiBuilder();
@@ -276,24 +275,17 @@ namespace NiceDockCad
         private void HideDock() => _visibilityService.AnimatedHide(_appConfig.CurrentLayoutMode);
 
         /// <summary>
-        /// 应用主界面背景动画的互斥选择：扫描光线与其余四种背景动画二者只启用其一。
-        /// 总开关关闭时全部停表隐藏。设置变更 / 启动加载都走这里，保证互斥不变量只有一个出口。
+        /// 主界面外观的唯一出口：把当前配置解析成 <see cref="MainSurfacePlan"/> 后整体落盘。
+        /// <para>
+        /// 3D / 2D 互斥、亚克力、DWM 圆角、旧光效宿主、互斥背景动画都在解析器里一次算完，
+        /// 应用器幂等写入 —— 启动、设置变更、系统主题切换、拖拽换向都走这一条路，
+        /// 不再有“这个入口记得关 A、那个入口记得关 B”的补丁。
+        /// </para>
         /// </summary>
-        private void ApplyDockBackgroundAnimation()
+        private void ReapplyPresentation()
         {
-            if (_desktopScene?.IsActive == true)
-            {
-                _sweepService.SetEnabled(false);
-                _ambientService.SetEnabled(false, _appConfig.ActiveDockAnimation);
-                return;
-            }
-
-            bool on = AnimationsEnabled;
-            var kind = _appConfig.ActiveDockAnimation;
-            // 扫描光线服务只在选中 Sweep 时启用；未选中时停表并把光条移出视野。
-            _sweepService.SetEnabled(on && kind == DockAnimationKind.Sweep);
-            // 其余四种由 ambient 服务互斥管理；选中 Sweep 时它保持全部隐藏。
-            _ambientService.SetEnabled(on && kind != DockAnimationKind.Sweep, kind);
+            MainSurfacePlan plan = MainSurfaceResolver.Resolve(_appConfig, AcrylicService.IsSupported);
+            _surfaceApplier.Apply(plan);
         }
 
         /// <summary>
@@ -515,14 +507,14 @@ namespace NiceDockCad
                 // 启动路径不重建右键菜单：下方 Dispatcher.InvokeAsync 里会统一创建一次
                 ApplyAppearance(rebuildContextMenu: false);
 
-                // 主界面背景动画（互斥单选）：扫描光线 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘，
-                // 同一时刻只启用用户选中的那一种。必须在 ApplyAppearance 之后：画刷由换肤派生。
+                // 主界面背景动画（互斥单选：扫描光线 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘）也由同一出口应用；
                 // 帧率上限要先于 Attach 应用，服务建 timeline 时才会读到用户设定。
                 ApplyAnimationFrameRate();
                 _sweepService.Attach(SweepHost, SweepBar, SweepTransform);
                 _ambientService.Attach(AmbientHost, GlowRect, GlowBrush, AuroraRect, FlowCanvas,
                     StardustCanvas, AuroraBrushTransform);
-                ApplyDockBackgroundAnimation();
+                // 背景动画服务 Attach 之后重放一次终态（Attach 之前的 SetEnabled 只记录状态、不启动）
+                ReapplyPresentation();
 
                 // 显隐滑入滑出 / 启动入场受「基本动画」开关控制（仍尊重系统「减少动态效果」）。
                 _visibilityService.Attach(this, GlassBorder);
@@ -557,7 +549,7 @@ namespace NiceDockCad
                 await _logoService.InitializeAsync();
                 Debug.WriteLine("LogoService初始化完成，开始渲染界面");
                 await RenderToContainer(CurrentContainer);
-                _desktopScene?.QueueRender();
+                _desktopScene.QueueRender();
                 ErrorPresenter.ShowIfHasErrors();
 
                 // UI渲染完成后执行定位和菜单绑定
@@ -601,9 +593,8 @@ namespace NiceDockCad
         /// </param>
         private void ApplyAppearance(bool rebuildContextMenu = true)
         {
-            // ① 先确定是否进入互斥的 3D 桌面背景模式（会改变 Padding / BorderThickness）。
-            _desktopScene?.Update(_appConfig);
-            ApplyMainSurfaceMode();
+            // ① 主界面外观统一落盘（3D/2D 互斥表面 + 亚克力/DWM 合成 + 布局 + 光效宿主 + 背景动画）
+            ReapplyPresentation();
 
             // ② 全局画刷：SkinThemeManager.Apply 内部先应用 UI 主题（浅/深）再派生皮肤画刷，顺序不能反
             SkinThemeManager.Apply(_appConfig);
@@ -621,42 +612,6 @@ namespace NiceDockCad
             // ⑤ 把外观变更推给已打开的 IconPage：旧实现只在构造 / Opened 时上底色，
             //    拖不透明度滑块、换皮肤对已弹出的窗口毫无反应（#17 实时预览 / #20 强调色联动）。
             ReapplyOpenIconPages();
-        }
-
-        /// <summary>
-        /// 主界面背景二选一：3D 桌面激活时彻底停用原皮肤 / 亚克力表面；
-        /// 未激活时走原有 SkinService 路径。两套背景不叠加。
-        /// </summary>
-        private void ApplyMainSurfaceMode()
-        {
-            bool desktopActive = _desktopScene?.IsActive == true;
-
-            if (desktopActive)
-            {
-                if (AcrylicService.GetHandle(this) is { } handle)
-                    AcrylicService.Disable(handle);
-
-                GlassBorder.Background = Brushes.Transparent;
-                GlassBorder.BorderBrush = Brushes.Transparent;
-            }
-            else
-            {
-                _skinService.ApplyMainSurface(GlassBorder, this, _appConfig);
-            }
-
-            UpdateDesktopEffectHostVisibility();
-        }
-
-        /// <summary>
-        /// 3D 桌面启用时隐藏旧的扫描光 / 环境动画层；关闭或切到竖排后恢复宿主可见性。
-        /// 动画服务本身的启停由 <see cref="ApplyDockBackgroundAnimation"/> 统一处理。
-        /// </summary>
-        private void UpdateDesktopEffectHostVisibility()
-        {
-            bool desktopActive = _desktopScene?.IsActive == true;
-            var visibility = desktopActive ? Visibility.Collapsed : Visibility.Visible;
-            SweepHost.Visibility = visibility;
-            AmbientHost.Visibility = visibility;
         }
 
         /// <summary>
@@ -795,9 +750,8 @@ namespace NiceDockCad
                 _appConfig.CurrentLayoutMode = newMode;
                 _appConfig.IconOrientation = newOrientation;
                 _appConfig.IconPagePlacement = newPlacement;
-                _desktopScene?.Update(_appConfig);
-                ApplyMainSurfaceMode();
-                ApplyDockBackgroundAnimation();
+                // 方向变化可能改变 3D 桌面是否可用：走统一出口重算并落盘（表面 / 合成 / 光效 / 动画）
+                ReapplyPresentation();
 
                 // 手动拖拽结束时执行边缘吸附（仅拖拽时触发，增删按钮等操作不吸附）
                 _positionService.SnapToEdgeIfNeeded(this, newMode, screen, _monitorService, _appConfig.MultiMonitorEnabled);
@@ -843,7 +797,7 @@ namespace NiceDockCad
                     _isLayoutUpdating = true;
                     await RefreshMainContainerSeamlessAsync();
                     _isLayoutUpdating = false;
-                    _desktopScene?.QueueRender();
+                    _desktopScene.QueueRender();
 
                     // 重排后位置由锚点还原，与上面那条日志的坐标不同，单独记录便于排查漂移问题
                     _appConfig.WindowLeft = Left;
@@ -1277,8 +1231,6 @@ namespace NiceDockCad
                         AnimationGate.Set(_appConfig.EnableBasicAnimations);
                         _visibilityService.SetEnabled(_appConfig.EnableBasicAnimations);
                         _entranceService.SetEnabled(_appConfig.EnableBasicAnimations);
-                        // 背景动画互斥切换：按总开关 + 当前选择，只启用一种。
-                        ApplyDockBackgroundAnimation();
                         // ★ 全局热键组合若被修改，立即重新注册使之生效
                         RegisterMainHotkey();
                         await _layoutCache.InvalidateAllSizesAsync();
