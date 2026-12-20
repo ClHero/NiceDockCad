@@ -17,6 +17,7 @@ namespace NiceDockCad.Core.Services
     public sealed class DockDesktopSceneService
     {
         private const double DefaultPadding = 8;
+        private const double DefaultBorderThickness = 1;
         private const double HorizontalPaddingX = 24;
         private const double TopPadding = 12;
         private const double BottomPadding = 46;
@@ -88,6 +89,7 @@ namespace NiceDockCad.Core.Services
 
             if (_horizontalEnabled)
             {
+                _surfaceBorder.BorderThickness = new Thickness(0);
                 _surfaceBorder.Padding = new Thickness(
                     HorizontalPaddingX, TopPadding, HorizontalPaddingX, BottomPadding);
                 _sceneHost.Margin = new Thickness(
@@ -98,6 +100,7 @@ namespace NiceDockCad.Core.Services
             }
             else
             {
+                _surfaceBorder.BorderThickness = new Thickness(DefaultBorderThickness);
                 _surfaceBorder.Padding = new Thickness(DefaultPadding);
                 _sceneHost.Margin = new Thickness(-DefaultPadding);
                 _sceneHost.Visibility = Visibility.Collapsed;

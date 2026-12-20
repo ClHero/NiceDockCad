@@ -282,6 +282,13 @@ namespace NiceDockCad
         /// </summary>
         private void ApplyDockBackgroundAnimation()
         {
+            if (_desktopScene?.IsActive == true)
+            {
+                _sweepService.SetEnabled(false);
+                _ambientService.SetEnabled(false, _appConfig.ActiveDockAnimation);
+                return;
+            }
+
             bool on = AnimationsEnabled;
             var kind = _appConfig.ActiveDockAnimation;
             // 扫描光线服务只在选中 Sweep 时启用；未选中时停表并把光条移出视野。
@@ -595,8 +602,9 @@ namespace NiceDockCad
         /// </param>
         private void ApplyAppearance(bool rebuildContextMenu = true)
         {
-            // ① 主界面表面：SkinService 内部判定亚克力（支持且开启 → DWM 模糊+皮肤色着色，玻璃高光；否则实色底）
-            _skinService.ApplyMainSurface(GlassBorder, this, _appConfig);
+            // ① 先确定是否进入互斥的 3D 桌面背景模式（会改变 Padding / BorderThickness）。
+            _desktopScene?.Update(_appConfig);
+            ApplyMainSurfaceMode();
 
             // ② 全局画刷：SkinThemeManager.Apply 内部先应用 UI 主题（浅/深）再派生皮肤画刷，顺序不能反
             SkinThemeManager.Apply(_appConfig);
@@ -604,10 +612,6 @@ namespace NiceDockCad
             // ③ 置顶开关（#18）：由配置驱动，取代 XAML 里写死且改不了的 Topmost="True"。
             //    放在统一外观入口，启动、设置变更、跟随系统切换三条路径都会覆盖到。
             Topmost = _appConfig.AlwaysOnTop;
-
-            // 3D 桌面装饰层只改自身内边距与装饰元素，不参与皮肤画刷派生。
-            _desktopScene?.Update(_appConfig);
-            UpdateDesktopEffectHostVisibility();
 
             if (rebuildContextMenu)
             {
@@ -621,8 +625,32 @@ namespace NiceDockCad
         }
 
         /// <summary>
-        /// 3D 桌面启用时隐藏旧的扫描光 / 环境动画层，避免彩色玻璃背景从桌面边缘透出。
-        /// 关闭或切到竖排后恢复宿主可见性；具体动画子元素仍由原动画服务决定。
+        /// 主界面背景二选一：3D 桌面激活时彻底停用原皮肤 / 亚克力表面；
+        /// 未激活时走原有 SkinService 路径。两套背景不叠加。
+        /// </summary>
+        private void ApplyMainSurfaceMode()
+        {
+            bool desktopActive = _desktopScene?.IsActive == true;
+
+            if (desktopActive)
+            {
+                if (AcrylicService.GetHandle(this) is { } handle)
+                    AcrylicService.Disable(handle);
+
+                GlassBorder.Background = Brushes.Transparent;
+                GlassBorder.BorderBrush = Brushes.Transparent;
+            }
+            else
+            {
+                _skinService.ApplyMainSurface(GlassBorder, this, _appConfig);
+            }
+
+            UpdateDesktopEffectHostVisibility();
+        }
+
+        /// <summary>
+        /// 3D 桌面启用时隐藏旧的扫描光 / 环境动画层；关闭或切到竖排后恢复宿主可见性。
+        /// 动画服务本身的启停由 <see cref="ApplyDockBackgroundAnimation"/> 统一处理。
         /// </summary>
         private void UpdateDesktopEffectHostVisibility()
         {
@@ -769,7 +797,8 @@ namespace NiceDockCad
                 _appConfig.IconOrientation = newOrientation;
                 _appConfig.IconPagePlacement = newPlacement;
                 _desktopScene?.Update(_appConfig);
-                UpdateDesktopEffectHostVisibility();
+                ApplyMainSurfaceMode();
+                ApplyDockBackgroundAnimation();
 
                 // 手动拖拽结束时执行边缘吸附（仅拖拽时触发，增删按钮等操作不吸附）
                 _positionService.SnapToEdgeIfNeeded(this, newMode, screen, _monitorService, _appConfig.MultiMonitorEnabled);

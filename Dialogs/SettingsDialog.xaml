@@ -538,7 +538,7 @@
                             <ContentControl Style="{StaticResource ND.SettingRow}"
                                             nd:SettingRow.Icon="&#xE7F4;"
                                             nd:SettingRow.Title="3D 桌面效果"
-                                            nd:SettingRow.Description="横排停靠时显示透视桌面和图标投影；竖排停靠时自动暂停。">
+                                            nd:SettingRow.Description="开启后替换原皮肤和光效背景，显示透视桌面与图标投影；竖排停靠时自动暂停。">
                                 <CheckBox x:Name="Desktop3DCheck" Content="启用"/>
                             </ContentControl>
                         </StackPanel>
