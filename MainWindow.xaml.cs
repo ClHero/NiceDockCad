@@ -83,8 +83,9 @@ namespace NiceDockCad
 
             _desktopScene = new DockDesktopSceneService(
                 GlassBorder,
-                CurrentContainer,
+                MainContainer,
                 DesktopSceneHost,
+                DesktopBackdrop,
                 DesktopFront,
                 DesktopSurface,
                 DesktopFarEdge,
@@ -606,6 +607,7 @@ namespace NiceDockCad
 
             // 3D 桌面装饰层只改自身内边距与装饰元素，不参与皮肤画刷派生。
             _desktopScene?.Update(_appConfig);
+            UpdateDesktopEffectHostVisibility();
 
             if (rebuildContextMenu)
             {
@@ -616,6 +618,18 @@ namespace NiceDockCad
             // ⑤ 把外观变更推给已打开的 IconPage：旧实现只在构造 / Opened 时上底色，
             //    拖不透明度滑块、换皮肤对已弹出的窗口毫无反应（#17 实时预览 / #20 强调色联动）。
             ReapplyOpenIconPages();
+        }
+
+        /// <summary>
+        /// 3D 桌面启用时隐藏旧的扫描光 / 环境动画层，避免彩色玻璃背景从桌面边缘透出。
+        /// 关闭或切到竖排后恢复宿主可见性；具体动画子元素仍由原动画服务决定。
+        /// </summary>
+        private void UpdateDesktopEffectHostVisibility()
+        {
+            bool desktopActive = _desktopScene?.IsActive == true;
+            var visibility = desktopActive ? Visibility.Collapsed : Visibility.Visible;
+            SweepHost.Visibility = visibility;
+            AmbientHost.Visibility = visibility;
         }
 
         /// <summary>
@@ -755,6 +769,7 @@ namespace NiceDockCad
                 _appConfig.IconOrientation = newOrientation;
                 _appConfig.IconPagePlacement = newPlacement;
                 _desktopScene?.Update(_appConfig);
+                UpdateDesktopEffectHostVisibility();
 
                 // 手动拖拽结束时执行边缘吸附（仅拖拽时触发，增删按钮等操作不吸附）
                 _positionService.SnapToEdgeIfNeeded(this, newMode, screen, _monitorService, _appConfig.MultiMonitorEnabled);

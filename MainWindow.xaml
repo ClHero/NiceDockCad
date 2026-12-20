@@ -134,6 +134,15 @@
                     Margin="-8"
                     IsHitTestVisible="False"
                     Visibility="Collapsed">
+                <Path x:Name="DesktopBackdrop" IsHitTestVisible="False">
+                    <Path.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#2B211B" Offset="0"/>
+                            <GradientStop Color="#17100D" Offset="0.62"/>
+                            <GradientStop Color="#0E0907" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Path.Fill>
+                </Path>
                 <Path x:Name="DesktopFront" IsHitTestVisible="False">
                     <Path.Fill>
                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">

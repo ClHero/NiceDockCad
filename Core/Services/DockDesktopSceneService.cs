@@ -22,13 +22,14 @@ namespace NiceDockCad.Core.Services
         private const double BottomPadding = 46;
         private const double SideOverhang = 20;
         private const double FarEdgeInset = 13;
-        private const double FarOverlap = 10;
+        private const double FarOverlap = 15;
         private const double FrontHeight = 10;
         private const double CornerRadius = 16;
 
         private readonly Border _surfaceBorder;
         private readonly FrameworkElement _iconHost;
         private readonly Canvas _sceneHost;
+        private readonly Path _backdropPath;
         private readonly Path _frontPath;
         private readonly Path _surfacePath;
         private readonly Path _farEdgePath;
@@ -42,10 +43,14 @@ namespace NiceDockCad.Core.Services
         private bool _horizontalEnabled;
         private bool _renderQueued;
 
+        /// <summary>当前是否真正显示 3D 桌面（开关开启且为横排）。</summary>
+        public bool IsActive => _horizontalEnabled && _sceneHost.Visibility == Visibility.Visible;
+
         public DockDesktopSceneService(
             Border surfaceBorder,
             FrameworkElement iconHost,
             Canvas sceneHost,
+            Path backdropPath,
             Path frontPath,
             Path surfacePath,
             Path farEdgePath,
@@ -54,6 +59,7 @@ namespace NiceDockCad.Core.Services
             _surfaceBorder = surfaceBorder ?? throw new ArgumentNullException(nameof(surfaceBorder));
             _iconHost = iconHost ?? throw new ArgumentNullException(nameof(iconHost));
             _sceneHost = sceneHost ?? throw new ArgumentNullException(nameof(sceneHost));
+            _backdropPath = backdropPath ?? throw new ArgumentNullException(nameof(backdropPath));
             _frontPath = frontPath ?? throw new ArgumentNullException(nameof(frontPath));
             _surfacePath = surfacePath ?? throw new ArgumentNullException(nameof(surfacePath));
             _farEdgePath = farEdgePath ?? throw new ArgumentNullException(nameof(farEdgePath));
@@ -140,6 +146,8 @@ namespace NiceDockCad.Core.Services
             if (farRight <= farLeft || nearRight <= nearLeft || nearY <= farY)
                 return;
 
+            _backdropPath.Data = CreateRectangleGeometry(0, 0, width, height);
+
             _surfacePath.Data = CreatePolygonGeometry(
                 new Point(farLeft, farY),
                 new Point(farRight, farY),
@@ -163,8 +171,27 @@ namespace NiceDockCad.Core.Services
 
         private Panel? FindPanel()
         {
-            if (_iconHost is Decorator decorator)
-                return decorator.Child as Panel;
+            // 无感刷新会交换 CurrentContainer / BackupContainer 两个字段引用，
+            // 因此不能缓存某个 Decorator；始终从稳定的 MainContainer 视觉树中找当前可见面板。
+            if (_iconHost is Decorator singleDecorator)
+                return singleDecorator.Child as Panel;
+
+            if (_iconHost is Panel parentPanel)
+            {
+                Panel? fallback = null;
+                foreach (var child in parentPanel.Children)
+                {
+                    if (child is not Decorator decorator || decorator.Child is not Panel panel)
+                        continue;
+
+                    fallback ??= panel;
+                    if (decorator.Visibility == Visibility.Visible)
+                        return panel;
+                }
+
+                return fallback;
+            }
+
             return _iconHost as Panel;
         }
 
@@ -219,11 +246,20 @@ namespace NiceDockCad.Core.Services
             var panel = _panel ?? FindPanel();
             if (panel == null) return;
 
+            bool changed = false;
             foreach (var child in panel.Children)
             {
-                if (child is FrameworkElement element)
+                if (child is FrameworkElement element &&
+                    element.VerticalAlignment != VerticalAlignment.Bottom)
+                {
                     element.VerticalAlignment = VerticalAlignment.Bottom;
+                    changed = true;
+                }
             }
+
+            // 首次把不同尺寸的按钮改为底对齐后，立即拿到新的排列坐标，避免桌面线仍按旧布局绘制。
+            if (changed)
+                _iconHost.UpdateLayout();
         }
 
         private void RenderShadows(Panel? panel)
@@ -269,13 +305,13 @@ namespace NiceDockCad.Core.Services
                     continue;
                 }
 
-                double shadowWidth = Math.Max(14, itemBounds.Width * 0.72);
-                double shadowHeight = Clamp(itemBounds.Width * 0.17, 7, 13);
+                double shadowWidth = Math.Max(16, itemBounds.Width * 0.88);
+                double shadowHeight = Clamp(itemBounds.Width * 0.24, 10, 18);
 
                 shadow.Width = shadowWidth;
                 shadow.Height = shadowHeight;
                 Canvas.SetLeft(shadow, itemBounds.Left + itemBounds.Width / 2 - shadowWidth / 2);
-                Canvas.SetTop(shadow, itemBounds.Bottom - shadowHeight * 0.58);
+                Canvas.SetTop(shadow, itemBounds.Bottom - shadowHeight * 0.35);
             }
 
             if (_shadows.Count == alive.Count) return;
@@ -320,6 +356,13 @@ namespace NiceDockCad.Core.Services
             return geometry;
         }
 
+        private static Geometry CreateRectangleGeometry(double x, double y, double width, double height)
+        {
+            var geometry = new RectangleGeometry(new Rect(x, y, width, height));
+            geometry.Freeze();
+            return geometry;
+        }
+
         private static double Clamp(double value, double min, double max)
             => Math.Max(min, Math.Min(max, value));
 
@@ -332,8 +375,8 @@ namespace NiceDockCad.Core.Services
                 RadiusX = 0.5,
                 RadiusY = 0.5
             };
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x5C, 0x00, 0x00, 0x00), 0));
-            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x24, 0x00, 0x00, 0x00), 0.58));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0xB8, 0x00, 0x00, 0x00), 0));
+            brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x5C, 0x00, 0x00, 0x00), 0.58));
             brush.GradientStops.Add(new GradientStop(Color.FromArgb(0x00, 0x00, 0x00, 0x00), 1));
             brush.Freeze();
             return brush;
