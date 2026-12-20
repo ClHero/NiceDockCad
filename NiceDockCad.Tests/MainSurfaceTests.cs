@@ -55,11 +55,11 @@ namespace NiceDockCad.Tests
                 MainSurfaceResolver.DesktopTopPadding,
                 MainSurfaceResolver.DesktopHorizontalPadding,
                 MainSurfaceResolver.DesktopBottomPadding), plan.DockPadding);
-            // 旧光效宿主隐藏、背景动画全部停用（即使配置里总开关是开的）
-            Assert.Equal(Visibility.Collapsed, plan.EffectHostsVisibility);
-            Assert.Null(plan.BackgroundAnimation);
+            // 背景光效层在 3D 下同样显示并播放（应用器裁剪到桌面轮廓内），与 2D 同源
+            Assert.Equal(Visibility.Visible, plan.EffectHostsVisibility);
+            Assert.Equal(DockAnimationKind.Aurora, plan.BackgroundAnimation);
             Assert.False(plan.SweepEnabled);
-            Assert.False(plan.AmbientEnabled);
+            Assert.True(plan.AmbientEnabled);
         }
 
         [Fact]
@@ -198,11 +198,12 @@ namespace NiceDockCad.Tests
 
                 if (expect3D)
                 {
-                    // 3D 激活时不允许残留任何 2D 要素
+                    // 3D 激活时不允许残留任何 2D 表面 / 亚克力 / DWM 合成要素
                     Assert.False(plan.Composition.Acrylic, tag);
                     Assert.Equal(DwmCornerPreference.DoNotRound, plan.Composition.Corner);
-                    Assert.Equal(Visibility.Collapsed, plan.EffectHostsVisibility);
-                    Assert.Null(plan.BackgroundAnimation);
+                    // 背景光效在 3D 桌面同样生效（裁剪到桌面轮廓内）
+                    Assert.Equal(Visibility.Visible, plan.EffectHostsVisibility);
+                    Assert.Equal(enableAnimations ? kind : (DockAnimationKind?)null, plan.BackgroundAnimation);
                 }
                 else
                 {
@@ -224,11 +225,11 @@ namespace NiceDockCad.Tests
 
             var a = MainSurfaceResolver.ResolveSettingAvailability(config, acrylicSupported: true);
 
-            // 2D 主界面专属项：3D 下不生效 → 禁用变灰
-            Assert.False(a.BackgroundAnimation);
+            // 只作用于 2D 停靠栏表面本身的项：3D 下不生效 → 禁用变灰
             Assert.False(a.Acrylic);
             Assert.False(a.MainOpacity);
-            // 仍然生效的项：保持可用
+            // 仍然生效的项：保持可用（背景光效在 3D 桌面轮廓内同样播放）
+            Assert.True(a.BackgroundAnimation);
             Assert.True(a.PopupOpacity);
             Assert.True(a.SkinAndTheme);
             Assert.True(a.BasicAnimations);
@@ -268,12 +269,13 @@ namespace NiceDockCad.Tests
                 var a2D = MainSurfaceResolver.ResolveSettingAvailability(config2D, supported);
                 var a3D = MainSurfaceResolver.ResolveSettingAvailability(config3D, supported);
 
-                // 3D 只能让「2D 主界面专属」的三项失效，其余可用性不受影响
+                // 3D 只会让「2D 停靠栏表面专属」的亚克力与不透明度失效，其余可用性不受影响
+                Assert.Equal(a2D.BackgroundAnimation, a3D.BackgroundAnimation);
                 Assert.Equal(a2D.PopupOpacity, a3D.PopupOpacity);
                 Assert.Equal(a2D.SkinAndTheme, a3D.SkinAndTheme);
                 Assert.Equal(a2D.BasicAnimations, a3D.BasicAnimations);
                 Assert.Equal(a2D.FrameRate, a3D.FrameRate);
-                Assert.False(a3D.BackgroundAnimation);
+                Assert.True(a3D.BackgroundAnimation);
                 Assert.False(a3D.Acrylic);
                 Assert.False(a3D.MainOpacity);
                 Assert.True(a2D.BackgroundAnimation);
@@ -482,8 +484,9 @@ namespace NiceDockCad.Tests
                 Assert.True(target.GlassTransparent);
                 Assert.False(target.AccentOn);
                 Assert.Equal(DwmCornerPreference.DoNotRound, target.Corner);
-                Assert.Equal(Visibility.Collapsed, target.Hosts);
-                Assert.Null(target.Animation);
+                // 背景光效在 3D 下继续生效（3D plan 用的是 Aurora）
+                Assert.Equal(Visibility.Visible, target.Hosts);
+                Assert.Equal(DockAnimationKind.Aurora, target.Animation);
                 Assert.Equal(new Thickness(0), target.BorderThickness);
             }
 

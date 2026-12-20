@@ -70,6 +70,16 @@ namespace NiceDockCad.Core.Services
         /// <summary>当前是否真正显示 3D 桌面（开关开启且为横排）。</summary>
         public bool IsActive => _horizontalEnabled && _sceneHost.Visibility == Visibility.Visible;
 
+        /// <summary>
+        /// 3D 桌面整体外轮廓（台面 + 前沿的圆角多边形，场景坐标系）。
+        /// 供背景光效层裁剪用：光效只落在桌面台面上，不飘到窗口其余透明区域。
+        /// 2D 或尚未完成首次布局时为 null。
+        /// </summary>
+        public Geometry? DesktopClipGeometry { get; private set; }
+
+        /// <summary>桌面轮廓几何发生变化（首次计算 / 尺寸变化 / 退出 3D 清空）时触发，UI 线程。</summary>
+        public event Action<Geometry?>? DesktopClipGeometryChanged;
+
         public DockDesktopSceneService(
             FrameworkElement iconHost,
             Canvas sceneHost,
@@ -176,6 +186,11 @@ namespace NiceDockCad.Core.Services
                 RestoreButtonChrome();
                 ClearShadows();
                 ResetGeometryCache();
+                if (DesktopClipGeometry != null)
+                {
+                    DesktopClipGeometry = null;
+                    DesktopClipGeometryChanged?.Invoke(null);
+                }
             }
         }
 
@@ -291,6 +306,10 @@ namespace NiceDockCad.Core.Services
                 _lastNearLeft = nearLeft;
                 _lastNearRight = nearRight;
                 _hasGeometryCache = true;
+
+                // 桌面外轮廓同步给背景光效层做裁剪（与 _frontPath 共用同一份冻结几何）
+                DesktopClipGeometry = _frontPath.Data;
+                DesktopClipGeometryChanged?.Invoke(DesktopClipGeometry);
             }
 
             RenderShadows(panel);

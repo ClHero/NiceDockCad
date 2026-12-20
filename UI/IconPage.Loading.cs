@@ -1,5 +1,6 @@
 using NiceDockCad.Core.Services;
 using System;
+using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -26,9 +27,15 @@ namespace NiceDockCad.UI
         /// <summary>进度条轨道宽度（与 XAML 里 StackPanel 宽度一致，代码里也要用它换算）。</summary>
         private const double LoadingTrackWidth = 176;
 
-        private long _loadingProgressStamp;
         private int _loadingDone;
         private int _loadingTotal;
+
+        // 预提取进度「每帧取最新值」合并：工作线程每完成一个图标就写这里，
+        // UI 端每帧最多更新一次，既不丢中间数字（旧实现 80ms 节流会把快速加载的
+        // 中间进度整批吞掉，只剩 0 和最终数字），也不会为每个图标都排一次调度。
+        private int _pendingProgressDone = -1;
+        private int _pendingProgressTotal;
+        private int _progressUpdateQueued;
 
         /// <summary>总数未知时调用：跑马灯 + 「正在加载…」。</summary>
         private void ShowLoadingIndeterminate()
@@ -75,24 +82,33 @@ namespace NiceDockCad.UI
         }
 
         /// <summary>
-        /// 预提取进度回调：**在 STA 工作线程上被调用**，因此先做节流，再切回 UI 线程。
-        /// <para>节流 80ms：30 个图标不会产生 30 次布局/动画重排，肉眼仍连续。</para>
+        /// 预提取进度回调：**在 STA 工作线程上被调用**。
+        /// <para>
+        /// 只记录「最新已完成数」，并用一个已排队标记做每帧合并：
+        /// 先到的一两个回调立刻排到 Render 优先级，后续同一帧内的回调只刷新记录值，
+        /// UI 线程下一次执行时直接显示最新数字 —— 加载快时也能看到逐个/成组的数字递增，
+        /// 加载慢时界面也不会被成百上千次调度拖慢。
+        /// </para>
         /// </summary>
         private void OnIconPrefetchProgress(int done, int total)
         {
             if (_disposed || total <= 0) return;
 
-            long now = Environment.TickCount64;
-            bool finished = done >= total;
-            if (!finished && now - _loadingProgressStamp < 80) return;
-            _loadingProgressStamp = now;
+            Interlocked.Exchange(ref _pendingProgressDone, done);
+            Interlocked.Exchange(ref _pendingProgressTotal, total);
+
+            if (Interlocked.Exchange(ref _progressUpdateQueued, 1) == 1) return;
 
             // Render 优先级：比 Background 可靠（见 MainWindow 指针探针的同类坑），
             // 又不抢占用户输入。
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                Interlocked.Exchange(ref _progressUpdateQueued, 0);
                 if (_disposed) return;
-                ApplyLoadingProgress(done, total);
+                int latestDone = Interlocked.Exchange(ref _pendingProgressDone, -1);
+                int latestTotal = Interlocked.Exchange(ref _pendingProgressTotal, 0);
+                if (latestDone >= 0 && latestTotal > 0)
+                    ApplyLoadingProgress(latestDone, latestTotal);
             }), DispatcherPriority.Render);
         }
 

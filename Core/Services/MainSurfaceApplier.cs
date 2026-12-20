@@ -87,6 +87,7 @@ namespace NiceDockCad.Core.Services
     {
         private readonly Window _window;
         private readonly Border _glassBorder;
+        private readonly FrameworkElement _effectClipHost;
         private readonly FrameworkElement _sweepHost;
         private readonly FrameworkElement _ambientHost;
         private readonly DockSweepAnimationService _sweepService;
@@ -96,6 +97,7 @@ namespace NiceDockCad.Core.Services
         public WpfMainSurfaceTarget(
             Window window,
             Border glassBorder,
+            FrameworkElement effectClipHost,
             FrameworkElement sweepHost,
             FrameworkElement ambientHost,
             DockSweepAnimationService sweepService,
@@ -104,11 +106,19 @@ namespace NiceDockCad.Core.Services
         {
             _window = window ?? throw new ArgumentNullException(nameof(window));
             _glassBorder = glassBorder ?? throw new ArgumentNullException(nameof(glassBorder));
+            _effectClipHost = effectClipHost ?? throw new ArgumentNullException(nameof(effectClipHost));
             _sweepHost = sweepHost ?? throw new ArgumentNullException(nameof(sweepHost));
             _ambientHost = ambientHost ?? throw new ArgumentNullException(nameof(ambientHost));
             _sweepService = sweepService ?? throw new ArgumentNullException(nameof(sweepService));
             _ambientService = ambientService ?? throw new ArgumentNullException(nameof(ambientService));
             _desktopScene = desktopScene ?? throw new ArgumentNullException(nameof(desktopScene));
+
+            // 3D 桌面几何变化（首次布局 / 窗口尺寸变化）时，同步更新光效层裁剪范围
+            _desktopScene.DesktopClipGeometryChanged += geometry =>
+            {
+                if (_desktopScene.IsActive)
+                    _effectClipHost.Clip = geometry;
+            };
         }
 
         public bool ApplyWindowComposition(MainSurfacePlan plan)
@@ -136,9 +146,19 @@ namespace NiceDockCad.Core.Services
         {
             _glassBorder.Padding = plan.DockPadding;
             _glassBorder.BorderThickness = plan.DockBorderThickness;
+            // 光效容器与 3D 桌面场景层共用同一坐标系：负边距抵消外壳 Padding，覆盖整个窗口
+            _effectClipHost.Margin = new Thickness(
+                -plan.DockPadding.Left, -plan.DockPadding.Top,
+                -plan.DockPadding.Right, -plan.DockPadding.Bottom);
         }
 
-        public void ApplyDesktopScene(MainSurfacePlan plan) => _desktopScene.Update(plan);
+        public void ApplyDesktopScene(MainSurfacePlan plan)
+        {
+            _desktopScene.Update(plan);
+            // 3D：光效裁剪到桌面轮廓（几何由场景层在布局后回填）；
+            // 2D：撤掉桌面裁剪，交回各动画服务按外壳圆角自行裁剪。
+            _effectClipHost.Clip = plan.Is3DDesktop ? _desktopScene.DesktopClipGeometry : null;
+        }
 
         public void SetEffectHostsVisibility(Visibility visibility)
         {

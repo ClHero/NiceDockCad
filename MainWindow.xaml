@@ -39,8 +39,16 @@
                  ★ 圆角 Clip 由服务在尺寸变化时设置；XAML 里的 X=-72 只是布局前兜底。
                  ★ Fill 故意不绑 DynamicResource：彩色渐变由 DockSweepAnimationService 在 Attach 时
                    从共用调色板生成并赋给 Fill；若这里绑 Sweep.Brush，换肤时会把渐变覆盖回单色。 -->
+            <!-- 背景光效裁剪容器（扫描光线 + 互斥背景动画）：
+                 · 2D：Margin=-8 抵消 GlassBorder Padding=8，铺满整个玻璃面板；各动画服务自己按圆角裁剪。
+                 · 3D：MainSurfaceApplier 把 Margin 同步为 -DockPadding，并把 Clip 设为 3D 桌面轮廓，
+                       光效因此只落在桌面台面上（位于桌面之上、图标之下）。
+                 子元素自身不再带负边距，尺寸与容器一致。 -->
+            <Grid x:Name="EffectClipHost"
+                  Panel.ZIndex="1"
+                  Margin="-8"
+                  IsHitTestVisible="False">
             <Border x:Name="SweepHost"
-                    Margin="-8"
                     HorizontalAlignment="Stretch"
                     VerticalAlignment="Stretch"
                     IsHitTestVisible="False">
@@ -70,7 +78,7 @@
                  ★ 运动靠【画刷的 RelativeTransform 平移】实现：只动渲染不触发布局，
                    配合 SpreadMethod=Repeat + 首尾同色实现无缝循环，比移动超宽矩形更安全也更省。
                  ★ Margin=-8 与 SweepHost 同理，抵消 GlassBorder Padding，铺满整个玻璃面板。 -->
-            <Grid x:Name="AmbientHost" Margin="-8" IsHitTestVisible="False">
+            <Grid x:Name="AmbientHost" IsHitTestVisible="False">
                 <!-- 呼吸光晕：彩色径向柔光（Fill 的 Color 由服务每次呼吸切换；透明度交给遮罩塑形） -->
                 <Rectangle x:Name="GlowRect"
                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
@@ -126,11 +134,13 @@
                      绝不在最亮时移动，否则会变成“飘走的光点”而不是闪烁的星星 -->
                 <Canvas x:Name="StardustCanvas" Visibility="Collapsed"/>
             </Grid>
+            </Grid>
 
             <!-- 3D 桌面装饰层：Canvas 自身测量尺寸为 0，不会把动态几何反馈给 SizeToContent 窗口；
                  不参与命中测试，只含透视桌面（梯形台面 + 前沿厚度），其余区域保持透明。
-                 几何与图标投影由 DockDesktopSceneService 生成，必须位于 MainContainer 之下。 -->
+                 几何与图标投影由 DockDesktopSceneService 生成，位于光效层与图标之下。 -->
             <Canvas x:Name="DesktopSceneHost"
+                    Panel.ZIndex="0"
                     Margin="-8"
                     IsHitTestVisible="False"
                     Visibility="Collapsed">
@@ -165,7 +175,7 @@
                       StrokeEndLineCap="Round"/>
             </Canvas>
 
-            <Grid x:Name="MainContainer" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <Grid x:Name="MainContainer" Panel.ZIndex="2" HorizontalAlignment="Left" VerticalAlignment="Top">
                 <Decorator x:Name="CurrentContainer" 
                            HorizontalAlignment="Left" 
                            VerticalAlignment="Top"/>

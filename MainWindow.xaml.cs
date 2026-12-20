@@ -89,7 +89,7 @@ namespace NiceDockCad
 
             // 主界面外观的唯一应用出口：解析配置 → 一次性落盘到窗口（GlassBorder / DWM 合成 / 3D 场景 / 背景动画）
             _surfaceApplier = new MainSurfaceApplier(new WpfMainSurfaceTarget(
-                this, GlassBorder, SweepHost, AmbientHost, _sweepService, _ambientService, _desktopScene));
+                this, GlassBorder, EffectClipHost, SweepHost, AmbientHost, _sweepService, _ambientService, _desktopScene));
 
             // 初始化基础服务
             _configService = new JsonConfigService();

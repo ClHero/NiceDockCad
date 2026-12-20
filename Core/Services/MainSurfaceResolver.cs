@@ -53,7 +53,8 @@ namespace NiceDockCad.Core.Services
             Color tint = SkinThemeManager.ResolveDockBase(config);
             DesktopSurfacePalette desktop = DesktopSurfacePalette.Resolve(tint);
 
-            // ── 3D 桌面：整窗透明，彻底停用 2D 表面 / 亚克力 / 旧光效 / 背景动画 ──
+            // ── 3D 桌面：整窗透明，停用 2D 表面 / 亚克力 / DWM 合成；背景光效同样作用到 3D 桌面 ──
+            // 光效层由应用器裁剪到桌面轮廓内（桌面之上、图标之下），配置与 2D 完全同源。
             if (Is3DDesktopActive(config))
             {
                 return new MainSurfacePlan
@@ -67,8 +68,8 @@ namespace NiceDockCad.Core.Services
                         DesktopHorizontalPadding, DesktopBottomPadding),
                     DockBorderThickness = new Thickness(0),
                     Composition = MainWindowComposition.None,
-                    EffectHostsVisibility = Visibility.Collapsed,
-                    BackgroundAnimation = null
+                    EffectHostsVisibility = Visibility.Visible,
+                    BackgroundAnimation = config.EnableAnimations ? config.ActiveDockAnimation : null
                 };
             }
 
@@ -95,9 +96,10 @@ namespace NiceDockCad.Core.Services
         /// <summary>
         /// 外观相关设置在「当前模式下」是否可用（设置界面据此变灰禁用）。
         /// <para>
-        /// ★ 判定与 <see cref="Resolve"/> 同源：3D 桌面开关打开后，凡是只作用于 2D 主界面的
-        ///   项（背景光效、亚克力毛玻璃、主界面背景不透明度）在 3D 下不生效 → 变灰；
-        ///   仍然生效的项（弹出页不透明度、皮肤 / 深浅模式、自定义色、基本动画、帧率）保持可调。
+        /// ★ 判定与 <see cref="Resolve"/> 同源：3D 桌面开关打开后，凡是只作用于 2D 停靠栏
+        ///   表面本身的项（亚克力毛玻璃、主界面背景不透明度）在 3D 下不生效 → 变灰；
+        ///   仍然生效的项（背景光效 / 动画、弹出页不透明度、皮肤 / 深浅模式、自定义色、
+        ///   基本动画、帧率）保持可调 —— 背景光效在 3D 下裁剪到桌面轮廓内播放。
         /// </para>
         /// </summary>
         /// <param name="config">当前配置（设置对话框传入草稿即可即时联动）。</param>
@@ -106,11 +108,11 @@ namespace NiceDockCad.Core.Services
         {
             if (config == null) throw new ArgumentNullException(nameof(config));
 
-            // 以「3D 开关是否打开」为准：开关一开，2D 专属项就变灰（竖排暂停时规则也保持一致，不来回跳）
+            // 以「3D 开关是否打开」为准：开关一开，2D 停靠栏表面专属项就变灰（竖排暂停时规则也保持一致，不来回跳）
             if (config.Enable3DDesktop)
             {
                 return new MainSurfaceSettingAvailability(
-                    BackgroundAnimation: false,
+                    BackgroundAnimation: true,
                     Acrylic: false,
                     MainOpacity: false,
                     PopupOpacity: true,
