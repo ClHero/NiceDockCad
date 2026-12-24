@@ -234,6 +234,14 @@ namespace NiceDockCad.UI
                 _ = StartCloseDelay();
             };
 
+            // ★ 禁止 ScrollViewer 因图标按钮获得键盘焦点而自动滚动。
+            //   SelectIcon 的 btn.Focus() / Keyboard.Focus(btn)（以及鼠标按下时的焦点转移）
+            //   会引发 FrameworkElement.RequestBringIntoView。该事件是【冒泡】事件，
+            //   ScrollViewer 通过 class handler 先于任何祖先（RootBorder）的实例 handler 处理，
+            //   因此必须挂在 ScrollViewer 的直接子级 IconContainer 上，在冒泡到 ScrollViewer
+            //   之前标记 Handled，才能真正阻止焦点改变 VerticalOffset。
+            IconContainer.RequestBringIntoView += (s, e) => e.Handled = true;
+
             // ★ Canvas 空白区域点击：取消重命名 + 取消图标选中
             IconContainer.MouseLeftButtonDown += (s, e) =>
             {

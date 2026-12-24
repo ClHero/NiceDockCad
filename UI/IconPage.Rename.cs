@@ -45,12 +45,6 @@ namespace NiceDockCad.UI
         private double? _svHeightBeforeGrow;
 
         /// <summary>
-        /// 进入「选中加高」前的滚动位置。视口被临时撑大时 ScrollViewer 会夹取 VerticalOffset，
-        /// 只有记住这个基准值，还原高度后才能把视图放回原处。
-        /// </summary>
-        private double? _svOffsetBeforeGrow;
-
-        /// <summary>
         /// 键盘快捷键路由：F2 重命名 / Delete 删除 / Escape 取消。
         /// </summary>
         /// <summary>

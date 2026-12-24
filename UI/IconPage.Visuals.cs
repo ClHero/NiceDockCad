@@ -110,11 +110,9 @@ namespace NiceDockCad.UI
         /// </summary>
         private void GrowSelectedButton(Button btn)
         {
-            // 记录 ScrollViewer 原高度与滚动位置，供取消选中时还原（不改动整个弹窗边框）
+            // 记录 ScrollViewer 原高度，供取消选中时还原（不改动整个弹窗边框）
             if (!_svHeightBeforeGrow.HasValue)
                 _svHeightBeforeGrow = IconScrollViewer.Height;
-            if (!_svOffsetBeforeGrow.HasValue)
-                _svOffsetBeforeGrow = IconScrollViewer.VerticalOffset;
 
             // 按钮改为「有地板的自适应高度」：图标顶部锚定不动，标签/编辑框向下延展。
             // ★ 地板 = 悬停时的固定高度：名称≤两行时外框保持与悬停/焦点态一致，
@@ -130,13 +128,14 @@ namespace NiceDockCad.UI
 
         /// <summary>
         /// 取消选中时调用：还原按钮固定高度、ZIndex，并还原 ScrollViewer 高度。
-        /// ★ 还原高度会再次改变可滚动范围，必须同时把 VerticalOffset 恢复到变更前的值，
-        ///   否则「选中 → 取消选中」也会把滚动位置留在顶部。
+        /// <para>★ 绝不再「恢复」旧的 VerticalOffset：选中期间的撑高由
+        /// <see cref="IconPageMetrics.SafeViewportHeightForSelectedButton"/> 保证不夹取滚动位置，
+        /// 还原高度（视口变小 → 可滚动范围变大）同样不会夹取；而用户可能在选中之后主动滚动过，
+        /// 记住并写回旧 offset 反而会把视图强行拉回旧行 —— 这正是 7 行页面滚动后点击首行/末行
+        /// 出现「整页跳动一行、被点行被隐藏」的根因。</para>
         /// </summary>
         private void RestoreSelectedButton(Button btn)
         {
-            // 用「加高前」的基准位置兜底：若视口曾被撑大，当前 offset 可能已是被夹取后的值。
-            double offset = _svOffsetBeforeGrow ?? IconScrollViewer.VerticalOffset;
             btn.Height = IconPageMetrics.IconButtonFloorHeight(_itemSize);
             // 清掉自适应地板，恢复为固定高度，避免下次悬停/选中时残留旧下限
             btn.MinHeight = 0;
@@ -146,9 +145,7 @@ namespace NiceDockCad.UI
                 IconScrollViewer.Height = _svHeightBeforeGrow.Value;
                 _svHeightBeforeGrow = null;
             }
-            _svOffsetBeforeGrow = null;
             this.UpdateLayout();
-            IconScrollViewer.ScrollToVerticalOffset(offset);
         }
 
         /// <summary>
@@ -158,7 +155,8 @@ namespace NiceDockCad.UI
         ///   VerticalOffset 开始。旧实现直接用 top+height 当视口高度，选中第 7 行以后的图标时
         ///   会把 480 的视口撑到 550+，WPF 随即把 VerticalOffset 夹到 0 —— 表现就是
         ///   「图标超过 36 个后，一点/右击靠后的图标，IconPage 滚回最上面」。
-        ///   这里换算成视口坐标，并在调整高度后把滚动位置原样还回去。</para>
+        ///   这里换算成视口坐标，并通过 <see cref="IconPageMetrics.SafeViewportHeightForSelectedButton"/>
+        ///   把高度上限锁在「不夹取当前 VerticalOffset」，选中只做高亮/加高、绝不挪动行位置。</para>
         /// </summary>
         private void FitScrollViewerToSelectedButton(Button btn)
         {
@@ -166,16 +164,32 @@ namespace NiceDockCad.UI
             if (double.IsNaN(top)) top = 0;
             double offset = IconScrollViewer.VerticalOffset;
 
-            // 按钮底部在「当前视口」中的 Y（按钮在视口上方时为负，不需扩展）
-            double needed = IconPageMetrics.RequiredViewportHeight(top, btn.ActualHeight, offset, 4);
-            if (double.IsNaN(IconScrollViewer.Height) || IconScrollViewer.Height < needed)
-            {
-                IconScrollViewer.Height = needed;
-                // 改 Height 会触发一次 layout，WPF 会按新的 ScrollableHeight 夹取 offset；
-                // 布局完成后立刻还原，避免用户看到视图跳到顶部。
-                this.UpdateLayout();
-                IconScrollViewer.ScrollToVerticalOffset(offset);
-            }
+            double baseHeight = _svHeightBeforeGrow ?? _scrollViewerHeight;
+            if (double.IsNaN(baseHeight) || baseHeight <= 0)
+                baseHeight = IconScrollViewer.ActualHeight;
+
+            // 内容真实高度：优先当前 ExtentHeight（GrowSelectedButton 中已 UpdateLayout），
+            // 尚未就绪时退回 Canvas 的显式高度。
+            double extentHeight = IconScrollViewer.ExtentHeight;
+            if (double.IsNaN(extentHeight) || extentHeight <= 0)
+                extentHeight = IconContainer.ActualHeight > 0 ? IconContainer.ActualHeight : IconContainer.Height;
+            if (double.IsNaN(extentHeight) || extentHeight <= 0)
+                extentHeight = baseHeight;
+
+            // ★ 视口扩展必须以「不夹取当前滚动位置」为硬上限，否则选中会把视图弹回顶部
+            //   （>36 图标、已滚动时点显示首行 / 倒数第二行尤甚）。
+            double target = IconPageMetrics.SafeViewportHeightForSelectedButton(
+                top, btn.ActualHeight, offset, baseHeight, extentHeight, 4);
+
+            // 无需扩展时不动 Height：避免多余布局与 ScrollViewer 重夹 offset。
+            if (!double.IsNaN(IconScrollViewer.Height) && IconScrollViewer.Height >= target)
+                return;
+
+            IconScrollViewer.Height = target;
+            // 改 Height 会触发一次 layout，WPF 会按新的 ScrollableHeight 夹取 offset；
+            // 布局完成后立刻还原，保证行位置纹丝不动。
+            this.UpdateLayout();
+            IconScrollViewer.ScrollToVerticalOffset(offset);
         }
 
         /// <summary>

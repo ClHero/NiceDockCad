@@ -486,13 +486,12 @@ namespace NiceDockCad.UI
             _selectedIcon = null; // 清除选中状态
 
             // ★ 视觉树已重建：旧的「选中加高」基准不再对应任何按钮，
-            //   还原视口高度并清掉基准，避免后续 RestoreSelectedButton 误用旧 offset。
+            //   还原视口高度并清掉基准，避免后续 RestoreSelectedButton 误用旧高度。
             if (_svHeightBeforeGrow.HasValue)
             {
                 IconScrollViewer.Height = _svHeightBeforeGrow.Value;
                 _svHeightBeforeGrow = null;
             }
-            _svOffsetBeforeGrow = null;
 
             if (icons.Count == 0)
             {

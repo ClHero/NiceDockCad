@@ -269,6 +269,29 @@ namespace NiceDockCad.Core.Services
             => Math.Clamp(offset, 0, Math.Max(0, extentHeight - viewportHeight));
 
         /// <summary>
+        /// 选中按钮加高后可安全采用的 <c>ScrollViewer.Height</c>（DIP）。
+        /// <para>★ 缺陷根因：<see cref="RequiredViewportHeight"/> 只算「在当前 offset 下完整容纳按钮需要多高」，
+        /// 但把这个值直接赋给 <c>ScrollViewer.Height</c> 会同时缩小可滚动范围
+        /// <c>ScrollableHeight = ExtentHeight - ViewportHeight</c>。当所需高度超过
+        /// <c>ExtentHeight - offset</c> 时，WPF 立即把 <c>VerticalOffset</c> 夹到更小的值 ——
+        /// 表现为「&gt;36 个图标、向下滚动一行后，点显示首行 / 倒数第二行图标，页面跳回真实首行」，
+        /// 被点击的图标凭空挪了一行。</para>
+        /// <para>已滚动（<paramref name="verticalOffset"/> &gt; 0）时，视口高度上限锁在
+        /// <c>ExtentHeight - verticalOffset</c>（且不低于原始视口高度），使夹取后的 offset 恒等于原值；
+        /// 未滚动（offset=0）时沿用原有撑高行为，短页面 / 顶部图标的布局与长名显示不受影响。</para>
+        /// <para>纯数值几何，供单测覆盖；所有参数均为 DIP。</para>
+        /// </summary>
+        public static double SafeViewportHeightForSelectedButton(
+            double buttonTop, double buttonHeight, double verticalOffset,
+            double baseViewportHeight, double extentHeight, double margin)
+        {
+            double needed = RequiredViewportHeight(buttonTop, buttonHeight, verticalOffset, margin);
+            if (verticalOffset <= 0) return needed;
+            double maxPreservingHeight = Math.Max(baseViewportHeight, extentHeight - verticalOffset);
+            return Math.Min(needed, maxPreservingHeight);
+        }
+
+        /// <summary>
         /// 「整理」的槽位规则：按 columns 列从左到右、从上到下紧凑排列 count 个图标。
         /// 返回每个索引对应的 (Row, Column)；纯数值，供单测覆盖。
         /// </summary>
