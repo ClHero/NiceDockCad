@@ -1,20 +1,17 @@
 # NiceDockCad
 
-> 当前版本 **v1.2.1** ｜ .NET 8 / WPF ｜ Windows 10 1803+ 或 Windows 11（x64）
+> 当前版本 **v1.2.2** ｜ .NET 8 / WPF ｜ Windows 10 1803+ 或 Windows 11（x64）
 > 下载：[Releases 页面](https://github.com/ClHero/NiceDockCad/releases/latest) ｜ 个人开源项目，未做代码签名，SmartScreen 提示时选「仍要运行」。
 
 一款 Windows 桌面停靠栏：屏幕四边吸附、按「页面」组织图标、文件夹扫描成页、拖拽重排、**系统原生右键菜单**、多屏吸附、**2D / 3D 桌面可切换**、皮肤/主题/亚克力、全局热键与系统托盘。图标页定位为「桌面/文件夹的切片」，图标的菜单与文件操作全部交给 Windows Shell。配置与日志写在 `%LOCALAPPDATA%\NiceDockCad\`。
 
 ---
 
-## 一、v1.2.1 更新
+## 一、v1.2.2 更新
 
-- **3D 桌面**：新增 3D 桌面模式，可与 2D 桌面在设置中即时切换；透视台面 + 圆角 + 图标投影与半透明底板，配色跟随深浅模式、皮肤及自定义色。
-- **外观架构重构**：主界面 2D / 3D 外观统一由状态机解析落盘，切换不再残留边框或叠加层；不适用于 3D 的设置项自动变灰。
-- **背景光效**：扫描光线 / 呼吸光晕 / 极光流带 / 渐变流动 / 星尘闪烁同样支持 3D 桌面，光效裁剪在台面轮廓内。
-- **交互**：托盘图标改为左键单击显隐；主界面非按钮区域双击直接隐藏。
-- **修复**：图标页加载进度只显示 0 和最终值（改为按帧合并最新进度）；3D 桌面切换残留边框、光效越界与前沿过厚等问题。
-- **测试**：446 个 xunit 用例，0 失败。
+- **修复：图标页滚动后选中跳动**：图标数超过 36 个（超出 6 行视口）时，选中加高视口会夹取 `VerticalOffset`，切换选中还会写回过期的滚动位置，导致点击显示首行 / 末行时整页跳动、被点行隐藏。改为安全视口高度上限、移除过期滚动补偿，并在 `IconContainer` 拦截 `RequestBringIntoView`，选中只做高亮、不挪动行位置。
+- **修复：重命名占用与列表竞态**：重命名改为直接文件系统改名并对瞬时占用重试；引入数据代数丢弃在途旧扫描快照，避免改名 / 删除被后台刷新覆盖。
+- **测试**：461 个 xunit 用例，0 失败（新增 6 个滚动回归用例）。
 
 ---
 
@@ -24,8 +21,8 @@
 
 | 文件 | 体积 | 运行条件 |
 | --- | --- | --- |
-| `NiceDockCad_v1.2.1_win-x64-self-contained.7z` | 约 50 MB（解压后约 160 MB） | 自带 .NET 8 运行时，**无需安装任何框架**，解压出单文件 exe 双击即用 |
-| `NiceDockCad_v1.2.1_win-x64-framework-dependent.exe` | 约 3.5 MB | 需系统已装 [.NET 8 桌面运行时 x64](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows Desktop Runtime） |
+| `NiceDockCad_v1.2.2_win-x64-self-contained.7z` | 约 50 MB（解压后约 160 MB） | 自带 .NET 8 运行时，**无需安装任何框架**，解压出单文件 exe 双击即用 |
+| `NiceDockCad_v1.2.2_win-x64-framework-dependent.exe` | 约 3.5 MB | 需系统已装 [.NET 8 桌面运行时 x64](https://dotnet.microsoft.com/download/dotnet/8.0)（Windows Desktop Runtime） |
 
 - **系统要求**：Windows 10 1803（build ≥ 17134，亚克力模糊所需）/ Windows 11，x64，普通用户权限即可。
 - **首次启动**：在 `%LOCALAPPDATA%\NiceDockCad\` 生成配置与日志；停靠栏出现在屏幕一边，托盘图标单击显隐、右键出菜单。
@@ -69,7 +66,7 @@ NiceDockCad/
 ├─ Dialogs/          # 新建·编辑·管理页面、设置、图片裁剪、确认框（xaml + xaml.cs 成对）
 ├─ Help/             # HelpContent.cs（ToolTip 文案单一源）+ ToolTipHelper.cs
 ├─ Resources/        # logo.ico、皮肤 Logo、页面按钮图标、打赏二维码（全部 EmbeddedResource）
-├─ NiceDockCad.Tests/# xunit 446 例
+├─ NiceDockCad.Tests/# xunit 461 例
 └─ tools/            # Logo / 图标生成脚本
 ```
 
@@ -107,7 +104,7 @@ dotnet publish NiceDockCad.csproj -c Release -r win-x64 -p:NuGetAudit=false \
 - `Resources/**/*.png` 以 `EmbeddedResource` 嵌入程序集；`Config/` 下的数据文件只是开发期种子，运行时数据全部在 `%LOCALAPPDATA%\NiceDockCad\`，**单文件 exe 无外部文件依赖**。
 - `DefaultItemExcludes` 已排除 `obj_*` / `bin_*` / `publish_*` / `NiceDockCad.Tests`，临时输出目录用这些前缀即可，标准 `dotnet build` 不需要新建目录。
 - 生成 / 覆盖产物前先关闭正在运行的 `NiceDockCad.exe`；`dotnet test` 冷启动约 4.5 分钟，超时需 ≥ 300s。
-- 回归标准：build **0 警告 / 0 错误**，test **446 通过 / 0 失败**。改 `IconPageMetrics` / `HotkeyHelper` / `UniqueNameHelper` / `PathHelper` / `PageValidator` 等纯函数前先跑测试。
+- 回归标准：build **0 警告 / 0 错误**，test **461 通过 / 0 失败**。改 `IconPageMetrics` / `HotkeyHelper` / `UniqueNameHelper` / `PathHelper` / `PageValidator` 等纯函数前先跑测试。
 
 ---
 
@@ -115,7 +112,8 @@ dotnet publish NiceDockCad.csproj -c Release -r win-x64 -p:NuGetAudit=false \
 
 | 版本 | 要点 |
 | --- | --- |
-| **v1.2.1** | 3D 桌面及 2D/3D 即时切换、外观状态机重构、3D 桌面适配皮肤与背景光效、托盘单击显隐与空白处双击隐藏、加载进度修复、446 用例 |
+| **v1.2.2** | 修复图标页滚动后点击首行/末行跳动、重命名占用与列表竞态修复、461 用例 |
+| v1.2.1 | 3D 桌面及 2D/3D 即时切换、外观状态机重构、3D 桌面适配皮肤与背景光效、托盘单击显隐与空白处双击隐藏、加载进度修复、446 用例 |
 | v1.2.0 | 设置界面重构、皮肤对比度自适应、动画帧率/总闸/运行模式与软件渲染兜底、入场削峰、图标增量渲染与常驻提取池、背景特效重做、对话框与菜单统一、412 用例 |
 | v1.1.0 | 经典 Shell 原生右键菜单、重命名/外部文件实时同步、单框架页面切换动画、交互与稳定性修复、183 用例 |
 | v1.0.5 | 页面按钮拖拽改为邻居实时补位（1 秒长按、无插入线、原地重排） |
